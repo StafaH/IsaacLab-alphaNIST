@@ -54,7 +54,7 @@ class FrankaActionsCfg:
         use_zero_offset=True,
     )
 
-    gripper_action = mdp.BinaryJointPositionActionCfg(
+    gripper_action = mdp.RateLimitedBinaryJointPositionActionCfg(
         asset_name="robot",
         joint_names=["panda_finger.*"],
         open_command_expr={"panda_finger_.*": 0.04},
