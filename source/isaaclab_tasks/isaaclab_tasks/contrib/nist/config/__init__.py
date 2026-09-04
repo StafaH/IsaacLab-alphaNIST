@@ -12,8 +12,15 @@ through the preset system -- e.g.::
     uv run isaaclab train --task IsaacContrib-Factory-Franka \
         presets=peg_insert_4mm physics=newton_mjwarp
 
-The variant task samples the assembly pair at reset. See
-:mod:`..factory_presets` for the robot registry and how to add new robots.
+The variant task samples the assembly pair at reset, from the full
+:data:`~isaaclab_tasks.contrib.nist.assembly_variants.ASSEMBLY_VARIANT_NAMES` catalog by default.
+Restrict training/evaluation to a subset of assemblies with a Hydra override on the
+``assembly_variants`` event term, e.g.::
+
+    uv run isaaclab train --task IsaacContrib-Factory-Variant-Franka \
+        "env.events.assembly_variants.params.variant_names=['rod_insert_12mm','nut_thread_m12']"
+
+See :mod:`..factory_presets` for the robot registry and how to add new robots.
 """
 
 import gymnasium as gym

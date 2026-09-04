@@ -32,13 +32,28 @@ _AXES = ("x", "y", "z", "roll", "pitch", "yaw")
 
 
 class AssemblyVariantContext(ManagerTermBase):
-    """Own the per-environment assembly index and its packed task geometry."""
+    """Own the per-environment assembly index and its packed task geometry.
+
+    ``variant_names`` may be any non-empty subset of :data:`ASSEMBLY_VARIANT_NAMES`, in any order --
+    this only restricts which assemblies :attr:`mesh_variant_ids` exposes for *sampling* (see
+    :class:`~isaaclab_tasks.contrib.nist.utils.variant_event_combinators.variant_reset_accumulator`).
+    Every other index this class hands out or accepts (``variant_ids``, ``variant_ids_warp``,
+    ``prepare``, and the rows used by :meth:`combine`/:meth:`subtract`/:meth:`apply`/etc.) is always
+    the real mesh-variant index into the full catalog, since that is what the scene's mesh bank on the
+    fixed/held assets is laid out for -- see
+    :class:`~isaaclab_tasks.contrib.nist.factory_variant_scene_cfg.FactoryVariantSceneCfg` -- and what
+    :attr:`fixed_asset`/:attr:`held_asset`'s mesh-variant buffers natively store, including states
+    written outside this class (e.g. replayed via :func:`~isaaclab_tasks.contrib.nist.utils.reset_state.set_reset_state`).
+    """
 
     def __init__(self, cfg: EventTermCfg, env: ManagerBasedRLEnv):
         super().__init__(cfg, env)
         names: tuple[str, ...] = cfg.params["variant_names"]
-        if names != ASSEMBLY_VARIANT_NAMES:
-            raise ValueError("Scene and assembly variant order differ.")
+        if not names:
+            raise ValueError("'variant_names' must be a non-empty subset of ASSEMBLY_VARIANT_NAMES.")
+        unknown = set(names) - set(ASSEMBLY_VARIANT_NAMES)
+        if unknown:
+            raise ValueError(f"Unknown assembly variant names: {sorted(unknown)}.")
 
         self.variant_names = names
         self.fixed_asset: RigidObject = env.scene[cfg.params["fixed_asset_cfg"].name]
@@ -47,6 +62,11 @@ class AssemblyVariantContext(ManagerTermBase):
         for name, asset in (("fixed", self.fixed_asset), ("held", self.held_asset)):
             if asset.num_mesh_variants != self.num_variants:
                 raise ValueError(f"{name!s} mesh bank does not match the assembly catalog.")
+
+        # real mesh-variant index of each selected variant, in the order given by `names`
+        self.mesh_variant_ids = torch.tensor(
+            [ASSEMBLY_VARIANT_NAMES.index(name) for name in names], dtype=torch.long, device=env.device
+        )
 
         offsets = []
         for variant in ASSEMBLY_VARIANTS:
@@ -124,7 +144,7 @@ class AssemblyVariantContext(ManagerTermBase):
         self.held_asset.write_mesh_variant_to_sim(variant_ids, env_ids)
 
     def prepare(self, variant_ids: torch.Tensor) -> None:
-        """Set the assembly indices used by selection."""
+        """Set the assembly indices (real mesh-variant index) used by selection."""
         self._next_variant_ids.copy_(variant_ids)
 
     def _rows(self, env_ids: torch.Tensor | None) -> torch.Tensor:

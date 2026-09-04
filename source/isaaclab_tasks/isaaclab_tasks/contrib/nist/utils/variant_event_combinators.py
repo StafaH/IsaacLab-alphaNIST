@@ -174,6 +174,11 @@ class variant_reset_accumulator(ManagerTermBase):
         self.variant_names = tuple(variants.variant_names)
         self._variant_ids = variants.variant_ids
         self._num_variants = len(self.variant_names)
+        # `self._variant_ids` holds real mesh-variant indices (into the full assembly catalog); cell
+        # bookkeeping below is over just the selected `variant_names`, so translate real <-> local index
+        self._mesh_variant_ids = variants.mesh_variant_ids
+        self._local_variant_ids = torch.full((variants.num_variants,), -1, dtype=torch.long, device=env.device)
+        self._local_variant_ids[self._mesh_variant_ids] = torch.arange(self._num_variants, device=env.device)
         self._num_cells = len(self.state_tag_names) * self._num_variants
         if self._state_target_size < self._num_cells:
             raise ValueError("state_table_size must cover every reset-label and assembly-variant cell.")
@@ -192,7 +197,7 @@ class variant_reset_accumulator(ManagerTermBase):
             cell_weights = counts.float().add_(1.0).reciprocal_()
             planned_cells = torch.multinomial(cell_weights, env.num_envs, replacement=True)
             tag_choice.prepare(torch.div(planned_cells, self._num_variants, rounding_mode="floor"))
-            variants.prepare(planned_cells % self._num_variants)
+            variants.prepare(self._mesh_variant_ids[planned_cells % self._num_variants])
 
             reset_term.func(env, all_env_ids, **reset_term.params)
             valid_mask = torch.ones(env.num_envs, dtype=torch.bool, device=env.device)
@@ -207,7 +212,7 @@ class variant_reset_accumulator(ManagerTermBase):
             if valid_env_ids.numel() == 0:
                 continue
             tags = all_tag_indices[valid_env_ids].long()
-            variant_ids = self._variant_ids[valid_env_ids].long()
+            variant_ids = self._local_variant_ids[self._variant_ids[valid_env_ids].long()]
             cells = tags * self._num_variants + variant_ids
 
             count = min(valid_env_ids.numel(), capacity - state_size)
