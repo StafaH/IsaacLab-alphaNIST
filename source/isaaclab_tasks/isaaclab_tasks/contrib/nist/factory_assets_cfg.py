@@ -17,10 +17,6 @@ from isaaclab_tasks.utils import PresetCfg, preset
 from .assembly_keypoints import NIST_BOARD_CFG
 
 ASSET_DIR = f"{ISAACLAB_NUCLEUS_DIR}/Factory"
-# Franka converted with the MuJoCo USD Converter; carries the ``Physics`` variant set
-# (``mujoco``/``physics``/``physx``) that the stock Nucleus asset does not.
-# Original asset from Octi
-FRANKA_USD_PATH = "omniverse://ov-isaac-dev.nvidia.com/Users/iakinola@nvidia.com/Robots/FrankaEmika/franka_panda.usda"
 
 
 ASSEMBLY_SOCKET_RIGID_BODY_PROPS_CFG = sim_utils.RigidBodyPropertiesCfg(
@@ -180,7 +176,7 @@ FRANKA_DEFAULT_STATE_CFG = ArticulationCfg.InitialStateCfg(
 FRANKA_PANDA_PHYSX_CFG = ArticulationCfg(
     prim_path="/World/envs/env_.*/Robot",
     spawn=sim_utils.UsdFileCfg(
-        usd_path=FRANKA_USD_PATH,
+        usd_path=f"{ISAACLAB_NUCLEUS_DIR}/Robots/FrankaEmika/franka_panda.usda",
         activate_contact_sensors=True,
         rigid_props=sim_utils.RigidBodyPropertiesCfg(
             disable_gravity=True,
@@ -202,7 +198,7 @@ FRANKA_PANDA_PHYSX_CFG = ArticulationCfg(
 FRANKA_PANDA_NEWTON_CFG = ArticulationCfg(
     prim_path="/World/envs/env_.*/Robot",
     spawn=sim_utils.UsdFileCfg(
-        usd_path=FRANKA_USD_PATH,
+        usd_path=f"{ISAACLAB_NUCLEUS_DIR}/Robots/FrankaEmika/franka_panda.usda",
         activate_contact_sensors=True,
         # Newton/MuJoCo: leave gravity ON and compensate it per-body via mjc:gravcomp,
         # instead of PhysX's disable_gravity hack. gravcomp=1.0 = full compensation.
