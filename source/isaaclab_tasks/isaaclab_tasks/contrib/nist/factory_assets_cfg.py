@@ -20,7 +20,7 @@ ASSET_DIR = f"{ISAACLAB_NUCLEUS_DIR}/Factory"
 # Franka converted with the MuJoCo USD Converter; carries the ``Physics`` variant set
 # (``mujoco``/``physics``/``physx``) that the stock Nucleus asset does not.
 # Original asset from Octi
-FRANKA_USD_PATH = "omniverse://ov-isaac-dev/Users/iakinola@nvidia.com/Robots/FrankaEmika/franka_panda.usda"
+FRANKA_USD_PATH = "omniverse://ov-isaac-dev.nvidia.com/Users/iakinola@nvidia.com/Robots/FrankaEmika/franka_panda.usda"
 
 
 ASSEMBLY_SOCKET_RIGID_BODY_PROPS_CFG = sim_utils.RigidBodyPropertiesCfg(
