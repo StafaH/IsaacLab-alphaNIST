@@ -105,6 +105,15 @@ class FactoryVariantEventCfg:
     robot_material = ROBOT_MATERIAL_EVENT
     reset_strategies = VARIANT_ACCUMULATOR_RESET
 
+    torque_stats = EventTerm(
+        func=mdp.log_joint_torque_stats,
+        mode="interval",
+        interval_range_s=(0.0, 0.0),
+        is_global_time=True,
+        # every joint, deliberately wider than the ``joint_effort`` penalty's selection
+        params={"asset_cfg": SceneEntityCfg("robot")},
+    )
+
 
 @configclass
 class FactoryVariantRewardsCfg(FactoryRewardsCfg):

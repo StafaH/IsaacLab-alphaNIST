@@ -1,0 +1,83 @@
+# Copyright (c) 2022-2026, The Isaac Lab Project Developers (https://github.com/isaac-sim/IsaacLab/blob/main/CONTRIBUTORS.md).
+# All rights reserved.
+#
+# SPDX-License-Identifier: BSD-3-Clause
+
+"""Diagnostic logging terms that observe the MDP without changing it."""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from typing import TYPE_CHECKING
+
+import torch
+
+from isaaclab.assets import Articulation
+from isaaclab.managers import EventTermCfg, ManagerTermBase, SceneEntityCfg
+
+if TYPE_CHECKING:
+    from isaaclab.envs import ManagerBasedRLEnv
+
+
+class log_joint_torque_stats(ManagerTermBase):
+    """Log per-joint actuator torque statistics to ``extras["log"]``.
+
+    The ``joint_effort`` reward reduces torque to ``sum(tau^2)`` over all joints before it is
+    logged, which hides both the per-joint distribution and any effort-limit saturation. This
+    term reports the underlying quantities instead, and contributes nothing to the MDP.
+
+    Register it as a global ``interval`` event with ``interval_range_s=(0.0, 0.0)`` so it runs
+    once per environment step:
+
+    * ``Torque/rms_<joint>`` -- RMS applied torque [N*m], per joint
+    * ``Torque/sat_frac_<joint>`` -- fraction of environments whose commanded torque was clipped
+      by the effort limit, per joint
+    * ``Torque/rms_applied_all`` / ``Torque/rms_computed_all`` -- RMS over the selected joints
+      [N*m] of the applied (post-clip) and computed (pre-clip) torque; they diverge only under
+      saturation
+
+    The joint selection is independent of the ``joint_effort`` reward's. That reward excludes
+    ``panda_joint7`` and the fingers (see ``JointEffortNamesCfg``), so logging every joint shows
+    what the penalty leaves unconstrained; the ``_all`` totals therefore cover more joints than
+    the reward sums over.
+
+    Note:
+        Under :class:`~isaaclab.actuators.ImplicitActuator` the torque is the actuator's own
+        estimate of what the solver applied, not a measured value, since the PD law is integrated
+        by the solver. Under :class:`~isaaclab.actuators.IdealPDActuator` it is the commanded
+        torque. The numbers are therefore comparable in form but not in provenance.
+    """
+
+    def __init__(self, cfg: EventTermCfg, env: ManagerBasedRLEnv):
+        super().__init__(cfg, env)
+        asset_cfg: SceneEntityCfg = cfg.params["asset_cfg"]
+        self._asset: Articulation = env.scene[asset_cfg.name]
+        joint_ids = asset_cfg.joint_ids
+        if isinstance(joint_ids, list):
+            joint_ids = torch.tensor(joint_ids, dtype=torch.long, device=env.device)
+        self._joint_ids = joint_ids
+        names = self._asset.joint_names
+        selected = range(len(names)) if isinstance(joint_ids, slice) else joint_ids.tolist()
+        self._joint_names = [names[i] for i in selected]
+        # keys are fixed for the run, so build them once
+        self._rms_keys = [f"Torque/rms_{name}" for name in self._joint_names]
+        self._sat_keys = [f"Torque/sat_frac_{name}" for name in self._joint_names]
+
+    def __call__(self, env: ManagerBasedRLEnv, env_ids: Sequence[int] | None, asset_cfg: SceneEntityCfg) -> None:
+        applied = self._asset.data.applied_torque.torch[:, self._joint_ids]
+        computed = self._asset.data.computed_torque.torch[:, self._joint_ids]
+        # ``applied = clip(computed, +/- effort_limit)``, so any gap is saturation
+        saturated = (computed - applied).abs() > 1e-6
+
+        per_joint_rms = applied.square().mean(dim=0).sqrt()
+        per_joint_sat = saturated.float().mean(dim=0)
+        totals = torch.stack((applied.square().mean().sqrt(), computed.square().mean().sqrt()))
+        # one device sync per step rather than one per joint
+        values = torch.cat((per_joint_rms, per_joint_sat, totals)).tolist()
+
+        n = len(self._joint_names)
+        log = dict(zip(self._rms_keys, values[:n]))
+        log.update(zip(self._sat_keys, values[n : 2 * n]))
+        log["Torque/rms_applied_all"] = values[2 * n]
+        log["Torque/rms_computed_all"] = values[2 * n + 1]
+        env.extras.setdefault("log", {}).update(log)

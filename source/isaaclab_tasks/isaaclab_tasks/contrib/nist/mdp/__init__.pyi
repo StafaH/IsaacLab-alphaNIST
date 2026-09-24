@@ -4,6 +4,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 __all__ = [
+    "log_joint_torque_stats",
     "RateLimitedBinaryJointPositionAction",
     "RateLimitedBinaryJointPositionActionCfg",
     "DifficultyScheduler",
@@ -60,6 +61,7 @@ from isaaclab_tasks.contrib.nist.utils.variant_event_combinators import (
 )
 
 from .actions import RateLimitedBinaryJointPositionAction, RateLimitedBinaryJointPositionActionCfg
+from .diagnostics import log_joint_torque_stats
 from .assembly_variants import (
     AssemblyVariantContext,
     assembly_variant_context,
