@@ -7,13 +7,14 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 
 from isaaclab.assets import RigidObjectCfg
 
 from . import factory_assets_cfg as assets
 from .assembly_keypoints import NIST_BOARD_CFG, Offset
-from .assembly_profile_cfg import AssemblyProfileCfg
+from .assembly_profile_cfg import AssemblyProfileCfg, DiscreteYawCfg, IncrementalSegmentCfg, UniformYawCfg
 from .factory_presets import (
     GRASPED_POSE_RANGE,
     GRASPED_POSE_RANGE_CENTERED,
@@ -24,6 +25,7 @@ from .factory_presets import (
     HeldAssetGraspMiddleCfg,
     HeldAssetGraspPointCfg,
 )
+from .industreal_assets_cfg import industreal_asset_cfg
 
 
 @dataclass(frozen=True, slots=True)
@@ -114,7 +116,106 @@ def _make_variant(
     )
 
 
-ASSEMBLY_VARIANTS = tuple(_make_variant(*pair) for pair in _ASSET_PAIRS)
+DEFAULT_ASSEMBLY_VARIANTS = tuple(_make_variant(*pair) for pair in _ASSET_PAIRS)
+"""The original 20 NIST pairs, selected when no variant override is supplied."""
+
+DEFAULT_ASSEMBLY_VARIANT_NAMES = tuple(variant.name for variant in DEFAULT_ASSEMBLY_VARIANTS)
+"""Default training and evaluation selection, in stable mesh-variant order."""
+
+
+def _shift_grasp_range(
+    pose_range: dict[str, tuple[float, float]], height_delta: float
+) -> dict[str, tuple[float, float]]:
+    """Move a grasp sampling range vertically by ``height_delta`` [m]."""
+    return {**pose_range, "z": (pose_range["z"][0] + height_delta, pose_range["z"][1] + height_delta)}
+
+
+def _industreal_peg_variant(size: int, *, rectangular: bool, diameter: float) -> AssemblyVariant:
+    """Build an IndustReal peg and its deeper socket using measured USD dimensions [m]."""
+    kind = "rectangular" if rectangular else "round"
+    board_offset = getattr(NIST_BOARD_CFG, f"{'rectangular_hole' if rectangular else 'hole'}_{size}mm")
+    name = f"industreal_{'peg' if rectangular else 'rod'}_insert_{size}mm"
+    # The USD peg starts at z=0.003 m and the socket rim is z=0.028 m.
+    # The donor task seats both USD roots together at full insertion.
+    align = Offset(pos=(0.0, 0.0, 0.003))
+    grasp = Offset(pos=(0.0, 0.0, 0.040))
+    sampler = (
+        DiscreteYawCfg(yaws=[0.0, math.pi / 2, math.pi, 3 * math.pi / 2])
+        if rectangular and size == 4
+        else DiscreteYawCfg(yaws=[0.0, math.pi])
+        if rectangular
+        else UniformYawCfg()
+    )
+    reference_name = f"{'peg' if rectangular else 'rod'}_insert_{size}mm"
+    return AssemblyVariant(
+        name=name,
+        fixed_asset=industreal_asset_cfg(f"industreal_{kind}_hole_{size}mm", fixed=True, mass=0.1),
+        held_asset=industreal_asset_cfg(f"industreal_{kind}_peg_{size}mm", fixed=False, mass=0.019),
+        board_offset=board_offset,
+        fixed_tip=Offset(pos=(0.0, 0.0, 0.028)),
+        held_align=align,
+        held_grasp_point=grasp,
+        held_grasp_middle=grasp,
+        held_grasp_diameter=diameter,
+        profile=AssemblyProfileCfg(
+            segments=[IncrementalSegmentCfg(start_sampler=sampler, start_pose=align, distance=(0.0, 0.0, 0.025))]
+        ),
+        grasped_pose_range=_shift_grasp_range(getattr(GRASPED_POSE_RANGE, reference_name), -0.014),
+        grasped_pose_range_centered=_shift_grasp_range(getattr(GRASPED_POSE_RANGE_CENTERED, reference_name), -0.014),
+    )
+
+
+def _industreal_gear_variant(size: str, *, shaft_x: float, diameter: float, mass: float) -> AssemblyVariant:
+    """Build an IndustReal gear pair with a shared base-root frame [m]."""
+    align = Offset(pos=(shaft_x, 0.0, 0.005))
+    grasp = Offset(pos=(shaft_x, 0.0, 0.017))
+    tip = Offset(pos=(shaft_x, 0.0, 0.025))
+    name = f"industreal_gear_mesh_{size}"
+    reference_name = f"gear_mesh_{size}"
+    return AssemblyVariant(
+        name=name,
+        fixed_asset=industreal_asset_cfg("industreal_gear_base", fixed=True, mass=0.1),
+        held_asset=industreal_asset_cfg(f"industreal_gear_{size}", fixed=False, mass=mass),
+        board_offset=NIST_BOARD_CFG.gear_base,
+        fixed_tip=tip,
+        held_align=align,
+        held_grasp_point=grasp,
+        held_grasp_middle=grasp,
+        held_grasp_diameter=diameter,
+        profile=AssemblyProfileCfg(
+            segments=[
+                IncrementalSegmentCfg(
+                    fraction=(0.1, 1.0),
+                    start_sampler=UniformYawCfg(),
+                    start_pose=align,
+                    distance=(0.0, 0.0, 0.020),
+                )
+            ]
+        ),
+        grasped_pose_range=_shift_grasp_range(getattr(GRASPED_POSE_RANGE, reference_name), -0.005),
+        grasped_pose_range_centered=_shift_grasp_range(getattr(GRASPED_POSE_RANGE_CENTERED, reference_name), -0.005),
+    )
+
+
+INDUSTREAL_ASSEMBLY_VARIANTS = (
+    *(
+        _industreal_peg_variant(size, rectangular=False, diameter=diameter)
+        for size, diameter in ((4, 0.003988), (8, 0.007986), (12, 0.011983), (16, 0.015983))
+    ),
+    *(
+        _industreal_peg_variant(size, rectangular=True, diameter=diameter)
+        for size, diameter in ((4, 0.003970), (8, 0.007964), (12, 0.011957), (16, 0.015957))
+    ),
+    _industreal_gear_variant("small", shaft_x=0.05075, diameter=0.0175, mass=0.019),
+    _industreal_gear_variant("medium", shaft_x=0.02025, diameter=0.0295, mass=0.012),
+    _industreal_gear_variant("large", shaft_x=-0.03025, diameter=0.0370, mass=0.019),
+)
+"""Opt-in IndustReal pairs, appended after the stable NIST catalog."""
+
+INDUSTREAL_ASSEMBLY_VARIANT_NAMES = tuple(variant.name for variant in INDUSTREAL_ASSEMBLY_VARIANTS)
+"""Names accepted by the variant selection event for IndustReal-only runs."""
+
+ASSEMBLY_VARIANTS = DEFAULT_ASSEMBLY_VARIANTS + INDUSTREAL_ASSEMBLY_VARIANTS
 """Ordered assembly variants. This order is also the Newton mesh-variant index."""
 
 ASSEMBLY_VARIANT_NAMES = tuple(variant.name for variant in ASSEMBLY_VARIANTS)

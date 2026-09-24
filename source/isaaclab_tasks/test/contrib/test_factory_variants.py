@@ -30,7 +30,12 @@ import isaaclab_tasks.contrib.nist.mdp.variant_events as factory_events
 import isaaclab_tasks.contrib.nist.utils.collision_analyzer as factory_collision_analyzer
 import isaaclab_tasks.contrib.nist.utils.rigid_object_hasher as factory_rigid_object_hasher
 from isaaclab_tasks.contrib.nist.assembly_profile import AssemblyProfile
-from isaaclab_tasks.contrib.nist.assembly_variants import ASSEMBLY_VARIANT_NAMES, ASSEMBLY_VARIANTS
+from isaaclab_tasks.contrib.nist.assembly_variants import (
+    ASSEMBLY_VARIANT_NAMES,
+    ASSEMBLY_VARIANTS,
+    DEFAULT_ASSEMBLY_VARIANT_NAMES,
+    INDUSTREAL_ASSEMBLY_VARIANT_NAMES,
+)
 from isaaclab_tasks.contrib.nist.config.agents.models import (
     MLPEncoder,
     SimBaBlock,
@@ -75,7 +80,9 @@ class _MeshAsset:
         self.mesh_variant_ids.torch[env_ids] = variant_ids
 
 
-def _variant_context() -> tuple[AssemblyVariantContext, _MeshAsset, _MeshAsset]:
+def _variant_context(
+    variant_names: tuple[str, ...] = ASSEMBLY_VARIANT_NAMES,
+) -> tuple[AssemblyVariantContext, _MeshAsset, _MeshAsset]:
     ids = torch.arange(len(ASSEMBLY_VARIANTS), dtype=torch.int32)
     fixed, held = _MeshAsset(ids), _MeshAsset(ids)
     env = SimpleNamespace(
@@ -92,7 +99,7 @@ def _variant_context() -> tuple[AssemblyVariantContext, _MeshAsset, _MeshAsset]:
         params={
             "fixed_asset_cfg": SceneEntityCfg("fixed_asset"),
             "held_asset_cfg": SceneEntityCfg("held_asset"),
-            "variant_names": ASSEMBLY_VARIANT_NAMES,
+            "variant_names": variant_names,
         },
     )
     return AssemblyVariantContext(cfg, env), fixed, held
@@ -112,9 +119,11 @@ def test_factory_variant_uses_the_nist_composition_root() -> None:
 
 
 def test_scene_uses_one_ordered_pair_bank() -> None:
-    """Build only the fixed and held assets from the same 20-entry catalog."""
+    """Keep NIST indices stable and pair both mesh banks across the full catalog."""
     scene = FactoryVariantSceneCfg()
-    assert len(ASSEMBLY_VARIANTS) == 20
+    assert len(DEFAULT_ASSEMBLY_VARIANT_NAMES) == 20
+    assert len(INDUSTREAL_ASSEMBLY_VARIANT_NAMES) == 11
+    assert ASSEMBLY_VARIANT_NAMES == DEFAULT_ASSEMBLY_VARIANT_NAMES + INDUSTREAL_ASSEMBLY_VARIANT_NAMES
     assert len(set(ASSEMBLY_VARIANT_NAMES)) == len(ASSEMBLY_VARIANTS)
     assert set(ASSEMBLY_VARIANT_NAMES).issuperset({"gear_mesh_small", "gear_mesh_medium", "gear_mesh_large"})
     assert scene.fixed_asset.mesh_variants_enabled
@@ -125,6 +134,30 @@ def test_scene_uses_one_ordered_pair_bank() -> None:
     held_paths = [cfg.usd_path for cfg in scene.held_asset.spawn.assets_cfg]
     assert fixed_paths == [variant.fixed_asset.spawn.usd_path for variant in ASSEMBLY_VARIANTS]
     assert held_paths == [variant.held_asset.spawn.usd_path for variant in ASSEMBLY_VARIANTS]
+
+
+def test_industreal_variants_are_opt_in_with_deeper_socket_geometry() -> None:
+    """Default sampling stays NIST-only while explicit selections use the new geometry."""
+    cfg = FactoryVariantEnvCfg()
+    assert cfg.events.assembly_variants.params["variant_names"] == DEFAULT_ASSEMBLY_VARIANT_NAMES
+    for variant in ASSEMBLY_VARIANTS[20:28]:
+        assert variant.fixed_tip.pos[2] == 0.028
+        assert variant.held_align.pos[2] == 0.003
+        assert variant.profile.segments[0].distance[2] == 0.025
+        stem = variant.fixed_asset.prim_path.rsplit("/", 1)[-1].lower()
+        assert variant.fixed_asset.spawn.usd_path.endswith(f"{stem}.usd")
+    for variant in ASSEMBLY_VARIANTS[28:]:
+        assert variant.fixed_asset.spawn.usd_path.endswith("industreal_gear_base.usd")
+        assert variant.profile.segments[0].distance[2] == 0.020
+
+    industreal, _, _ = _variant_context(INDUSTREAL_ASSEMBLY_VARIANT_NAMES)
+    torch.testing.assert_close(industreal.mesh_variant_ids, torch.arange(20, 31))
+    mixed, _, _ = _variant_context(("rod_insert_4mm", "industreal_rod_insert_4mm"))
+    torch.testing.assert_close(mixed.mesh_variant_ids, torch.tensor([7, 20]))
+    industreal_group, _, _ = _variant_context(("industreal",))
+    torch.testing.assert_close(industreal_group.mesh_variant_ids, torch.arange(20, 31))
+    mixed_group, _, _ = _variant_context(("rod_insert_4mm", "industreal"))
+    torch.testing.assert_close(mixed_group.mesh_variant_ids, torch.tensor([7, *range(20, 31)]))
 
 
 def test_variant_configuration_has_one_owner() -> None:

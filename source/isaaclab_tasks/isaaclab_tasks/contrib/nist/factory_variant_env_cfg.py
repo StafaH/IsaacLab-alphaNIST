@@ -13,7 +13,7 @@ from isaaclab.managers import TerminationTermCfg as DoneTerm
 from isaaclab.utils.configclass import configclass
 
 from . import mdp
-from .assembly_variants import ASSEMBLY_VARIANT_NAMES
+from .assembly_variants import DEFAULT_ASSEMBLY_VARIANT_NAMES
 from .factory_env_cfg import (
     FIXED_ASSET_MATERIAL_EVENT,
     HELD_ASSET_MATERIAL_EVENT,
@@ -97,7 +97,7 @@ class FactoryVariantEventCfg:
         params={
             "fixed_asset_cfg": SceneEntityCfg("fixed_asset"),
             "held_asset_cfg": SceneEntityCfg("held_asset"),
-            "variant_names": ASSEMBLY_VARIANT_NAMES,
+            "variant_names": DEFAULT_ASSEMBLY_VARIANT_NAMES,
         },
     )
     held_asset_material = HELD_ASSET_MATERIAL_EVENT

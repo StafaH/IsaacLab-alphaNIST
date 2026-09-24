@@ -12,13 +12,19 @@ through the preset system -- e.g.::
     uv run isaaclab train --task IsaacContrib-Factory-Franka \
         presets=peg_insert_4mm physics=newton_mjwarp
 
-The variant task samples the assembly pair at reset, from the full
-:data:`~isaaclab_tasks.contrib.nist.assembly_variants.ASSEMBLY_VARIANT_NAMES` catalog by default.
+The variant task samples the original 20 NIST pairs at reset. Eleven IndustReal
+pairs are available by name but are opt-in.
 Restrict training/evaluation to a subset of assemblies with a Hydra override on the
 ``assembly_variants`` event term, e.g.::
 
     uv run isaaclab train --task IsaacContrib-Factory-Variant-Franka \
         "env.events.assembly_variants.params.variant_names=['rod_insert_12mm','nut_thread_m12']"
+
+For all-IndustReal training, select ``['industreal']``. Select one or more
+``industreal_*`` names for a subset. A list containing both IndustReal and NIST
+names trains on a mixture. Place the USDs in
+``source/isaaclab_assets/data/Factory/industreal_ige`` or point
+``ISAACLAB_INDUSTREAL_ASSET_DIR`` to their directory before launching the scene.
 
 See :mod:`..factory_presets` for the robot registry and how to add new robots.
 """

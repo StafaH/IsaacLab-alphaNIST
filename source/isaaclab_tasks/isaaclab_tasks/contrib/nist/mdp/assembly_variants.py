@@ -17,7 +17,7 @@ import isaaclab.utils.math as math_utils
 from isaaclab.managers import EventTermCfg, ManagerTermBase, SceneEntityCfg
 
 from ..assembly_profile import AssemblyProfile
-from ..assembly_variants import ASSEMBLY_VARIANT_NAMES, ASSEMBLY_VARIANTS
+from ..assembly_variants import ASSEMBLY_VARIANT_NAMES, ASSEMBLY_VARIANTS, INDUSTREAL_ASSEMBLY_VARIANT_NAMES
 
 if TYPE_CHECKING:
     from isaaclab.assets import Articulation, RigidObject
@@ -34,7 +34,8 @@ _AXES = ("x", "y", "z", "roll", "pitch", "yaw")
 class AssemblyVariantContext(ManagerTermBase):
     """Own the per-environment assembly index and its packed task geometry.
 
-    ``variant_names`` may be any non-empty subset of :data:`ASSEMBLY_VARIANT_NAMES`, in any order --
+    ``variant_names`` may be any non-empty subset of :data:`ASSEMBLY_VARIANT_NAMES`, in any order,
+    or contain ``"industreal"`` to select the complete IndustReal set --
     this only restricts which assemblies :attr:`mesh_variant_ids` exposes for *sampling* (see
     :class:`~isaaclab_tasks.contrib.nist.utils.variant_event_combinators.variant_reset_accumulator`).
     Every other index this class hands out or accepts (``variant_ids``, ``variant_ids_warp``,
@@ -43,12 +44,17 @@ class AssemblyVariantContext(ManagerTermBase):
     fixed/held assets is laid out for -- see
     :class:`~isaaclab_tasks.contrib.nist.factory_variant_scene_cfg.FactoryVariantSceneCfg` -- and what
     :attr:`fixed_asset`/:attr:`held_asset`'s mesh-variant buffers natively store, including states
-    written outside this class (e.g. replayed via :func:`~isaaclab_tasks.contrib.nist.utils.reset_state.set_reset_state`).
+    written outside this class (e.g. replayed via
+    :func:`~isaaclab_tasks.contrib.nist.utils.reset_state.set_reset_state`).
     """
 
     def __init__(self, cfg: EventTermCfg, env: ManagerBasedRLEnv):
         super().__init__(cfg, env)
-        names: tuple[str, ...] = cfg.params["variant_names"]
+        names: tuple[str, ...] = tuple(
+            expanded
+            for name in cfg.params["variant_names"]
+            for expanded in (INDUSTREAL_ASSEMBLY_VARIANT_NAMES if name == "industreal" else (name,))
+        )
         if not names:
             raise ValueError("'variant_names' must be a non-empty subset of ASSEMBLY_VARIANT_NAMES.")
         unknown = set(names) - set(ASSEMBLY_VARIANT_NAMES)

@@ -526,6 +526,49 @@ For example:
 .. |factory-gear-link| replace:: :isaaclab-source:`IsaacContrib-Factory-GearMesh-Direct <source/isaaclab_tasks/isaaclab_tasks/contrib/factory/factory_env_cfg.py>`
 .. |factory-nut-link| replace:: :isaaclab-source:`IsaacContrib-Factory-NutThread-Direct <source/isaaclab_tasks/isaaclab_tasks/contrib/factory/factory_env_cfg.py>`
 
+NIST Factory variant assets
+^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+``IsaacContrib-Factory-Variant-Franka`` samples the original 20 NIST assembly pairs
+when ``variant_names`` is omitted. Its catalog also includes 11 opt-in IndustReal
+pairs: four round peg/hole sizes, four rectangular peg/hole sizes, and three
+gear/base pairs. The first 20 mesh-variant indices retain their original order.
+
+The IndustReal USDs are local files and are excluded from Git. Prepare the 20
+USDs from ``assets/Factory/industreal_ige`` in the donor project with
+:isaaclab-source:`prepare_industreal_assets.py <scripts/tools/prepare_industreal_assets.py>`.
+The script moves each collision API from an instanceable Xform to its enclosed
+mesh so Newton can use the fixed-shape mesh bank::
+
+    uv run python scripts/tools/prepare_industreal_assets.py DONOR_ASSET_DIR \
+        source/isaaclab_assets/data/Factory/industreal_ige
+
+Alternatively, set ``ISAACLAB_INDUSTREAL_ASSET_DIR`` to the prepared output
+directory. Check the prepared files against
+:isaaclab-source:`industreal_assets.sha256 <source/isaaclab_tasks/isaaclab_tasks/contrib/nist/industreal_assets.sha256>`
+before training with ``sha256sum -c`` from that directory. The mesh bank loads
+all 31 pairs at scene startup, even when the default sampling list contains only
+NIST pairs.
+
+The IndustReal peg socket rim is 0.028 m above its USD root; the corresponding
+NIST socket rim is 0.009 m above its root. The IndustReal cavity floor and peg
+bottom are both 0.003 m above their roots, giving 0.025 m of insertion travel.
+Its assembly and grasp frames therefore use separate offsets. The new sockets
+use the corresponding NIST board mounting sites and orientations.
+
+Select IndustReal pairs alone or mix them with NIST pairs using the event
+override. For example::
+
+    uv run isaaclab train --task IsaacContrib-Factory-Variant-Franka --rl_library rsl_rl --visualizer newton \
+        "env.events.assembly_variants.params.variant_names=['industreal']"
+
+    uv run isaaclab train --task IsaacContrib-Factory-Variant-Franka --rl_library rsl_rl --visualizer newton \
+        "env.events.assembly_variants.params.variant_names=['rod_insert_4mm','industreal_rod_insert_4mm']"
+
+``industreal`` expands to all 11 new pairs. Individual peg names follow the
+same size pattern (4, 8, 12, 16 mm). The gear names are
+``industreal_gear_mesh_{small,medium,large}``.
+
 AutoMate
 ~~~~~~~~
 
