@@ -1,0 +1,77 @@
+# Copyright (c) 2022-2026, The Isaac Lab Project Developers (https://github.com/isaac-sim/IsaacLab/blob/main/CONTRIBUTORS.md).
+# All rights reserved.
+#
+# SPDX-License-Identifier: BSD-3-Clause
+
+# Two-wrist Factory depth-policy distillation. Build and push this checkout's
+# image before submitting; the released Isaac Lab image does not contain the task.
+# Upload model_45200_baseline.pt as an OSMO dataset and override both dataset
+# names with names in a writable bucket. Start with max_iterations=2 for a smoke run.
+workflow:
+  name: factory-depth-distillation
+  resources:
+    default:
+      gpu: 1
+      cpu: {{ num_cpu }}
+      memory: {{ memory }}Gi
+      storage: {{ storage }}Gi
+      platform: {{ platform }}
+
+  groups:
+  - name: training
+    tasks:
+    - name: trainer
+      lead: true
+      image: {{ image }}
+      command: ["bash"]
+      args: ["/tmp/run.sh"]
+      environment:
+        ACCEPT_EULA: Y
+        OMNI_KIT_ACCEPT_EULA: "YES"
+      inputs:
+      - dataset:
+          name: {{ teacher_dataset }}
+      outputs:
+      - dataset:
+          name: {{ output_dataset }}
+      files:
+      - path: /tmp/run.sh
+        contents: |
+          set -euo pipefail
+          export OMP_NUM_THREADS={{ num_cpu }}
+          export MKL_NUM_THREADS="${OMP_NUM_THREADS}"
+          export OPENBLAS_NUM_THREADS="${OMP_NUM_THREADS}"
+
+          if [ -e /usr/share/vulkan ] && [ -e /etc/vulkan ] && [ -w /usr/share ]; then
+            mv /usr/share/vulkan /usr/share/vulkan_hidden
+          fi
+
+          checkpoint=$(find "{{input:0}}" -type f -name 'model_45200_baseline.pt' -print -quit)
+          if [ -z "${checkpoint}" ]; then
+            echo "Teacher checkpoint model_45200_baseline.pt was not found in the input dataset." >&2
+            exit 1
+          fi
+
+          cd /workspace/isaaclab
+          mkdir -p "{{output}}/logs"
+          trap 'if [ -d logs/rsl_rl/factory_depth ]; then cp -a logs/rsl_rl/factory_depth "{{output}}/logs/"; fi' EXIT
+
+          /workspace/isaaclab/isaaclab.sh train \
+            --rl_library rsl_rl \
+            --task IsaacContrib-Factory-Variant-Depth-Franka \
+            --agent rsl_rl_distillation_cfg_entry_point \
+            --checkpoint "${checkpoint}" \
+            --num_envs {{ num_envs }} \
+            --max_iterations {{ max_iterations }}
+
+default-values:
+  image: nvcr.io/nvidian/octi-isaac-lab:factory-depth-58eb0530d
+  # Override both dataset names with a writable bucket prefix at submission.
+  teacher_dataset: factory-depth-teacher:45200
+  output_dataset: factory-depth-student
+  num_envs: 16
+  max_iterations: 15000
+  num_cpu: 8
+  memory: 64
+  storage: 96
+  platform: dgx-h100
