@@ -81,3 +81,56 @@ class log_joint_torque_stats(ManagerTermBase):
         log["Torque/rms_applied_all"] = values[2 * n]
         log["Torque/rms_computed_all"] = values[2 * n + 1]
         env.extras.setdefault("log", {}).update(log)
+
+
+class log_joint_velocity_stats(ManagerTermBase):
+    """Log per-joint velocity statistics to ``extras["log"]``.
+
+    The ``abnormal`` termination fires when any joint exceeds
+    :attr:`~isaaclab.assets.ArticulationData.soft_joint_vel_limits`, but it reports a single
+    boolean per environment, so neither the joint responsible nor the headroom on the others is
+    observable. This term reports both, and contributes nothing to the MDP.
+
+    Register it as a global ``interval`` event with ``interval_range_s=(0.0, 0.0)`` so it runs
+    once per environment step:
+
+    * ``JointVel/rms_<joint>`` -- RMS joint velocity [rad/s or m/s, depending on joint type]
+    * ``JointVel/util_<joint>`` -- that RMS as a fraction of the joint's soft velocity limit;
+      1.0 means the joint is riding the limit on average
+    * ``JointVel/frac_over_limit_<joint>`` -- fraction of environments past the limit, i.e. the
+      per-joint decomposition of what trips ``abnormal``
+    """
+
+    def __init__(self, cfg: EventTermCfg, env: ManagerBasedRLEnv):
+        super().__init__(cfg, env)
+        asset_cfg: SceneEntityCfg = cfg.params["asset_cfg"]
+        self._asset: Articulation = env.scene[asset_cfg.name]
+        joint_ids = asset_cfg.joint_ids
+        if isinstance(joint_ids, list):
+            joint_ids = torch.tensor(joint_ids, dtype=torch.long, device=env.device)
+        self._joint_ids = joint_ids
+        names = self._asset.joint_names
+        selected = range(len(names)) if isinstance(joint_ids, slice) else joint_ids.tolist()
+        self._joint_names = [names[i] for i in selected]
+        self._rms_keys = [f"JointVel/rms_{name}" for name in self._joint_names]
+        self._util_keys = [f"JointVel/util_{name}" for name in self._joint_names]
+        self._over_keys = [f"JointVel/frac_over_limit_{name}" for name in self._joint_names]
+
+    def __call__(self, env: ManagerBasedRLEnv, env_ids: Sequence[int] | None, asset_cfg: SceneEntityCfg) -> None:
+        vel = self._asset.data.joint_vel.torch[:, self._joint_ids]
+        # the same limit the ``abnormal`` termination compares against
+        limits = self._asset.data.soft_joint_vel_limits.torch[:, self._joint_ids]
+
+        per_joint_rms = vel.square().mean(dim=0).sqrt()
+        per_joint_util = per_joint_rms / limits.mean(dim=0).clamp_min(1e-9)
+        per_joint_over = (vel.abs() > limits).float().mean(dim=0)
+        totals = torch.stack((vel.square().mean().sqrt(), (vel.abs() > limits).float().mean()))
+        values = torch.cat((per_joint_rms, per_joint_util, per_joint_over, totals)).tolist()
+
+        n = len(self._joint_names)
+        log = dict(zip(self._rms_keys, values[:n]))
+        log.update(zip(self._util_keys, values[n : 2 * n]))
+        log.update(zip(self._over_keys, values[2 * n : 3 * n]))
+        log["JointVel/rms_all"] = values[3 * n]
+        log["JointVel/frac_over_limit_all"] = values[3 * n + 1]
+        env.extras.setdefault("log", {}).update(log)

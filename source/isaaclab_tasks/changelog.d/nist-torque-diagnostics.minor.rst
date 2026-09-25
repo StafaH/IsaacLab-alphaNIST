@@ -10,3 +10,9 @@ Added
   ``IsaacContrib-Factory-Franka`` and ``IsaacContrib-Factory-Variant-Franka`` as a global ``interval`` event
   so it runs once per environment step, and it covers every joint, including those the ``joint_effort``
   penalty excludes.
+* Added :class:`~isaaclab_tasks.contrib.nist.mdp.log_joint_velocity_stats`, the companion diagnostic
+  for joint velocity. It logs ``JointVel/rms_<joint>``, ``JointVel/util_<joint>`` (that RMS as a
+  fraction of the joint's soft velocity limit) and ``JointVel/frac_over_limit_<joint>``, measured
+  against the same :attr:`~isaaclab.assets.ArticulationData.soft_joint_vel_limits` the ``abnormal``
+  termination uses. The termination reports one boolean per environment, so the joint responsible
+  for it was not otherwise observable.
