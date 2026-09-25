@@ -5,7 +5,7 @@
 
 # Two-wrist Factory depth-policy distillation. Build and push this checkout's
 # image before submitting; the released Isaac Lab image does not contain the task.
-# Copy model_45200_baseline.pt to source/isaaclab_assets/data/checkpoints/factory/
+# Copy the selected teacher checkpoint to source/isaaclab_assets/data/checkpoints/factory/
 # before building the image. Configure the wandb OSMO credential for W&B.
 # Start with max_iterations=2 for a smoke run.
 workflow:
@@ -67,7 +67,7 @@ workflow:
             echo "[INFO] Using shared Isaac Lab cache: ${CLUSTER_CACHE_ROOT}"
           fi
 
-          checkpoint="/workspace/isaaclab/source/isaaclab_assets/data/checkpoints/factory/model_45200_baseline.pt"
+          checkpoint="/workspace/isaaclab/source/isaaclab_assets/data/checkpoints/factory/{{ teacher_checkpoint }}"
           if [ ! -f "${checkpoint}" ]; then
             echo "Teacher checkpoint was not baked into the image: ${checkpoint}" >&2
             exit 1
@@ -87,6 +87,7 @@ workflow:
 
 default-values:
   image: nvcr.io/nvidian/octi-isaac-lab:factory-depth-58eb0530d
+  teacher_checkpoint: model_45200_baseline.pt
   num_envs: 16
   max_iterations: 15000
   num_cpu: 8
