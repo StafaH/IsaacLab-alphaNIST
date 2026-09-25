@@ -1,0 +1,129 @@
+# Copyright (c) 2022-2026, The Isaac Lab Project Developers (https://github.com/isaac-sim/IsaacLab/blob/main/CONTRIBUTORS.md).
+# All rights reserved.
+#
+# SPDX-License-Identifier: BSD-3-Clause
+
+"""Factory variant scenes and observations for depth-policy distillation."""
+
+from isaaclab_newton.renderers import NewtonWarpRendererCfg
+
+import isaaclab.sim as sim_utils
+from isaaclab.managers import ObservationGroupCfg as ObsGroup
+from isaaclab.managers import ObservationTermCfg as ObsTerm
+from isaaclab.managers import SceneEntityCfg
+from isaaclab.sensors import CameraCfg
+from isaaclab.utils.configclass import configclass
+
+from isaaclab_tasks.utils.presets import MultiBackendRendererCfg
+
+from . import mdp
+from .factory_variant_env_cfg import FactoryVariantEnvCfg, FactoryVariantObservationsCfg
+from .factory_variant_scene_cfg import FactoryVariantSceneCfg
+from .mdp.depth import factory_depth_image
+
+_PANDA_HAND_PRIM_PATH = (
+    "{ENV_REGEX_NS}/Robot/Geometry/panda_link0/panda_link1/panda_link2/panda_link3/"
+    "panda_link4/panda_link5/panda_link6/panda_link7/panda_hand"
+)
+
+
+def _depth_camera(
+    prim_path: str, position: tuple[float, float, float], rotation: tuple[float, float, float, float], resolution: int
+) -> CameraCfg:
+    return CameraCfg(
+        prim_path=prim_path,
+        offset=CameraCfg.OffsetCfg(pos=position, rot=rotation, convention="world"),
+        data_types=["depth"],
+        spawn=sim_utils.PinholeCameraCfg(
+            focal_length=24.0, focus_distance=400.0, horizontal_aperture=20.955, clipping_range=(0.001, 20.0)
+        ),
+        width=resolution,
+        height=resolution,
+        update_period=0.0,
+        update_latest_camera_pose=True,
+        renderer_cfg=MultiBackendRendererCfg(default=NewtonWarpRendererCfg(), newton_renderer=NewtonWarpRendererCfg()),
+    )
+
+
+@configclass
+class FactoryDepthSceneCfg(FactoryVariantSceneCfg):
+    """Variant scene with two depth cameras attached to the Panda hand."""
+
+    num_envs: int = 16
+    wrist_camera_1: CameraCfg = _depth_camera(
+        f"{_PANDA_HAND_PRIM_PATH}/wrist_cam1",
+        (0.0735, -0.0733, 0.0293),
+        (-0.4269, 0.3430, 0.8171, 0.1801),
+        128,
+    )
+    wrist_camera_2: CameraCfg = _depth_camera(
+        f"{_PANDA_HAND_PRIM_PATH}/wrist_cam2",
+        (-0.0743, 0.0744, 0.0294),
+        (-0.1794, -0.8184, 0.3390, -0.4280),
+        512,
+    )
+
+
+@configclass
+class FactoryDepthThirdPersonSceneCfg(FactoryDepthSceneCfg):
+    """Add the provisional external depth-camera pose to the wrist-camera scene."""
+
+    third_person_camera: CameraCfg = _depth_camera(
+        "{ENV_REGEX_NS}/front_cam1",
+        (0.64000376, 0.48895482, 0.35774013),
+        (0.1184236991465275, 0.07274926614383334, 0.5183550830869798, 0.8437958162931816),
+        512,
+    )
+
+
+@configclass
+class FactoryDepthObservationsCfg(FactoryVariantObservationsCfg):
+    """Keep checkpoint-compatible teacher groups and add deployable student groups."""
+
+    @configclass
+    class ProprioCfg(ObsGroup):
+        joint_pos = ObsTerm(func=mdp.joint_pos, history_length=5)
+        prev_action = ObsTerm(func=mdp.last_action, history_length=5)
+
+        def __post_init__(self) -> None:
+            self.enable_corruption = False
+            self.concatenate_terms = True
+
+    @configclass
+    class WristDepth1Cfg(ObsGroup):
+        image = ObsTerm(func=factory_depth_image, params={"sensor_cfg": SceneEntityCfg("wrist_camera_1")})
+
+    @configclass
+    class WristDepth2Cfg(ObsGroup):
+        image = ObsTerm(func=factory_depth_image, params={"sensor_cfg": SceneEntityCfg("wrist_camera_2")})
+
+    proprio: ProprioCfg = ProprioCfg()
+    wrist_depth_1: WristDepth1Cfg = WristDepth1Cfg()
+    wrist_depth_2: WristDepth2Cfg = WristDepth2Cfg()
+
+
+@configclass
+class FactoryDepthThirdPersonObservationsCfg(FactoryDepthObservationsCfg):
+    """Add an optional external camera observation group."""
+
+    @configclass
+    class ThirdPersonDepthCfg(ObsGroup):
+        image = ObsTerm(func=factory_depth_image, params={"sensor_cfg": SceneEntityCfg("third_person_camera")})
+
+    third_person_depth: ThirdPersonDepthCfg = ThirdPersonDepthCfg()
+
+
+@configclass
+class FactoryDepthEnvCfg(FactoryVariantEnvCfg):
+    """Two-camera depth student with an unchanged privileged teacher."""
+
+    scene: FactoryDepthSceneCfg = FactoryDepthSceneCfg()
+    observations: FactoryDepthObservationsCfg = FactoryDepthObservationsCfg()
+
+
+@configclass
+class FactoryDepthThirdPersonEnvCfg(FactoryDepthEnvCfg):
+    """Three-camera depth student with a provisional external viewpoint."""
+
+    scene: FactoryDepthThirdPersonSceneCfg = FactoryDepthThirdPersonSceneCfg()
+    observations: FactoryDepthThirdPersonObservationsCfg = FactoryDepthThirdPersonObservationsCfg()

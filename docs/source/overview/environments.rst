@@ -569,6 +569,41 @@ override. For example::
 same size pattern (4, 8, 12, 16 mm). The gear names are
 ``industreal_gear_mesh_{small,medium,large}``.
 
+Factory variant depth-policy distillation
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+``IsaacContrib-Factory-Variant-Depth-Franka`` distills a variant PPO actor into a
+student using two depth cameras mounted on ``panda_hand``, measured arm and gripper
+joint positions, and previous actions. The teacher retains the
+original ``policy`` and ``perception`` observations, including privileged assembly
+poses and mesh point clouds. The student model reads only its proprioception and
+camera groups.
+``IsaacContrib-Factory-Variant-Depth-ThirdPerson-Franka`` adds a provisional
+external camera for ablation; its pose must be calibrated before robot deployment.
+
+The cameras render at 128 × 128 and 512 × 512 pixels for wrist cameras one and two.
+The external camera renders at 512 × 512 pixels. All depth observations are sampled
+to 128 × 128 pixels. Each pixel contains camera-plane depth [m] divided by 2.0 and
+a validity flag. Depth outside [0.05, 2.0] m or non-finite depth becomes zero with
+an invalid flag. The exported student takes ``obs`` (85 values: five oldest-to-newest
+samples of nine joint positions, followed by five samples of eight previous actions),
+``wrist_depth_1``, and ``wrist_depth_2`` in [H, W, 2] layout. The optional model
+also takes ``third_person_depth``. Real-camera preprocessing must use the same
+convention. These camera transforms are initial estimates and should be checked
+visually before training. The action interface remains the variant task's relative
+joint-position and gripper command at 25 Hz.
+
+Train with a compatible PPO actor checkpoint, for example::
+
+    uv run isaaclab train --task IsaacContrib-Factory-Variant-Depth-Franka \
+        --rl_library rsl_rl --agent rsl_rl_distillation_cfg_entry_point \
+        --checkpoint /path/to/variant_teacher.pt
+
+Start with a small environment count because camera rendering and rollout storage
+use substantially more memory than state-only training. The third-person task uses
+the same command with its own task name. Verify the camera views, depth validity,
+and per-variant success before using an exported student on a robot.
+
 AutoMate
 ~~~~~~~~
 
@@ -1433,6 +1468,14 @@ including disabling runtime perturbations used for training.
       - Direct
       - **rl_games** (PPO)
       -
+    * - IsaacContrib-Factory-Variant-Depth-Franka
+      - Manager Based
+      - **rsl_rl** (DISTILLATION)
+      - **renderer=** ``isaacsim_rtx``, ``newton_renderer``, ``ovrtx``
+    * - IsaacContrib-Factory-Variant-Depth-ThirdPerson-Franka
+      - Manager Based
+      - **rsl_rl** (DISTILLATION)
+      - **renderer=** ``isaacsim_rtx``, ``newton_renderer``, ``ovrtx``
     * - IsaacContrib-Factory-Variant-Franka
       - Manager Based
       - **rsl_rl** (PPO)

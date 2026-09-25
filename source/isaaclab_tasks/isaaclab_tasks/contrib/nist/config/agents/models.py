@@ -41,6 +41,11 @@ class SimBaModelCfg:
         activation: str = MISSING
         last_activation: str | None = None
 
+    @configclass
+    class DepthEncoderCfg(EncoderCfg):
+        class_name: str = "isaaclab_tasks.contrib.nist.config.agents.models:DepthEncoder"
+        output_dim: int = 128
+
     class_name: str = "isaaclab_tasks.contrib.nist.config.agents.models:SimBaModel"
     hidden_dim: int = MISSING
     num_blocks: int = 2
@@ -73,6 +78,31 @@ class MLPEncoder(nn.Module):
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         return self.mlp(x.flatten(start_dim=-self.feature_rank))
+
+
+class DepthEncoder(nn.Module):
+    """Encode normalized depth and validity images without flattening their pixels."""
+
+    def __init__(self, input_shape: tuple[int, ...], output_dim: int = 128) -> None:
+        super().__init__()
+        if len(input_shape) != 3 or input_shape[-1] != 2:
+            raise ValueError(f"DepthEncoder expects [H, W, 2], received {input_shape}.")
+        self.output_dim = output_dim
+        self.cnn = nn.Sequential(
+            nn.Conv2d(2, 16, kernel_size=5, stride=2, padding=2),
+            nn.ELU(),
+            nn.Conv2d(16, 32, kernel_size=5, stride=2, padding=2),
+            nn.ELU(),
+            nn.Conv2d(32, 64, kernel_size=3, stride=2, padding=1),
+            nn.ELU(),
+            nn.AdaptiveAvgPool2d((4, 4)),
+            nn.Flatten(),
+            nn.Linear(64 * 4 * 4, output_dim),
+            nn.ELU(),
+        )
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return self.cnn(x.permute(0, 3, 1, 2).contiguous())
 
 
 class SimBaBlock(nn.Module):
@@ -226,10 +256,14 @@ class SimBaModel(MLPModel):
 
     def as_jit(self) -> nn.Module:
         """Return a TorchScript-compatible inference model."""
+        if len(self.encoded_obs_groups) in (2, 3):
+            return _TorchMultiEncoderSimBaModel(self)
         return _TorchSimBaModel(self)
 
     def as_onnx(self, verbose: bool = False) -> nn.Module:
         """Return an ONNX-compatible inference model."""
+        if len(self.encoded_obs_groups) in (2, 3):
+            return _OnnxMultiEncoderSimBaModel(self, verbose)
         return _OnnxSimBaModel(self, verbose)
 
     def _get_obs_dim(self, obs: TensorDict, obs_groups: dict[str, list[str]], obs_set: str) -> tuple[list[str], int]:
@@ -300,6 +334,72 @@ class _OnnxSimBaModel(_TorchSimBaModel):
     def input_names(self) -> list[str]:
         """Names of the ONNX inputs."""
         return ["obs", self.encoded_obs_group]
+
+    @property
+    def output_names(self) -> list[str]:
+        """Names of the ONNX outputs."""
+        return ["actions"]
+
+
+class _TorchMultiEncoderSimBaModel(nn.Module):
+    """Export a SimBa policy with two or three image encoders."""
+
+    def __init__(self, model: SimBaModel) -> None:
+        super().__init__()
+        if len(model.encoded_obs_groups) not in (2, 3):
+            raise ValueError("Multi-encoder export requires two or three encoded groups.")
+        groups = model.encoded_obs_groups
+        self.obs_normalizer = copy.deepcopy(model.obs_normalizer)
+        self.encoder_normalizer_1 = copy.deepcopy(model.encoder_normalizers[groups[0]])
+        self.encoder_normalizer_2 = copy.deepcopy(model.encoder_normalizers[groups[1]])
+        self.encoder_1 = copy.deepcopy(model.encoders[groups[0]])
+        self.encoder_2 = copy.deepcopy(model.encoders[groups[1]])
+        self.has_third_encoder = len(groups) == 3
+        self.encoder_normalizer_3 = (
+            copy.deepcopy(model.encoder_normalizers[groups[2]]) if self.has_third_encoder else nn.Identity()
+        )
+        self.encoder_3 = copy.deepcopy(model.encoders[groups[2]]) if self.has_third_encoder else nn.Identity()
+        self.mlp = copy.deepcopy(model.mlp)
+        self.deterministic_output = (
+            model.distribution.as_deterministic_output_module() if model.distribution is not None else nn.Identity()
+        )
+
+    def forward(
+        self, state: torch.Tensor, image_1: torch.Tensor, image_2: torch.Tensor, image_3: torch.Tensor | None = None
+    ) -> torch.Tensor:
+        """Run deterministic inference from state and two or three image tensors."""
+        parts = [
+            self.obs_normalizer(state),
+            self.encoder_1(self.encoder_normalizer_1(image_1)),
+            self.encoder_2(self.encoder_normalizer_2(image_2)),
+        ]
+        if self.has_third_encoder:
+            assert image_3 is not None
+            parts.append(self.encoder_3(self.encoder_normalizer_3(image_3)))
+        return self.deterministic_output(self.mlp(torch.cat(parts, dim=-1)))
+
+    @torch.jit.export
+    def reset(self) -> None:
+        """Reset recurrent state (no-op for this feed-forward model)."""
+        pass
+
+
+class _OnnxMultiEncoderSimBaModel(_TorchMultiEncoderSimBaModel):
+    def __init__(self, model: SimBaModel, verbose: bool) -> None:
+        super().__init__(model)
+        self.verbose = verbose
+        self.state_dim = model.obs_dim
+        self.encoded_input_shapes = [model.encoder_input_shapes[group] for group in model.encoded_obs_groups]
+        self.encoded_obs_groups = model.encoded_obs_groups
+
+    def get_dummy_inputs(self) -> tuple[torch.Tensor, ...]:
+        """Return representative state and image inputs."""
+        return (torch.zeros(1, self.state_dim),) + tuple(torch.zeros(1, *shape) for shape in self.encoded_input_shapes)
+
+    @property
+    def input_names(self) -> list[str]:
+        """Names of the ONNX inputs."""
+        return ["obs", *self.encoded_obs_groups]
 
     @property
     def output_names(self) -> list[str]:

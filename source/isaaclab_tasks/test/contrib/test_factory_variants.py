@@ -37,13 +37,19 @@ from isaaclab_tasks.contrib.nist.assembly_variants import (
     INDUSTREAL_ASSEMBLY_VARIANT_NAMES,
 )
 from isaaclab_tasks.contrib.nist.config.agents.models import (
+    DepthEncoder,
     MLPEncoder,
     SimBaBlock,
     SimBaModel,
     SimBaModelCfg,
     SimBaNetwork,
 )
+from isaaclab_tasks.contrib.nist.config.agents.rsl_rl_depth_distillation_cfg import (
+    FactoryDepthDistillationRunnerCfg,
+    FactoryDepthThirdPersonDistillationRunnerCfg,
+)
 from isaaclab_tasks.contrib.nist.config.agents.rsl_rl_ppo_cfg import FactoryVariantPPORunnerCfg
+from isaaclab_tasks.contrib.nist.factory_depth_env_cfg import FactoryDepthEnvCfg
 from isaaclab_tasks.contrib.nist.factory_env_cfg import FactoryBaseEnvCfg as StaticFactoryEnvCfg
 from isaaclab_tasks.contrib.nist.factory_variant_env_cfg import (
     FactoryVariantEnvCfg,
@@ -51,6 +57,7 @@ from isaaclab_tasks.contrib.nist.factory_variant_env_cfg import (
 )
 from isaaclab_tasks.contrib.nist.factory_variant_scene_cfg import FactoryVariantSceneCfg, _paired_clone_strategy
 from isaaclab_tasks.contrib.nist.mdp.assembly_variants import AssemblyVariantContext
+from isaaclab_tasks.contrib.nist.mdp.depth import preprocess_factory_depth
 from isaaclab_tasks.contrib.nist.mdp.observations import (
     _scene_point_cloud_in_root_frame,
     asset_link_velocity_in_root_asset_frame,
@@ -116,6 +123,52 @@ def test_factory_variant_uses_the_nist_composition_root() -> None:
         "IsaacContrib-Factory-V2-Franka",
         "IsaacContrib-Factory-V2-Video-Franka",
     }.intersection(gym.registry)
+
+
+def test_depth_student_keeps_teacher_observation_contract() -> None:
+    """The PPO checkpoint loads against the original two teacher groups."""
+    cfg = FactoryDepthDistillationRunnerCfg()
+    ppo = FactoryVariantPPORunnerCfg()
+    assert cfg.obs_groups["teacher"] == ppo.obs_groups.default["actor"]
+    assert cfg.teacher.to_dict() == ppo.actor.to_dict()
+    assert cfg.obs_groups["student"] == ["proprio", "wrist_depth_1", "wrist_depth_2"]
+    env_cfg = FactoryDepthEnvCfg()
+    assert env_cfg.observations.proprio.joint_pos.history_length == 5
+    assert not hasattr(env_cfg.observations.proprio, "joint_vel")
+    assert env_cfg.scene.wrist_camera_1.update_latest_camera_pose
+    assert env_cfg.scene.wrist_camera_2.update_latest_camera_pose
+
+
+def test_factory_depth_preprocessing_and_encoder() -> None:
+    """Invalid depth remains distinguishable from valid near-range depth."""
+    depth = torch.tensor([[[[1.0], [float("inf")]], [[0.01], [2.0]]]])
+    image = preprocess_factory_depth(depth, output_size=None)
+    expected = torch.tensor([[[[0.5, 1.0], [0.0, 0.0]], [[0.0, 0.0], [1.0, 1.0]]]])
+    torch.testing.assert_close(image, expected)
+    encoder = DepthEncoder((2, 2, 2), output_dim=8)
+    assert encoder(image).shape == (1, 8)
+
+
+@pytest.mark.parametrize(
+    "runner_cfg", [FactoryDepthDistillationRunnerCfg, FactoryDepthThirdPersonDistillationRunnerCfg]
+)
+def test_factory_depth_student_exports_all_cameras(runner_cfg: type) -> None:
+    """Exported student inference preserves both wrist inputs and the optional external input."""
+    cfg = runner_cfg()
+    groups = cfg.obs_groups["student"]
+    obs = TensorDict(
+        {group: torch.zeros(2, 85) if group == "proprio" else torch.zeros(2, 16, 16, 2) for group in groups},
+        batch_size=[2],
+    )
+    model_cfg = cfg.student.to_dict()
+    model_cfg.pop("class_name")
+    model = SimBaModel(obs, cfg.obs_groups, "student", 8, **model_cfg)
+    inputs = (obs["proprio"], *(obs[group] for group in groups[1:]))
+    scripted = torch.jit.script(model.as_jit())
+    torch.testing.assert_close(scripted(*inputs), model(obs))
+    onnx_model = model.as_onnx()
+    assert onnx_model.input_names == ["obs", *groups[1:]]
+    assert len(onnx_model.get_dummy_inputs()) == len(groups)
 
 
 def test_scene_uses_one_ordered_pair_bank() -> None:

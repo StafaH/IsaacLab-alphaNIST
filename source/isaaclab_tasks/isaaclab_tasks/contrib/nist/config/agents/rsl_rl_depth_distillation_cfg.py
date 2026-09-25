@@ -1,0 +1,59 @@
+# Copyright (c) 2022-2026, The Isaac Lab Project Developers (https://github.com/isaac-sim/IsaacLab/blob/main/CONTRIBUTORS.md).
+# All rights reserved.
+#
+# SPDX-License-Identifier: BSD-3-Clause
+
+"""Distillation configs for Factory wrist-depth students."""
+
+import copy
+
+from isaaclab.utils.configclass import configclass
+
+from isaaclab_rl.rsl_rl import RslRlDistillationAlgorithmCfg, RslRlDistillationRunnerCfg, RslRlMLPModelCfg
+
+from .models import SimBaModelCfg
+from .rsl_rl_ppo_cfg import FactoryVariantPPORunnerCfg
+
+
+def _student_model(include_third_person: bool = False) -> SimBaModelCfg:
+    encoders = {
+        "wrist_depth_1": SimBaModelCfg.DepthEncoderCfg(),
+        "wrist_depth_2": SimBaModelCfg.DepthEncoderCfg(),
+    }
+    if include_third_person:
+        encoders["third_person_depth"] = SimBaModelCfg.DepthEncoderCfg()
+    return SimBaModelCfg(
+        distribution_cfg=RslRlMLPModelCfg.GaussianDistributionCfg(init_std=0.1, std_type="scalar"),
+        obs_normalization=True,
+        hidden_dim=256,
+        num_blocks=2,
+        expansion_factor=4,
+        activation="swish",
+        encoder_cfg=encoders,
+    )
+
+
+@configclass
+class FactoryDepthDistillationRunnerCfg(RslRlDistillationRunnerCfg):
+    """Distill a checkpoint-compatible variant teacher into a two-camera student."""
+
+    num_steps_per_env = 32
+    max_iterations = 15000
+    save_interval = 200
+    experiment_name = "factory_depth"
+    obs_groups = {"student": ["proprio", "wrist_depth_1", "wrist_depth_2"], "teacher": ["policy", "perception"]}
+    student: SimBaModelCfg = _student_model()
+    teacher: SimBaModelCfg = copy.deepcopy(FactoryVariantPPORunnerCfg().actor)
+    algorithm = RslRlDistillationAlgorithmCfg(num_learning_epochs=2, learning_rate=1.0e-4, gradient_length=8)
+
+
+@configclass
+class FactoryDepthThirdPersonDistillationRunnerCfg(FactoryDepthDistillationRunnerCfg):
+    """Distill with the provisional third-person camera in addition to both wrists."""
+
+    experiment_name = "factory_depth_third_person"
+    obs_groups = {
+        "student": ["proprio", "wrist_depth_1", "wrist_depth_2", "third_person_depth"],
+        "teacher": ["policy", "perception"],
+    }
+    student: SimBaModelCfg = _student_model(include_third_person=True)
