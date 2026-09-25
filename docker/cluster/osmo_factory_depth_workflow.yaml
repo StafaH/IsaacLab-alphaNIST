@@ -6,7 +6,7 @@
 # Two-wrist Factory depth-policy distillation. Build and push this checkout's
 # image before submitting; the released Isaac Lab image does not contain the task.
 # Copy model_45200_baseline.pt to source/isaaclab_assets/data/checkpoints/factory/
-# before building the image. Configure the wb-auth OSMO credential for W&B.
+# before building the image. Configure the wandb OSMO credential for W&B.
 # Start with max_iterations=2 for a smoke run.
 workflow:
   name: factory-depth-distillation
@@ -27,11 +27,15 @@ workflow:
       command: ["bash"]
       args: ["/tmp/run.sh"]
       environment:
+        ISAACLAB_WORKFLOW_ID: "{{workflow_id}}"
         ACCEPT_EULA: Y
         OMNI_KIT_ACCEPT_EULA: "YES"
+        OMNICLIENT_HUB_MODE: disabled
+        PXR_WORK_THREAD_LIMIT: "1"
+        WANDB_USERNAME: "{{ wandb_entity }}"
       credentials:
-        wb-auth:
-          WANDB_API_KEY: wb_api_key
+        wandb:
+          WANDB_API_KEY: wandb_api_key
       files:
       - path: /tmp/run.sh
         contents: |
@@ -42,6 +46,25 @@ workflow:
 
           if [ -e /usr/share/vulkan ] && [ -e /etc/vulkan ] && [ -w /usr/share ]; then
             mv /usr/share/vulkan /usr/share/vulkan_hidden
+          fi
+
+          CLUSTER_CACHE_ROOT="{{ cluster_cache_root }}"
+          if [ -z "${CLUSTER_CACHE_ROOT}" ]; then
+            for candidate in /mnt/amlfs-*/home/{{ cache_user }}; do
+              if [ -d "${candidate}" ] && [ -w "${candidate}" ]; then
+                CLUSTER_CACHE_ROOT="${candidate}/.cache/isaaclab-cluster"
+                break
+              fi
+            done
+          fi
+          if [ -n "${CLUSTER_CACHE_ROOT}" ]; then
+            IMAGE_CACHE_KEY="{{ image }}"
+            CLUSTER_CACHE_ROOT="${CLUSTER_CACHE_ROOT}/${ISAACSIM_VERSION:-unknown}/${IMAGE_CACHE_KEY##*/}"
+            mkdir -p "${CLUSTER_CACHE_ROOT}/uv" "${CLUSTER_CACHE_ROOT}/warp"
+            export UV_CACHE_DIR="${CLUSTER_CACHE_ROOT}/uv"
+            export UV_LINK_MODE=copy
+            export WARP_CACHE_PATH="${CLUSTER_CACHE_ROOT}/warp"
+            echo "[INFO] Using shared Isaac Lab cache: ${CLUSTER_CACHE_ROOT}"
           fi
 
           checkpoint="/workspace/isaaclab/source/isaaclab_assets/data/checkpoints/factory/model_45200_baseline.pt"
@@ -60,7 +83,7 @@ workflow:
             --logger wandb \
             --log_project_name factory-depth-mimic \
             --num_envs {{ num_envs }} \
-            --max_iterations {{ max_iterations }}
+            --max_iterations {{ max_iterations }} {{ args }}
 
 default-values:
   image: nvcr.io/nvidian/octi-isaac-lab:factory-depth-58eb0530d
@@ -70,3 +93,7 @@ default-values:
   memory: 64
   storage: 96
   platform: dgx-h100
+  cache_user: iakinola
+  cluster_cache_root: ""
+  wandb_entity: nvr-srl
+  args: ""
