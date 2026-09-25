@@ -61,6 +61,7 @@ _build
 
 # Pre-Trained Checkpoints
 /.pretrained_checkpoints/
+/source/isaaclab_assets/data/checkpoints/
 
 # Teleop Recorded Dataset
 /datasets/
