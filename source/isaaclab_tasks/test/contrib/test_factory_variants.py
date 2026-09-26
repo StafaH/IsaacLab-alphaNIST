@@ -49,6 +49,7 @@ from isaaclab_tasks.contrib.nist.config.agents.rsl_rl_depth_distillation_cfg imp
     FactoryDepthDistillationRunnerCfg,
     FactoryDepthThirdPersonDistillationRunnerCfg,
 )
+from isaaclab_tasks.contrib.nist.config.agents.rsl_rl_depth_ppo_cfg import FactoryDepthPPORunnerCfg
 from isaaclab_tasks.contrib.nist.config.agents.rsl_rl_ppo_cfg import FactoryVariantPPORunnerCfg
 from isaaclab_tasks.contrib.nist.factory_depth_env_cfg import FactoryDepthEnvCfg
 from isaaclab_tasks.contrib.nist.factory_env_cfg import FactoryBaseEnvCfg as StaticFactoryEnvCfg
@@ -138,6 +139,22 @@ def test_depth_student_keeps_teacher_observation_contract() -> None:
     assert not hasattr(env_cfg.observations.proprio, "joint_vel")
     assert env_cfg.scene.wrist_camera_1.update_latest_camera_pose
     assert env_cfg.scene.wrist_camera_2.update_latest_camera_pose
+
+
+def test_factory_depth_ppo_uses_images_only_for_actor() -> None:
+    """Direct PPO trains the depth actor while keeping privileged inputs in the critic."""
+    spec = gym.spec("IsaacContrib-Factory-Variant-Depth-Franka")
+    assert spec.kwargs["rsl_rl_cfg_entry_point"].endswith("rsl_rl_depth_ppo_cfg:FactoryDepthPPORunnerCfg")
+
+    cfg = FactoryDepthPPORunnerCfg()
+    assert cfg.class_name == "OnPolicyRunner"
+    assert cfg.obs_groups == {
+        "actor": ["proprio", "wrist_depth_1", "wrist_depth_2"],
+        "critic": ["policy", "perception"],
+    }
+    assert set(cfg.actor.encoder_cfg) == {"wrist_depth_1", "wrist_depth_2"}
+    assert set(cfg.critic.encoder_cfg) == {"perception"}
+    assert cfg.actor.distribution_cfg.init_std == FactoryVariantPPORunnerCfg().actor.distribution_cfg.init_std
 
 
 def test_factory_depth_preprocessing_and_encoder() -> None:

@@ -1,0 +1,87 @@
+# Copyright (c) 2022-2026, The Isaac Lab Project Developers (https://github.com/isaac-sim/IsaacLab/blob/main/CONTRIBUTORS.md).
+# All rights reserved.
+#
+# SPDX-License-Identifier: BSD-3-Clause
+
+# Train the two-wrist Factory depth actor directly with PPO and spatial-softmax encoders.
+# Build and push this checkout's image before submitting the workflow.
+workflow:
+  name: factory-depth-ppo-spatial-softmax
+  resources:
+    default:
+      gpu: 1
+      cpu: 8
+      memory: 64Gi
+      storage: 96Gi
+      platform: dgx-h100
+
+  groups:
+  - name: training
+    tasks:
+    - name: trainer
+      lead: true
+      image: "{{ image }}"
+      command: ["bash"]
+      args: ["/tmp/run.sh"]
+      environment:
+        ISAACLAB_WORKFLOW_ID: "{{workflow_id}}"
+        ACCEPT_EULA: Y
+        OMNI_KIT_ACCEPT_EULA: "YES"
+        OMNICLIENT_HUB_MODE: disabled
+        PXR_WORK_THREAD_LIMIT: "1"
+        WANDB_USERNAME: "{{ wandb_entity }}"
+      credentials:
+        wandb:
+          WANDB_API_KEY: wandb_api_key
+      files:
+      - path: /tmp/run.sh
+        contents: |
+          set -euo pipefail
+          export OMP_NUM_THREADS={{ num_cpu }}
+          export MKL_NUM_THREADS="${OMP_NUM_THREADS}"
+          export OPENBLAS_NUM_THREADS="${OMP_NUM_THREADS}"
+
+          if [ -e /usr/share/vulkan ] && [ -e /etc/vulkan ] && [ -w /usr/share ]; then
+            mv /usr/share/vulkan /usr/share/vulkan_hidden
+          fi
+
+          CLUSTER_CACHE_ROOT="{{ cluster_cache_root }}"
+          if [ -z "${CLUSTER_CACHE_ROOT}" ]; then
+            for candidate in /mnt/amlfs-*/home/{{ cache_user }}; do
+              if [ -d "${candidate}" ] && [ -w "${candidate}" ]; then
+                CLUSTER_CACHE_ROOT="${candidate}/.cache/isaaclab-cluster"
+                break
+              fi
+            done
+          fi
+          if [ -n "${CLUSTER_CACHE_ROOT}" ]; then
+            IMAGE_CACHE_KEY="{{ image }}"
+            CLUSTER_CACHE_ROOT="${CLUSTER_CACHE_ROOT}/${ISAACSIM_VERSION:-unknown}/${IMAGE_CACHE_KEY##*/}"
+            mkdir -p "${CLUSTER_CACHE_ROOT}/uv" "${CLUSTER_CACHE_ROOT}/warp"
+            export UV_CACHE_DIR="${CLUSTER_CACHE_ROOT}/uv"
+            export UV_LINK_MODE=copy
+            export WARP_CACHE_PATH="${CLUSTER_CACHE_ROOT}/warp"
+            echo "[INFO] Using shared Isaac Lab cache: ${CLUSTER_CACHE_ROOT}"
+          fi
+
+          cd {{output}}
+          uv run --no-sync --project /workspace/isaaclab isaaclab train \
+            --rl_library rsl_rl \
+            --task IsaacContrib-Factory-Variant-Depth-Franka \
+            --logger wandb \
+            --log_project_name factory-depth-ppo \
+            --num_envs {{ num_envs }} \
+            --max_iterations {{ max_iterations }} \
+            agent.actor.encoder_cfg.wrist_depth_1.pooling=spatial_softmax \
+            agent.actor.encoder_cfg.wrist_depth_2.pooling=spatial_softmax \
+            agent.experiment_name=factory_depth_ppo_spatial_softmax {{ args }}
+
+default-values:
+  image: nvcr.io/nvidian/octi-isaac-lab:factory-depth-ppo-spatial-softmax-20260926
+  num_envs: 16
+  max_iterations: 15000
+  num_cpu: 8
+  cache_user: iakinola
+  cluster_cache_root: ""
+  wandb_entity: nvr-srl
+  args: ""

@@ -569,15 +569,16 @@ override. For example::
 same size pattern (4, 8, 12, 16 mm). The gear names are
 ``industreal_gear_mesh_{small,medium,large}``.
 
-Factory variant depth-policy distillation
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Factory variant depth-policy training
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-``IsaacContrib-Factory-Variant-Depth-Franka`` distills a variant PPO actor into a
-student using two depth cameras mounted on ``panda_hand``, measured arm and gripper
-joint positions, and previous actions. The teacher retains the
+``IsaacContrib-Factory-Variant-Depth-Franka`` trains a policy using two depth cameras
+mounted on ``panda_hand``, measured arm and gripper joint positions, and previous
+actions. Direct PPO training uses these deployable observations for the actor and the
 original ``policy`` and ``perception`` observations, including privileged assembly
-poses and mesh point clouds. The student model reads only its proprioception and
-camera groups.
+poses and mesh point clouds, for the critic. The task keeps the variant environment's
+reset strategies and rewards. A separate distillation configuration trains the same
+camera actor from a compatible variant PPO teacher checkpoint.
 ``IsaacContrib-Factory-Variant-Depth-ThirdPerson-Franka`` adds a provisional
 external camera for ablation; its pose must be calibrated before robot deployment.
 
@@ -593,7 +594,20 @@ convention. These camera transforms are initial estimates and should be checked
 visually before training. The action interface remains the variant task's relative
 joint-position and gripper command at 25 Hz.
 
-Train with a compatible PPO actor checkpoint, for example::
+Train the depth actor directly with PPO, without a teacher checkpoint::
+
+    uv run isaaclab train --task IsaacContrib-Factory-Variant-Depth-Franka \
+        --rl_library rsl_rl \
+        agent.actor.encoder_cfg.wrist_depth_1.pooling=spatial_softmax \
+        agent.actor.encoder_cfg.wrist_depth_2.pooling=spatial_softmax \
+        agent.experiment_name=factory_depth_ppo_spatial_softmax
+
+The actor's two image encoders use average pooling unless overridden. The privileged
+critic is used only during PPO training; policy inference uses the actor's proprioception
+and camera groups.
+
+To train by teacher-to-student distillation instead, provide a compatible PPO actor
+checkpoint, for example::
 
     uv run isaaclab train --task IsaacContrib-Factory-Variant-Depth-Franka \
         --rl_library rsl_rl --agent rsl_rl_distillation_cfg_entry_point \

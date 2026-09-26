@@ -15,7 +15,7 @@ from .models import SimBaModelCfg
 from .rsl_rl_ppo_cfg import FactoryVariantPPORunnerCfg
 
 
-def _student_model(include_third_person: bool = False) -> SimBaModelCfg:
+def _student_model(include_third_person: bool = False, init_std: float = 0.1) -> SimBaModelCfg:
     encoders = {
         "wrist_depth_1": SimBaModelCfg.DepthEncoderCfg(),
         "wrist_depth_2": SimBaModelCfg.DepthEncoderCfg(),
@@ -23,7 +23,7 @@ def _student_model(include_third_person: bool = False) -> SimBaModelCfg:
     if include_third_person:
         encoders["third_person_depth"] = SimBaModelCfg.DepthEncoderCfg()
     return SimBaModelCfg(
-        distribution_cfg=RslRlMLPModelCfg.GaussianDistributionCfg(init_std=0.1, std_type="scalar"),
+        distribution_cfg=RslRlMLPModelCfg.GaussianDistributionCfg(init_std=init_std, std_type="scalar"),
         obs_normalization=True,
         hidden_dim=256,
         num_blocks=2,
