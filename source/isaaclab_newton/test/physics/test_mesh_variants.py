@@ -7,6 +7,7 @@
 
 from types import SimpleNamespace
 
+import newton
 import numpy as np
 import pytest
 import torch
@@ -17,6 +18,8 @@ from isaaclab_newton.physics.mesh_variants import (
     _prepare_mesh_variant_resources,
     build_mesh_variant_sets,
 )
+from isaaclab_newton.physics.newton_manager import NewtonManager
+from isaaclab_newton.renderers.newton_warp_renderer import _enable_mesh_variant_camera_shapes
 from newton import Mesh, ModelBuilder
 
 from isaaclab.managers import SceneEntityCfg
@@ -206,6 +209,61 @@ def test_build_mesh_variant_sets_keeps_render_shapes_outside_model() -> None:
     assert render_set.visual_variants[0][0].source is small.shape_source[0]
     assert render_set.collision_variants[1][0].source is definition.variant_builders[1].shape_source[0]
     assert render_set.collision_variants[1][0].scale == tuple(definition.variant_builders[1].shape_scale[0])
+
+
+@pytest.mark.parametrize(
+    "device",
+    ["cpu", pytest.param("cuda:0", marks=pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA unavailable"))],
+)
+def test_variant_camera_shapes_render_and_cover_other_variants(monkeypatch: pytest.MonkeyPatch, device: str) -> None:
+    """The camera can trace live shapes while their bounds cover a later mesh switch."""
+    cfg = SimpleNamespace(mesh_variant_inertia_diagonal_offset=0.0)
+    small = _variant_builder("/World/envs/env_0/object", 0.1)
+    large = _variant_builder("/World/envs/env_1/object", 0.2)
+    plan = _clone_plan(cfg, torch.eye(2, dtype=torch.bool))
+    sources = dict(zip(plan.sources, (small, large), strict=True))
+    builder = ModelBuilder()
+    builder.add_world(small)
+    builder.add_world(large)
+    resources = _prepare_mesh_variant_resources({"object": cfg}, builder, sources, plan)
+    model = builder.finalize(device=device)
+    _disable_mesh_variant_resources(model, resources)
+    state = model.state()
+    _, render_sets = build_mesh_variant_sets({"object": cfg}, model, sources, plan, sources, resources)
+    flags = model.shape_flags.numpy()
+    flags[:2] &= ~int(newton.ShapeFlags.VISIBLE)
+    model.shape_flags.assign(flags)
+    monkeypatch.setattr(NewtonManager, "get_state_0", lambda: state)
+
+    camera_transforms = wp.array(
+        [
+            [wp.transformf(wp.vec3f(x, y, 1.0), wp.quatf(0.0, 0.0, 0.0, 1.0))] * 2
+            for x, y in ((0.0, 0.0), (0.125, -0.1))
+        ],
+        dtype=wp.transformf,
+        device=device,
+    )
+    model.bvh_build_shapes(state)
+    hidden_sensor = newton.sensors.SensorTiledCamera(model)
+    camera_rays = hidden_sensor.utils.compute_camera_rays_pinhole(1, 1, camera_fovs=[0.5, 0.5])
+    depth = hidden_sensor.utils.create_depth_image_output(1, 1, camera_count=2)
+    hidden_sensor.update(state, camera_transforms, camera_rays, depth_image=depth)
+    assert np.all(depth.numpy() <= 0.0)
+
+    _enable_mesh_variant_camera_shapes(model, render_sets)
+    np.testing.assert_array_equal(model.shape_flags.numpy()[2:], flags[2:])
+    sensor = newton.sensors.SensorTiledCamera(model)
+    sensor.update(state, camera_transforms, camera_rays, depth_image=depth)
+    distance = depth.numpy()[:, :, 0, 0]
+    assert distance[0, 0] > distance[1, 0] > 0.0
+    assert distance[0, 1] <= 0.0 < distance[1, 1]
+
+    source_ptrs = model.shape_source_ptr.numpy()
+    source_ptrs[0] = source_ptrs[1]
+    model.shape_source_ptr.assign(source_ptrs)
+    model.bvh_refit_shapes(state)
+    sensor.update(state, camera_transforms, camera_rays, depth_image=depth)
+    np.testing.assert_allclose(depth.numpy()[0, :, 0, 0], distance[1], atol=1e-4)
 
 
 def test_randomize_rigid_body_mesh_samples_spawn_order() -> None:

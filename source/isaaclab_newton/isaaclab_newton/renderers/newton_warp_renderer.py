@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, NoReturn
 
 import newton
+import numpy as np
 import torch
 import warp as wp
 
@@ -20,6 +21,7 @@ from isaaclab.renderers.camera_render_spec import CameraRenderSpec
 from isaaclab.sim import SimulationContext
 from isaaclab.utils.warp.warp_math import convert_camera_frame_orientation_convention_wp, replace_background_depth_wp
 
+from ..physics.mesh_variants import MeshVariantRenderSet
 from ..physics.newton_manager import NewtonManager
 from .newton_warp_renderer_cfg import NewtonWarpRendererCfg
 from .segmentation import NewtonSegmentationMapper, NewtonSegmentationMapping
@@ -45,6 +47,54 @@ def _raise_missing_ppisp_error(exc: ModuleNotFoundError) -> NoReturn:
     if exc.name != "isaaclab_ppisp" and not (exc.name and exc.name.startswith("isaaclab_ppisp.")):
         raise exc
     raise ModuleNotFoundError(_PPISP_IMPORT_ERROR_MESSAGE, name="isaaclab_ppisp") from exc
+
+
+def _apply_mesh_variant_camera_bounds(
+    model: newton.Model, variant_bounds: dict[int, tuple[np.ndarray, np.ndarray]]
+) -> None:
+    bounds = model.bvh_shape_bounds.numpy()
+    for shape_index, (lower, upper) in variant_bounds.items():
+        bounds[shape_index, 0] = lower
+        bounds[shape_index, 1] = upper
+    model.bvh_shape_bounds.assign(bounds)
+    model.bvh_refit_shapes(NewtonManager.get_state_0())
+
+
+def _enable_mesh_variant_camera_shapes(
+    model: newton.Model, render_sets: tuple[MeshVariantRenderSet, ...]
+) -> dict[int, tuple[np.ndarray, np.ndarray]]:
+    """Expose live variant colliders to the camera with bounds valid for every variant."""
+    if not render_sets:
+        return {}
+
+    # The solver updates these live shapes when a variant changes; resource shapes remain hidden.
+    shape_flags = model.shape_flags.numpy()
+    for render_set in render_sets:
+        shape_flags[list(render_set.model_shape_indices)] |= int(newton.ShapeFlags.VISIBLE)
+    model.shape_flags.assign(shape_flags)
+    bvh_flags = newton.ShapeFlags.VISIBLE
+    if NewtonManager._sensor_bvh_has_collision_shapes:
+        bvh_flags |= newton.ShapeFlags.COLLIDE_SHAPES
+    model.bvh_build_shapes(NewtonManager.get_state_0(), shape_flags=bvh_flags)
+    # Existing sensor graphs may reference the BVH allocations replaced above.
+    NewtonManager._invalidate_sensor_graph()
+
+    variant_bounds = {}
+    for render_set in render_sets:
+        shape_count = len(render_set.collision_variants[0])
+        for slot in range(shape_count):
+            meshes: list[newton.Mesh] = []
+            for variant in render_set.collision_variants:
+                source = variant[slot].source
+                if not isinstance(source, newton.Mesh):
+                    raise ValueError("Newton camera mesh variants require mesh collision geometry.")
+                meshes.append(source)
+            lower = np.minimum.reduce([mesh.vertices.min(axis=0) for mesh in meshes])
+            upper = np.maximum.reduce([mesh.vertices.max(axis=0) for mesh in meshes])
+            for shape_index in render_set.model_shape_indices[slot::shape_count]:
+                variant_bounds[shape_index] = (lower, upper)
+    _apply_mesh_variant_camera_bounds(model, variant_bounds)
+    return variant_bounds
 
 
 class RenderData:
@@ -388,6 +438,8 @@ class NewtonWarpRenderer(BaseRenderer):
 
         self.cfg = cfg
         self.newton_sensor: newton.sensors.SensorTiledCamera | None = None
+        self._mesh_variant_bounds: dict[int, tuple[np.ndarray, np.ndarray]] = {}
+        self._mesh_variant_bvh_shape_bounds: wp.array | None = None
         # USD stage captured in ``prepare_cameras``; used by the segmentation mapper to read semantics.
         self._stage: Any = None
         # Shared, scene-static segmentation lookup builder, created lazily in ``create_render_data``.
@@ -411,6 +463,10 @@ class NewtonWarpRenderer(BaseRenderer):
                 "Check the log for earlier Newton model build errors."
             )
 
+        self._mesh_variant_bounds = _enable_mesh_variant_camera_shapes(
+            self._newton_model, NewtonManager._get_mesh_variant_render_sets()
+        )
+        self._mesh_variant_bvh_shape_bounds = self._newton_model.bvh_shape_bounds
         self.newton_sensor = newton.sensors.SensorTiledCamera(
             self._newton_model,
             default_render_config=newton.sensors.SensorTiledCamera.RenderConfig(
@@ -553,6 +609,10 @@ class NewtonWarpRenderer(BaseRenderer):
 
         # Refresh the shadow state under PhysX before the manager refits the BVH.
         NewtonManager.get_state()
+        # A ray-cast sensor can rebuild the shared BVH after the camera's scene update.
+        if self._mesh_variant_bounds and self._mesh_variant_bvh_shape_bounds is not self._newton_model.bvh_shape_bounds:
+            _apply_mesh_variant_camera_bounds(self._newton_model, self._mesh_variant_bounds)
+            self._mesh_variant_bvh_shape_bounds = self._newton_model.bvh_shape_bounds
         if render_data.sensor_task_name is None:
             render_data.sensor_task_name = f"newton_warp_render:{id(render_data)}"
             NewtonManager._register_sensor_task(render_data.sensor_task_name, lambda: self._launch_render(render_data))
