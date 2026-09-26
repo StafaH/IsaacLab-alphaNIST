@@ -43,6 +43,7 @@ from isaaclab_tasks.contrib.nist.config.agents.models import (
     SimBaModel,
     SimBaModelCfg,
     SimBaNetwork,
+    SpatialSoftmax2d,
 )
 from isaaclab_tasks.contrib.nist.config.agents.rsl_rl_depth_distillation_cfg import (
     FactoryDepthDistillationRunnerCfg,
@@ -149,12 +150,26 @@ def test_factory_depth_preprocessing_and_encoder() -> None:
     assert encoder(image).shape == (1, 8)
 
 
+def test_factory_depth_spatial_softmax_preserves_feature_locations() -> None:
+    """Spatial softmax returns channel-wise coordinates and supports a depth encoder."""
+    features = torch.full((1, 2, 3, 5), -50.0)
+    features[0, 0, 0, 3] = 50.0
+    features[0, 1, 2, 1] = 50.0
+    keypoints = SpatialSoftmax2d(2, 3, 5)(features)
+    torch.testing.assert_close(keypoints, torch.tensor([[0.5, -0.5, -1.0, 1.0]]))
+    encoder = DepthEncoder((16, 16, 2), output_dim=8, pooling="spatial_softmax")
+    assert encoder(torch.zeros(2, 16, 16, 2)).shape == (2, 8)
+
+
+@pytest.mark.parametrize("pooling", ["avg", "spatial_softmax"])
 @pytest.mark.parametrize(
     "runner_cfg", [FactoryDepthDistillationRunnerCfg, FactoryDepthThirdPersonDistillationRunnerCfg]
 )
-def test_factory_depth_student_exports_all_cameras(runner_cfg: type) -> None:
+def test_factory_depth_student_exports_all_cameras(runner_cfg: type, pooling: str) -> None:
     """Exported student inference preserves both wrist inputs and the optional external input."""
     cfg = runner_cfg()
+    for encoder_cfg in cfg.student.encoder_cfg.values():
+        encoder_cfg.pooling = pooling
     groups = cfg.obs_groups["student"]
     obs = TensorDict(
         {group: torch.zeros(2, 85) if group == "proprio" else torch.zeros(2, 16, 16, 2) for group in groups},

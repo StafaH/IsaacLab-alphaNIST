@@ -599,6 +599,20 @@ Train with a compatible PPO actor checkpoint, for example::
         --rl_library rsl_rl --agent rsl_rl_distillation_cfg_entry_point \
         --checkpoint /path/to/variant_teacher.pt
 
+The depth encoder uses 4 × 4 average pooling by default. To compare spatial
+softmax, set ``agent.student.encoder_cfg.wrist_depth_1.pooling`` and
+``agent.student.encoder_cfg.wrist_depth_2.pooling`` to ``spatial_softmax``.
+Spatial softmax returns an expected image coordinate for each CNN feature channel;
+it retains finer location information but discards feature magnitude and shape.
+Use a distinct ``agent.experiment_name`` when comparing checkpoints::
+
+    uv run isaaclab train --task IsaacContrib-Factory-Variant-Depth-Franka \
+        --rl_library rsl_rl --agent rsl_rl_distillation_cfg_entry_point \
+        --checkpoint /path/to/variant_teacher.pt \
+        agent.student.encoder_cfg.wrist_depth_1.pooling=spatial_softmax \
+        agent.student.encoder_cfg.wrist_depth_2.pooling=spatial_softmax \
+        agent.experiment_name=factory_depth_spatial_softmax
+
 Start with a small environment count because camera rendering and rollout storage
 use substantially more memory than state-only training. The third-person task uses
 the same command with its own task name. Verify the camera views, depth validity,

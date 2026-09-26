@@ -10,7 +10,7 @@ from __future__ import annotations
 import copy
 import math
 from dataclasses import MISSING
-from typing import Any
+from typing import Any, Literal
 
 import torch
 import torch.nn as nn
@@ -45,6 +45,7 @@ class SimBaModelCfg:
     class DepthEncoderCfg(EncoderCfg):
         class_name: str = "isaaclab_tasks.contrib.nist.config.agents.models:DepthEncoder"
         output_dim: int = 128
+        pooling: Literal["avg", "spatial_softmax"] = "avg"
 
     class_name: str = "isaaclab_tasks.contrib.nist.config.agents.models:SimBaModel"
     hidden_dim: int = MISSING
@@ -80,13 +81,51 @@ class MLPEncoder(nn.Module):
         return self.mlp(x.flatten(start_dim=-self.feature_rank))
 
 
-class DepthEncoder(nn.Module):
-    """Encode normalized depth and validity images without flattening their pixels."""
+class SpatialSoftmax2d(nn.Module):
+    """Reduce each feature map to its expected normalized image coordinates."""
 
-    def __init__(self, input_shape: tuple[int, ...], output_dim: int = 128) -> None:
+    def __init__(self, num_channels: int, height: int, width: int) -> None:
+        """Create a spatial softmax over a fixed feature-map size.
+
+        Args:
+            num_channels: Number of feature channels.
+            height: Feature-map height.
+            width: Feature-map width.
+        """
+        super().__init__()
+        y, x = torch.meshgrid(
+            torch.linspace(-1.0, 1.0, height) if height > 1 else torch.zeros(1),
+            torch.linspace(-1.0, 1.0, width) if width > 1 else torch.zeros(1),
+            indexing="ij",
+        )
+        self.register_buffer("pos_x", x.reshape(1, 1, -1))
+        self.register_buffer("pos_y", y.reshape(1, 1, -1))
+        self.log_temperature = nn.Parameter(torch.zeros(1, num_channels, 1))
+
+    def forward(self, features: torch.Tensor) -> torch.Tensor:
+        """Return per-channel ``(x, y)`` coordinates from features shaped ``[N, C, H, W]``."""
+        logits = features.flatten(start_dim=2) / self.log_temperature.exp().clamp_min(1.0e-3)
+        weights = logits.softmax(dim=-1)
+        return torch.cat(((weights * self.pos_x).sum(dim=-1), (weights * self.pos_y).sum(dim=-1)), dim=-1)
+
+
+class DepthEncoder(nn.Module):
+    """Encode normalized depth and validity images with average or spatial-softmax pooling."""
+
+    def __init__(
+        self, input_shape: tuple[int, ...], output_dim: int = 128, pooling: Literal["avg", "spatial_softmax"] = "avg"
+    ) -> None:
         super().__init__()
         if len(input_shape) != 3 or input_shape[-1] != 2:
             raise ValueError(f"DepthEncoder expects [H, W, 2], received {input_shape}.")
+        if pooling == "avg":
+            reduction = nn.AdaptiveAvgPool2d((4, 4))
+            reduced_dim = 64 * 4 * 4
+        elif pooling == "spatial_softmax":
+            reduction = SpatialSoftmax2d(64, math.ceil(input_shape[0] / 8), math.ceil(input_shape[1] / 8))
+            reduced_dim = 64 * 2
+        else:
+            raise ValueError(f"Unknown depth encoder pooling: {pooling}.")
         self.output_dim = output_dim
         self.cnn = nn.Sequential(
             nn.Conv2d(2, 16, kernel_size=5, stride=2, padding=2),
@@ -95,9 +134,9 @@ class DepthEncoder(nn.Module):
             nn.ELU(),
             nn.Conv2d(32, 64, kernel_size=3, stride=2, padding=1),
             nn.ELU(),
-            nn.AdaptiveAvgPool2d((4, 4)),
-            nn.Flatten(),
-            nn.Linear(64 * 4 * 4, output_dim),
+            reduction,
+            nn.Flatten() if pooling == "avg" else nn.Identity(),
+            nn.Linear(reduced_dim, output_dim),
             nn.ELU(),
         )
 
