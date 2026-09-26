@@ -19,7 +19,7 @@ from isaaclab_newton.physics.mesh_variants import (
     build_mesh_variant_sets,
 )
 from isaaclab_newton.physics.newton_manager import NewtonManager
-from isaaclab_newton.renderers.newton_warp_renderer import _enable_mesh_variant_camera_shapes
+from isaaclab_newton.renderers.newton_warp_renderer import NewtonWarpRenderer
 from newton import Mesh, ModelBuilder
 
 from isaaclab.managers import SceneEntityCfg
@@ -250,10 +250,18 @@ def test_variant_camera_shapes_render_and_cover_other_variants(monkeypatch: pyte
     hidden_sensor.update(state, camera_transforms, camera_rays, depth_image=depth)
     assert np.all(depth.numpy() <= 0.0)
 
-    _enable_mesh_variant_camera_shapes(model, render_sets)
+    # The renderer can receive variant sets after its sensor has been constructed.
+    renderer = NewtonWarpRenderer.__new__(NewtonWarpRenderer)
+    renderer._newton_model = model
+    renderer._mesh_variant_bounds = {}
+    renderer._mesh_variant_bvh_shape_bounds = None
+    monkeypatch.setattr(NewtonManager, "get_state", lambda: state)
+    monkeypatch.setattr(NewtonManager, "_get_mesh_variant_render_sets", lambda: render_sets)
+    monkeypatch.setattr(NewtonManager, "_update_sensor_tasks", lambda *_: None)
+    renderer.render(SimpleNamespace(sensor_task_name="existing", ppisp_pipeline=None))
+    assert renderer._mesh_variant_bounds
     np.testing.assert_array_equal(model.shape_flags.numpy()[2:], flags[2:])
-    sensor = newton.sensors.SensorTiledCamera(model)
-    sensor.update(state, camera_transforms, camera_rays, depth_image=depth)
+    hidden_sensor.update(state, camera_transforms, camera_rays, depth_image=depth)
     distance = depth.numpy()[:, :, 0, 0]
     assert distance[0, 0] > distance[1, 0] > 0.0
     assert distance[0, 1] <= 0.0 < distance[1, 1]
@@ -262,7 +270,7 @@ def test_variant_camera_shapes_render_and_cover_other_variants(monkeypatch: pyte
     source_ptrs[0] = source_ptrs[1]
     model.shape_source_ptr.assign(source_ptrs)
     model.bvh_refit_shapes(state)
-    sensor.update(state, camera_transforms, camera_rays, depth_image=depth)
+    hidden_sensor.update(state, camera_transforms, camera_rays, depth_image=depth)
     np.testing.assert_allclose(depth.numpy()[0, :, 0, 0], distance[1], atol=1e-4)
 
 

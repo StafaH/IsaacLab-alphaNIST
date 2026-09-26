@@ -609,6 +609,12 @@ class NewtonWarpRenderer(BaseRenderer):
 
         # Refresh the shadow state under PhysX before the manager refits the BVH.
         NewtonManager.get_state()
+        # The solver may register variant sets after renderer initialization.
+        if not self._mesh_variant_bounds:
+            render_sets = NewtonManager._get_mesh_variant_render_sets()
+            if render_sets:
+                self._mesh_variant_bounds = _enable_mesh_variant_camera_shapes(self._newton_model, render_sets)
+                self._mesh_variant_bvh_shape_bounds = self._newton_model.bvh_shape_bounds
         # A ray-cast sensor can rebuild the shared BVH after the camera's scene update.
         if self._mesh_variant_bounds and self._mesh_variant_bvh_shape_bounds is not self._newton_model.bvh_shape_bounds:
             _apply_mesh_variant_camera_bounds(self._newton_model, self._mesh_variant_bounds)
