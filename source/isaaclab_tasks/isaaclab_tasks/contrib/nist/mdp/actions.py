@@ -10,6 +10,10 @@
   only accepts a new target at a configured rate, holding the previous command in between.
   Useful for matching real hardware (e.g. grippers) whose controller accepts target updates
   slower than the policy control rate.
+- :class:`HoldableRelativeJointPositionAction` -- wraps
+  :class:`~isaaclab.envs.mdp.actions.joint_actions.RelativeJointPositionAction` so the absolute
+  target can be resolved once per policy step and held, rather than re-derived from the current
+  joint position on every physics sub-step.
 """
 
 from __future__ import annotations
@@ -19,8 +23,9 @@ from typing import TYPE_CHECKING
 
 import torch
 
-from isaaclab.envs.mdp.actions.actions_cfg import BinaryJointPositionActionCfg
+from isaaclab.envs.mdp.actions.actions_cfg import BinaryJointPositionActionCfg, RelativeJointPositionActionCfg
 from isaaclab.envs.mdp.actions.binary_joint_actions import BinaryJointPositionAction
+from isaaclab.envs.mdp.actions.joint_actions import RelativeJointPositionAction
 from isaaclab.utils.configclass import configclass
 
 if TYPE_CHECKING:
@@ -74,4 +79,52 @@ class RateLimitedBinaryJointPositionActionCfg(BinaryJointPositionActionCfg):
 
     Defaults to ``inf``, i.e. a new target is accepted every environment step (equivalent to
     plain :class:`~isaaclab.envs.mdp.actions.binary_joint_actions.BinaryJointPositionAction`).
+    """
+
+
+class HoldableRelativeJointPositionAction(RelativeJointPositionAction):
+    """Relative joint position action that can hold one absolute target per policy step.
+
+    :class:`~isaaclab.envs.mdp.actions.joint_actions.RelativeJointPositionAction` adds the
+    processed action to the *current* joint position inside :meth:`apply_actions`, which the
+    environment calls once per physics sub-step whenever the backend does not fold the
+    decimation loop. The target is therefore re-based ``decimation`` times per policy step and
+    stays a fixed delta ahead of the joint, so the position error never decays.
+
+    With ``cfg.hold_target`` the absolute target is resolved once, when the action arrives, and
+    the same value is written on every sub-step. That matches a controller commanded at the
+    policy rate and holding its setpoint in between, and lets the position error decay as the
+    joint converges. Defaults to the re-basing behaviour.
+    """
+
+    cfg: HoldableRelativeJointPositionActionCfg
+
+    def __init__(self, cfg: HoldableRelativeJointPositionActionCfg, env: ManagerBasedEnv):
+        super().__init__(cfg, env)
+        self._held_target = torch.zeros(self.num_envs, len(self._joint_ids), device=self.device)
+
+    def process_actions(self, actions: torch.Tensor) -> None:
+        super().process_actions(actions)
+        if self.cfg.hold_target:
+            # resolve against the joint position at command time, then keep it fixed
+            self._held_target[:] = self.processed_actions + self._asset.data.joint_pos.torch[:, self._joint_ids]
+
+    def apply_actions(self) -> None:
+        if not self.cfg.hold_target:
+            super().apply_actions()
+            return
+        self._asset.set_joint_position_target_index(target=self._held_target, joint_ids=self._joint_ids)
+
+
+@configclass
+class HoldableRelativeJointPositionActionCfg(RelativeJointPositionActionCfg):
+    """Configuration for :class:`HoldableRelativeJointPositionAction`."""
+
+    class_type: type[HoldableRelativeJointPositionAction] = HoldableRelativeJointPositionAction
+
+    hold_target: bool = False
+    """Whether to resolve the absolute target once per policy step and hold it.
+
+    Defaults to False, i.e. the target is re-based on the current joint position on every
+    physics sub-step, preserving :class:`RelativeJointPositionAction` behaviour.
     """

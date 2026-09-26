@@ -47,7 +47,7 @@ RobotArticulationCfg.default = preset(
 
 @configclass
 class FrankaActionsCfg:
-    arm_action = mdp.RelativeJointPositionActionCfg(
+    arm_action = mdp.HoldableRelativeJointPositionActionCfg(
         asset_name="robot",
         joint_names=["panda_joint.*"],
         scale={"(?!panda_joint7).*": 0.02, "panda_joint7": 0.2},

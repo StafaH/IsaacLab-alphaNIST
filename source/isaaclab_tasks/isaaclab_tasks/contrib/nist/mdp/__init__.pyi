@@ -6,6 +6,8 @@
 __all__ = [
     "log_joint_torque_stats",
     "log_joint_velocity_stats",
+    "HoldableRelativeJointPositionAction",
+    "HoldableRelativeJointPositionActionCfg",
     "RateLimitedBinaryJointPositionAction",
     "RateLimitedBinaryJointPositionActionCfg",
     "DifficultyScheduler",
@@ -61,7 +63,12 @@ from isaaclab_tasks.contrib.nist.utils.variant_event_combinators import (
     variant_reset_accumulator,
 )
 
-from .actions import RateLimitedBinaryJointPositionAction, RateLimitedBinaryJointPositionActionCfg
+from .actions import (
+    HoldableRelativeJointPositionAction,
+    HoldableRelativeJointPositionActionCfg,
+    RateLimitedBinaryJointPositionAction,
+    RateLimitedBinaryJointPositionActionCfg,
+)
 from .diagnostics import log_joint_torque_stats, log_joint_velocity_stats
 from .assembly_variants import (
     AssemblyVariantContext,
