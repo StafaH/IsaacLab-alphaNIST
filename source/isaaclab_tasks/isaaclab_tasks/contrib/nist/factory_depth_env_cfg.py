@@ -50,16 +50,17 @@ class FactoryDepthSceneCfg(FactoryVariantSceneCfg):
     """Variant scene with two depth cameras attached to the Panda hand."""
 
     num_envs: int = 16
+    # The calibrated tool frame is 0.1034 m beyond panda_hand along hand Z.
     wrist_camera_1: CameraCfg = _depth_camera(
         f"{_PANDA_HAND_PRIM_PATH}/wrist_cam1",
-        (0.0735, -0.0733, 0.0293),
-        (-0.4269, 0.3430, 0.8171, 0.1801),
+        (0.07931555, -0.07018667, 0.03010173),
+        (0.34026571, 0.82176648, 0.17996088, -0.42015851),
         128,
     )
     wrist_camera_2: CameraCfg = _depth_camera(
         f"{_PANDA_HAND_PRIM_PATH}/wrist_cam2",
-        (-0.0743, 0.0744, 0.0294),
-        (-0.1794, -0.8184, 0.3390, -0.4280),
+        (-0.07872713, 0.06727530, 0.02592102),
+        (0.81873977, -0.34948727, 0.41952352, 0.17754960),
         512,
     )
 
