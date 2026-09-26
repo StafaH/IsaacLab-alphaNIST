@@ -71,8 +71,9 @@ class FactoryDepthThirdPersonSceneCfg(FactoryDepthSceneCfg):
 
     third_person_camera: CameraCfg = _depth_camera(
         "{ENV_REGEX_NS}/front_cam1",
-        (0.64000376, 0.48895482, 0.35774013),
-        (0.1184236991465275, 0.07274926614383334, 0.5183550830869798, 0.8437958162931816),
+        (0.72157856, 0.50095852, 0.37205567),
+        # T_base_external_camera rotation converted from ROS optical to Isaac Lab's world camera convention.
+        (0.27427253, 0.23769648, -0.79060024, 0.49317965),
         512,
     )
 
