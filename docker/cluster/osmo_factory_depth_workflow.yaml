@@ -8,11 +8,13 @@
 # Copy the selected teacher checkpoint to source/isaaclab_assets/data/checkpoints/factory/
 # before building the image. Configure the wandb OSMO credential for W&B.
 # Start with max_iterations=2 for a smoke run.
+# For continuation, set resume_wandb_run and resume_wandb_checkpoint;
+# max_iterations is the number of additional iterations after that checkpoint.
 workflow:
   name: factory-depth-distillation
   resources:
     default:
-      gpu: 1
+      gpu: {{ num_gpu }}
       cpu: {{ num_cpu }}
       memory: {{ memory }}Gi
       storage: {{ storage }}Gi
@@ -40,7 +42,10 @@ workflow:
       - path: /tmp/run.sh
         contents: |
           set -euo pipefail
-          export OMP_NUM_THREADS={{ num_cpu }}
+          export OMP_NUM_THREADS=$(( {{ num_cpu }} / {{ num_gpu }} ))
+          if [ "${OMP_NUM_THREADS}" -lt 1 ]; then
+            export OMP_NUM_THREADS=1
+          fi
           export MKL_NUM_THREADS="${OMP_NUM_THREADS}"
           export OPENBLAS_NUM_THREADS="${OMP_NUM_THREADS}"
 
@@ -75,10 +80,16 @@ workflow:
 
           cd /workspace/isaaclab
 
-          /workspace/isaaclab/isaaclab.sh train \
+          if [ -n "{{ resume_wandb_run }}" ]; then
+            uv run --no-project --with wandb python -c 'import sys, wandb; wandb.Api().run(sys.argv[1]).file(sys.argv[2]).download(root="/tmp", replace=True)' \
+              "{{ wandb_entity }}/factory-depth-mimic/{{ resume_wandb_run }}" "{{ resume_wandb_checkpoint }}"
+            checkpoint="/tmp/{{ resume_wandb_checkpoint }}"
+          fi
+
+          /workspace/isaaclab/isaaclab.sh {% if num_gpu > 1 %}train_multigpu --num_gpus {{ num_gpu }}{% else %}train{% endif %} \
             --rl_library rsl_rl \
-            --task IsaacContrib-Factory-Variant-Depth-Franka \
-            --agent rsl_rl_distillation_cfg_entry_point \
+            --task {{ task }} \
+            --agent {{ agent }} \
             --checkpoint "${checkpoint}" \
             --logger wandb \
             --log_project_name factory-depth-mimic \
@@ -86,9 +97,12 @@ workflow:
             --max_iterations {{ max_iterations }} {{ args }}
 
 default-values:
+  task: IsaacContrib-Factory-Variant-Depth-Franka
+  agent: rsl_rl_distillation_cfg_entry_point
   image: nvcr.io/nvidian/octi-isaac-lab:factory-depth-58eb0530d
   teacher_checkpoint: model_45200_baseline.pt
   num_envs: 16
+  num_gpu: 1
   max_iterations: 15000
   num_cpu: 8
   memory: 64
@@ -97,4 +111,6 @@ default-values:
   cache_user: iakinola
   cluster_cache_root: ""
   wandb_entity: nvr-srl
+  resume_wandb_run: ""
+  resume_wandb_checkpoint: model_3000.pt
   args: ""
