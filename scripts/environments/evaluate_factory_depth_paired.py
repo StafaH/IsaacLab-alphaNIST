@@ -20,25 +20,46 @@ _VARIANTS = ("rod_insert_12mm", "rod_insert_16mm", "peg_insert_12mm", "peg_inser
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--teacher_checkpoint", required=True)
 parser.add_argument(
-    "--student_checkpoint", action="append", default=[], help="Student checkpoint; repeat to compare steps."
+    "--student_checkpoint",
+    action="append",
+    default=[],
+    help="Student checkpoint as MODE=PATH; MODE is depth, state_depth, state_only, or full_oracle. "
+    "A bare path uses the legacy mode flags. Repeat to compare policies on identical starts.",
 )
 parser.add_argument("--num_envs", type=int, default=32)
+parser.add_argument("--seed", type=int, default=0, help="Seed for generating the paired reset-state bank.")
 parser.add_argument("--state_table_size", type=int, default=2048)
 parser.add_argument("--samples_per_variant", type=int, default=8)
-parser.add_argument("--reset_strategy", default="start_near_assembled")
+parser.add_argument(
+    "--variant", action="append", choices=_VARIANTS, help="Assembly variant to evaluate; repeat as needed."
+)
+parser.add_argument("--reset_strategy", action="append", help="Reset strategy to evaluate; repeat to compare several.")
 parser.add_argument("--randomization_scale", type=float, default=0.01)
 parser.add_argument("--max_steps", type=int, default=None)
 parser.add_argument("--hybrid_actions", action="store_true", help="Evaluate teacher/student arm-gripper action mixes.")
+parser.add_argument("--no_baselines", action="store_true", help="Skip zero-action and closed-gripper baselines.")
+parser.add_argument("--teacher_only", action="store_true", help="Evaluate only the teacher policy.")
+parser.add_argument("--capture_visibility", action="store_true", help="Count asset pixels in the student wrist views.")
+parser.add_argument("--trace_peg", action="store_true", help="Save action/pose traces and sampled RGB/depth peg views.")
+parser.add_argument("--third_person", action="store_true", help="Use the depth task with an external camera.")
+parser.add_argument("--focused_insertion", action="store_true", help="Collect only grasped-near-goal reset states.")
+parser.add_argument("--image_resolution", type=int, default=128, help="Square student depth image size in pixels.")
+parser.add_argument("--policy_oracle", action="store_true", help="Also give the student the teacher policy state.")
+parser.add_argument("--full_oracle", action="store_true", help="Give the student the teacher's state and point cloud.")
 parser.add_argument("--output_dir", default="logs/factory_depth_paired_eval")
 add_launcher_args(parser)
 args = parser.parse_args()
 
+import copy  # noqa: E402
 import csv  # noqa: E402
 import json  # noqa: E402
 import sys  # noqa: E402
 from pathlib import Path  # noqa: E402
 
+import numpy as np  # noqa: E402
 import torch  # noqa: E402
+import torch.nn.functional as F  # noqa: E402
+from PIL import Image  # noqa: E402
 from rsl_rl.runners import DistillationRunner, OnPolicyRunner  # noqa: E402
 
 from isaaclab.envs import ManagerBasedRLEnv  # noqa: E402
@@ -63,35 +84,41 @@ def _scale_reset_randomization(cfg, scale: float) -> None:
     reset_terms = cfg.events.reset_strategies.params["reset_term"].params["terms"]
     _scale_pose_range(reset_terms["reset_fixed_asset"].params["pose_range"], scale)
     strategies = reset_terms["reset_strategies"].params["terms"]
-    _scale_pose_range(strategies["start_random"].params["terms"]["reset_held_asset"].params["pose_range"], scale)
-    drop = strategies["start_pick"].params["terms"]["reset_held_asset"].params["drop_term"]
-    _scale_pose_range(drop.params["pose_range"], scale)
-    noise_cfg = strategies["start_near_assembled"].params["terms"]["reset_held_asset"].params["pose_noise"]
-    for axis in ("x", "y", "z", "roll", "pitch", "yaw"):
-        low, high = getattr(noise_cfg, axis)
-        setattr(noise_cfg, axis, (low * scale, high * scale))
+    if "start_random" in strategies:
+        _scale_pose_range(strategies["start_random"].params["terms"]["reset_held_asset"].params["pose_range"], scale)
+    if "start_pick" in strategies:
+        drop = strategies["start_pick"].params["terms"]["reset_held_asset"].params["drop_term"]
+        _scale_pose_range(drop.params["pose_range"], scale)
+    if "start_near_assembled" in strategies:
+        noise_cfg = strategies["start_near_assembled"].params["terms"]["reset_held_asset"].params["pose_noise"]
+        for axis in ("x", "y", "z", "roll", "pitch", "yaw"):
+            low, high = getattr(noise_cfg, axis)
+            setattr(noise_cfg, axis, (low * scale, high * scale))
     for name in ("grasped_near_goal", "start_grasped", "start_near_grasped"):
-        inhand_range = strategies[name].params["terms"]["reset_held_asset"].params["held_asset_inhand_range"]
-        _scale_pose_range(inhand_range, scale, noise=True)
+        if name in strategies:
+            inhand_range = strategies[name].params["terms"]["reset_held_asset"].params["held_asset_inhand_range"]
+            _scale_pose_range(inhand_range, scale, noise=True)
 
 
-def _select_states(env: ManagerBasedRLEnv) -> tuple[torch.Tensor, list[dict]]:
+def _select_states(env: ManagerBasedRLEnv, reset_strategy: str) -> tuple[torch.Tensor, list[dict]]:
     env.reset()
     accumulator = env.event_manager.get_term_cfg("reset_strategies").func
-    if args.reset_strategy not in accumulator.state_tag_names:
-        raise ValueError(f"Unknown reset strategy {args.reset_strategy!r}: {accumulator.state_tag_names}")
-    strategy_index = accumulator.state_tag_names.index(args.reset_strategy)
+    if reset_strategy not in accumulator.state_tag_names:
+        raise ValueError(f"Unknown reset strategy {reset_strategy!r}: {accumulator.state_tag_names}")
+    strategy_index = accumulator.state_tag_names.index(reset_strategy)
     slot_ids = []
     labels = []
-    for variant in _VARIANTS:
+    for variant in args.variant or _VARIANTS:
         variant_index = accumulator.variant_names.index(variant)
         cell = strategy_index * len(accumulator.variant_names) + variant_index
         matching = (accumulator.state_cell_indices == cell).nonzero(as_tuple=True)[0]
         if matching.numel() < args.samples_per_variant:
-            raise RuntimeError(f"Only {matching.numel()} validated starts for {variant}/{args.reset_strategy}.")
+            raise RuntimeError(f"Only {matching.numel()} validated starts for {variant}/{reset_strategy}.")
         for sample_index, slot in enumerate(matching[: args.samples_per_variant].tolist()):
             slot_ids.append(slot)
-            labels.append({"variant": variant, "sample_index": sample_index, "reset_slot": slot})
+            labels.append(
+                {"reset_strategy": reset_strategy, "variant": variant, "sample_index": sample_index, "reset_slot": slot}
+            )
     return accumulator.state_data[slot_ids].clone(), labels
 
 
@@ -112,6 +139,63 @@ def _restore_states(env: ManagerBasedRLEnv, states: torch.Tensor, labels: list[d
         env.sim.render()
     env.observation_manager.reset(env_ids)
     env.obs_buf = env.observation_manager.compute(update_history=True)
+
+
+def _visibility_counts(env: ManagerBasedRLEnv, count: int) -> list[dict[str, int | None]]:
+    counts = [{} for _ in range(count)]
+    camera_names = (
+        ("wrist_camera_1", "wrist_camera_2", "third_person_camera")
+        if args.third_person
+        else ("wrist_camera_1", "wrist_camera_2")
+    )
+    for camera_name in camera_names:
+        camera = env.scene.sensors[camera_name]
+        segmentation = camera.data.output["instance_segmentation"]
+        if not isinstance(segmentation, torch.Tensor):
+            segmentation = segmentation.torch
+        segmentation = segmentation[:count, ..., 0]
+        label_to_id = {
+            label: int(instance_id)
+            for instance_id, label in camera.data.info["instance_segmentation"]["idToLabels"].items()
+        }
+        for asset_name in ("FixedAsset", "HeldAsset"):
+            for env_index in range(count):
+                instance_id = label_to_id.get(f"/World/envs/env_{env_index}/{asset_name}")
+                if instance_id is None:
+                    counts[env_index][f"{camera_name}_{asset_name.lower()}_pixels_128"] = None
+                    continue
+                mask = (segmentation[env_index] == instance_id).float()[None, None]
+                mask = F.interpolate(mask, size=(128, 128), mode="nearest")
+                counts[env_index][f"{camera_name}_{asset_name.lower()}_pixels_128"] = int(mask.sum())
+    return counts
+
+
+def _save_peg_views(env, observations, name: str, label: dict, env_index: int, step: int) -> None:
+    """Save RGB, raw depth, and student depth for a selected peg episode."""
+    root = Path(args.output_dir).resolve() / "peg_frames" / name / f"{label['variant']}_{label['sample_index']}"
+    root.mkdir(parents=True, exist_ok=True)
+    cameras = (("wrist_camera_1", "wrist_depth_1"), ("wrist_camera_2", "wrist_depth_2"))
+    if args.third_person:
+        cameras += (("third_person_camera", "third_person_depth"),)
+    for camera_name, group_name in cameras:
+        output = env.scene.sensors[camera_name].data.output
+        raw = output["depth"]
+        rgb = output["rgb"]
+        raw = raw if isinstance(raw, torch.Tensor) else raw.torch
+        rgb = rgb if isinstance(rgb, torch.Tensor) else rgb.torch
+        depth = raw[env_index, ..., 0].detach().cpu().numpy()
+        color = rgb[env_index, ..., :3].detach().cpu().numpy()
+        student = observations[group_name][env_index].detach().cpu().numpy()
+        np.savez_compressed(root / f"step_{step:03d}_{camera_name}.npz", depth=depth, rgb=color, student=student)
+        depth_gray = (255 * (1 - np.clip(depth, 0.05, 2.0) / 2.0)).astype(np.uint8)
+        depth_color = np.repeat(depth_gray[..., None], 3, axis=-1)
+        depth_color[~np.isfinite(depth)] = (255, 0, 255)
+        sheet = Image.new("RGB", (768, 256))
+        sheet.paste(Image.fromarray(color).resize((256, 256)), (0, 0))
+        sheet.paste(Image.fromarray(depth_color).resize((256, 256)), (256, 0))
+        student_gray = (255 * student[..., 0]).clip(0, 255).astype(np.uint8)
+        sheet.paste(Image.fromarray(student_gray).convert("RGB").resize((256, 256)), (512, 0))
+        sheet.save(root / f"step_{step:03d}_{camera_name}.png")
 
 
 def _run_controller(env, wrapped, name, policy, teacher_policy, states, labels, max_steps, gripper_index):
@@ -135,6 +219,7 @@ def _run_controller(env, wrapped, name, policy, teacher_policy, states, labels, 
             "episode_steps": max_steps,
             "initial_arm_action_norm": None,
             "initial_teacher_arm_action_norm": None,
+            "initial_arm_mae_vs_teacher": None,
             "initial_gripper_closed": None,
             "initial_teacher_gripper_closed": None,
             "mean_arm_mae_vs_teacher": 0.0,
@@ -142,10 +227,15 @@ def _run_controller(env, wrapped, name, policy, teacher_policy, states, labels, 
         }
         for i, label in enumerate(labels)
     ]
+    if args.capture_visibility:
+        for row, visibility in zip(rows, _visibility_counts(env, count)):
+            row.update(visibility)
     active = torch.zeros(env.num_envs, dtype=torch.bool, device=env.device)
     active[:count] = True
     arm_mask = torch.ones(env.action_manager.total_action_dim, dtype=torch.bool, device=env.device)
     arm_mask[gripper_index] = False
+    trace = []
+    frame_steps = {1, 10, 25, 50, 75, 100, 150, 250, 350}
     for step in range(1, max_steps + 1):
         observations = wrapped.get_observations()
         if policy is None:
@@ -160,6 +250,26 @@ def _run_controller(env, wrapped, name, policy, teacher_policy, states, labels, 
         teacher_arm_norm = teacher_actions[:, arm_mask].norm(dim=-1)
         gripper_closed = actions[:, gripper_index] < 0
         teacher_gripper_closed = teacher_actions[:, gripper_index] < 0
+        if args.trace_peg:
+            for i in active.nonzero(as_tuple=True)[0].tolist():
+                if not labels[i]["variant"].startswith("peg_insert") or labels[i]["sample_index"] >= 2:
+                    continue
+                trace.append(
+                    {
+                        **labels[i],
+                        "controller": name,
+                        "step": step,
+                        "xy_error_m": float(progress.xy_distance[i]),
+                        "orientation_error_rad": float(progress.euler_xy_diff[i]),
+                        "z_error_m": float(progress.z_distance[i]),
+                        "arm_mae_vs_teacher": float(arm_error[i]),
+                        "arm_action_norm": float(arm_norm[i]),
+                        "gripper_action": float(actions[i, gripper_index]),
+                        "teacher_gripper_action": float(teacher_actions[i, gripper_index]),
+                    }
+                )
+                if step in frame_steps:
+                    _save_peg_views(env, observations, name, labels[i], i, step)
         _, _, terminated, truncated, _ = env.step(actions)
         term_values = {term: env.termination_manager.get_term(term) for term in env.termination_manager.active_terms}
         for i in active.nonzero(as_tuple=True)[0].tolist():
@@ -167,6 +277,7 @@ def _run_controller(env, wrapped, name, policy, teacher_policy, states, labels, 
             if step == 1:
                 row["initial_arm_action_norm"] = float(arm_norm[i])
                 row["initial_teacher_arm_action_norm"] = float(teacher_arm_norm[i])
+                row["initial_arm_mae_vs_teacher"] = float(arm_error[i])
                 row["initial_gripper_closed"] = bool(gripper_closed[i])
                 row["initial_teacher_gripper_closed"] = bool(teacher_gripper_closed[i])
             row["mean_arm_mae_vs_teacher"] += float(arm_error[i])
@@ -186,6 +297,12 @@ def _run_controller(env, wrapped, name, policy, teacher_policy, states, labels, 
     for row in rows:
         row["mean_arm_mae_vs_teacher"] /= row["episode_steps"]
         row["gripper_disagreement_rate"] /= row["episode_steps"]
+    if trace:
+        trace_path = Path(args.output_dir).resolve() / f"{name}_peg_trace.csv"
+        with trace_path.open("w", newline="") as stream:
+            writer = csv.DictWriter(stream, fieldnames=list(trace[0]))
+            writer.writeheader()
+            writer.writerows(trace)
     return rows
 
 
@@ -195,35 +312,98 @@ def _mixed_actions(observations, arm_policy, gripper_policy, gripper_index):
     return actions
 
 
+def _student_config_for_mode(base_cfg, teacher_cfg, mode: str):
+    cfg = copy.deepcopy(base_cfg)
+    if mode == "depth":
+        pass
+    elif mode == "state_depth":
+        cfg.obs_groups["student"].append("policy")
+    elif mode == "state_only":
+        cfg.obs_groups["student"] = ["policy"]
+        cfg.student.encoder_cfg = {}
+    elif mode == "full_oracle":
+        cfg.obs_groups["student"] = ["policy", "perception"]
+        cfg.student.encoder_cfg = {"perception": copy.deepcopy(teacher_cfg.actor.encoder_cfg["perception"])}
+    else:
+        raise ValueError(f"Unknown student checkpoint mode {mode!r}.")
+    for encoder in cfg.student.encoder_cfg.values():
+        if hasattr(encoder, "pooling"):
+            encoder.pooling = "spatial_softmax"
+    return cfg
+
+
 def main() -> None:
     if not 0.0 <= args.randomization_scale <= 1.0:
         raise ValueError("randomization_scale must be in [0, 1].")
-    if args.samples_per_variant < 1 or args.num_envs < args.samples_per_variant * len(_VARIANTS):
+    variants = args.variant or _VARIANTS
+    if len(set(variants)) != len(variants):
+        raise ValueError("Assembly variants must be unique.")
+    if args.samples_per_variant < 1 or args.num_envs < args.samples_per_variant * len(variants):
         raise ValueError("num_envs must cover every requested variant sample.")
     if args.max_steps is not None and args.max_steps < 1:
         raise ValueError("max_steps must be positive.")
+    if args.teacher_only and args.student_checkpoint:
+        raise ValueError("teacher_only cannot be combined with student_checkpoint.")
+    if args.policy_oracle and args.full_oracle:
+        raise ValueError("policy_oracle and full_oracle are mutually exclusive.")
+    if args.focused_insertion and any(name != "grasped_near_goal" for name in (args.reset_strategy or [])):
+        raise ValueError("focused_insertion supports only grasped_near_goal resets.")
+    if not 1 <= args.image_resolution <= 512:
+        raise ValueError("image_resolution must be in [1, 512].")
     output_dir = Path(args.output_dir).resolve()
     output_dir.mkdir(parents=True, exist_ok=True)
-    sys.argv = [sys.argv[0]]
-    cfg, student_cfg = resolve_task_config(
-        "IsaacContrib-Factory-Variant-Depth-Franka", "rsl_rl_distillation_cfg_entry_point"
+    reset_strategies = args.reset_strategy or (
+        ["grasped_near_goal"] if args.focused_insertion else ["start_near_assembled"]
     )
+    sys.argv = [sys.argv[0]]
+    task_name = "IsaacContrib-Factory-Variant-Depth"
+    if args.third_person:
+        task_name += "-ThirdPerson"
+    if args.focused_insertion:
+        task_name += "-Insertion"
+    task_name += "-Franka"
+    cfg, student_cfg = resolve_task_config(task_name, "rsl_rl_distillation_cfg_entry_point")
     _, teacher_cfg = resolve_task_config("IsaacContrib-Factory-Variant-Franka", "rsl_rl_cfg_entry_point")
     cfg.scene.num_envs = args.num_envs
-    cfg.seed = 0
+    cfg.seed = args.seed
     cfg.sim.device = args.device
-    cfg.events.assembly_variants.params["variant_names"] = _VARIANTS
+    cfg.events.assembly_variants.params["variant_names"] = variants
     cfg.events.reset_strategies.params["state_table_size"] = args.state_table_size
     cfg.actions.gripper_action.control_hz = 1.0
+    if args.image_resolution != 128:
+        cfg.scene.wrist_camera_1.width = max(cfg.scene.wrist_camera_1.width, args.image_resolution)
+        cfg.scene.wrist_camera_1.height = max(cfg.scene.wrist_camera_1.height, args.image_resolution)
+        for group_name in ("wrist_depth_1", "wrist_depth_2"):
+            getattr(cfg.observations, group_name).image.params["output_size"] = (
+                args.image_resolution,
+                args.image_resolution,
+            )
     _scale_reset_randomization(cfg, args.randomization_scale)
-    for encoder in student_cfg.student.encoder_cfg.values():
-        encoder.pooling = "spatial_softmax"
+    if args.capture_visibility:
+        cfg.scene.fixed_asset.spawn.semantic_tags = [("class", "fixed_asset")]
+        cfg.scene.held_asset.spawn.semantic_tags = [("class", "held_asset")]
+        camera_names = (
+            ("wrist_camera_1", "wrist_camera_2", "third_person_camera")
+            if args.third_person
+            else ("wrist_camera_1", "wrist_camera_2")
+        )
+        for camera_name in camera_names:
+            camera_cfg = getattr(cfg.scene, camera_name)
+            camera_cfg.data_types.append("instance_segmentation")
+            camera_cfg.renderer_cfg.colorize_instance_segmentation = False
+    if args.trace_peg:
+        camera_names = (
+            ("wrist_camera_1", "wrist_camera_2", "third_person_camera")
+            if args.third_person
+            else ("wrist_camera_1", "wrist_camera_2")
+        )
+        for camera_name in camera_names:
+            getattr(cfg.scene, camera_name).data_types.append("rgb")
     max_steps = args.max_steps or int(cfg.episode_length_s / (cfg.sim.dt * cfg.decimation))
     with launch_simulation(cfg, args):
         env = ManagerBasedRLEnv(cfg=cfg)
         try:
             wrapped = RslRlVecEnvWrapper(env, clip_actions=teacher_cfg.clip_actions)
-            states, labels = _select_states(env)
             teacher_runner = OnPolicyRunner(wrapped, teacher_cfg.to_dict(), log_dir=None, device=teacher_cfg.device)
             teacher_runner.load(str(Path(args.teacher_checkpoint).resolve()))
             gripper_index = 0
@@ -235,14 +415,29 @@ def main() -> None:
                 gripper_index += dimension
             else:
                 raise ValueError("gripper_action is absent.")
-            controllers = [("zero_action", None), ("arm_hold_gripper_closed", None)]
+            controllers = (
+                []
+                if args.teacher_only or args.no_baselines
+                else [
+                    ("zero_action", None),
+                    ("arm_hold_gripper_closed", None),
+                ]
+            )
             teacher_policy = teacher_runner.get_inference_policy(device=env.device)
             controllers.append(("teacher", teacher_policy))
-            for checkpoint in args.student_checkpoint:
-                runner = DistillationRunner(wrapped, student_cfg.to_dict(), log_dir=None, device=student_cfg.device)
+            legacy_mode = "full_oracle" if args.full_oracle else "state_depth" if args.policy_oracle else "depth"
+            for checkpoint_arg in args.student_checkpoint:
+                mode, checkpoint = (
+                    checkpoint_arg.split("=", 1) if "=" in checkpoint_arg else (legacy_mode, checkpoint_arg)
+                )
+                checkpoint_cfg = _student_config_for_mode(student_cfg, teacher_cfg, mode)
+                runner = DistillationRunner(
+                    wrapped, checkpoint_cfg.to_dict(), log_dir=None, device=checkpoint_cfg.device
+                )
                 runner.load(str(Path(checkpoint).resolve()), load_cfg={"student": True, "iteration": False})
                 student_policy = runner.get_inference_policy(device=env.device)
-                prefix = f"student_{Path(checkpoint).stem}"
+                checkpoint_path = Path(checkpoint)
+                prefix = f"student_{mode}_{checkpoint_path.parent.name}_{checkpoint_path.stem}"
                 controllers.append((prefix, student_policy))
                 if args.hybrid_actions:
                     controllers.append(
@@ -261,30 +456,35 @@ def main() -> None:
                             ),
                         )
                     )
-            print(
-                f"[INFO] Evaluating {len(labels)} paired {args.reset_strategy} starts over {max_steps} steps.",
-                flush=True,
-            )
             rows = []
             with torch.inference_mode():
-                for name, policy in controllers:
-                    result = _run_controller(
-                        env, wrapped, name, policy, teacher_policy, states, labels, max_steps, gripper_index
-                    )
-                    rows.extend(result)
-                    nontrivial = [row for row in result if not row["initial_success"]]
-                    rate = sum(row["success"] for row in nontrivial) / len(nontrivial) if nontrivial else float("nan")
+                for reset_strategy in reset_strategies:
+                    states, labels = _select_states(env, reset_strategy)
+                    torch.save({"states": states.cpu(), "labels": labels}, output_dir / f"{reset_strategy}_states.pt")
                     print(
-                        f"[RESULT] {name}: {sum(row['success'] for row in result)}/{len(result)} success; "
-                        f"nontrivial={rate:.3f} ({len(nontrivial)} starts)",
+                        f"[INFO] Evaluating {len(labels)} paired {reset_strategy} starts over {max_steps} steps.",
                         flush=True,
                     )
+                    for name, policy in controllers:
+                        result = _run_controller(
+                            env, wrapped, name, policy, teacher_policy, states, labels, max_steps, gripper_index
+                        )
+                        rows.extend(result)
+                        with (output_dir / "episodes.csv").open("w", newline="") as stream:
+                            writer = csv.DictWriter(stream, fieldnames=list(rows[0]))
+                            writer.writeheader()
+                            writer.writerows(rows)
+                        nontrivial = [row for row in result if not row["initial_success"]]
+                        rate = (
+                            sum(row["success"] for row in nontrivial) / len(nontrivial) if nontrivial else float("nan")
+                        )
+                        print(
+                            f"[RESULT] {name}: {sum(row['success'] for row in result)}/{len(result)} success; "
+                            f"nontrivial={rate:.3f} ({len(nontrivial)} starts)",
+                            flush=True,
+                        )
         finally:
             env.close()
-    with (output_dir / "episodes.csv").open("w", newline="") as stream:
-        writer = csv.DictWriter(stream, fieldnames=list(rows[0]))
-        writer.writeheader()
-        writer.writerows(rows)
     (output_dir / "run_config.json").write_text(
         json.dumps(
             {
@@ -293,10 +493,20 @@ def main() -> None:
                 "num_envs": args.num_envs,
                 "state_table_size": args.state_table_size,
                 "samples_per_variant": args.samples_per_variant,
-                "reset_strategy": args.reset_strategy,
+                "variants": variants,
+                "reset_strategies": reset_strategies,
                 "randomization_scale": args.randomization_scale,
                 "max_steps": max_steps,
                 "hybrid_actions": args.hybrid_actions,
+                "no_baselines": args.no_baselines,
+                "teacher_only": args.teacher_only,
+                "capture_visibility": args.capture_visibility,
+                "trace_peg": args.trace_peg,
+                "third_person": args.third_person,
+                "focused_insertion": args.focused_insertion,
+                "image_resolution": args.image_resolution,
+                "policy_oracle": args.policy_oracle,
+                "full_oracle": args.full_oracle,
                 "seed": cfg.seed,
             },
             indent=2,

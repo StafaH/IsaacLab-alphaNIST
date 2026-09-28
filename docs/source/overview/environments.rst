@@ -641,6 +641,20 @@ observations, set ``env.scene.wrist_camera_1.width`` and ``height`` to 256, and
 set both wrist observation terms' ``image.params.output_size`` to ``[256,256]``.
 The second wrist camera already renders at 512 × 512 pixels.
 
+Use ``scripts/environments/evaluate_factory_depth_paired.py`` with ``--seed``
+to compare saved policies on reproducible reset states; the script also saves
+the selected states. Add ``--trace_peg`` to save sampled RGB/depth views and
+pose/action traces for peg episodes. Pass ``--third_person`` when evaluating
+a three-camera checkpoint. Instance-segmentation pixel counts are left blank
+when the renderer omits an instance label; inspect RGB/depth frames in that
+case.
+
+Use ``scripts/environments/inspect_factory_depth_cameras.py`` to capture paired
+RGB, raw depth, processed depth, and validity masks across reset strategies and
+teacher rollout steps. The OSMO workflow at
+``docker/cluster/osmo_factory_camera_diagnostics.yaml`` runs the same capture
+for a selected randomization scale.
+
 Start with a small environment count because camera rendering and rollout storage
 use substantially more memory than state-only training. The third-person task uses
 the same command with its own task name. Verify the camera views, depth validity,

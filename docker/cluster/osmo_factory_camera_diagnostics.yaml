@@ -1,0 +1,50 @@
+# Copyright (c) 2022-2026, The Isaac Lab Project Developers (https://github.com/isaac-sim/IsaacLab/blob/main/CONTRIBUTORS.md).
+# All rights reserved.
+#
+# SPDX-License-Identifier: BSD-3-Clause
+
+# Capture synchronized RGB and depth across reset modes and teacher rollouts.
+# Submit once per desired randomization_scale, for example 0.01, 0.25, 0.5, 1.0.
+workflow:
+  name: factory-camera-diagnostics
+  resources:
+    default:
+      gpu: 1
+      cpu: 8
+      memory: 64Gi
+      storage: 96Gi
+      platform: ovx-l40
+
+  groups:
+  - name: diagnostics
+    tasks:
+    - name: capture
+      lead: true
+      image: nvcr.io/nvidian/octi-isaac-lab:factory-depth-insertion-20260928@sha256:83419c9022846574984169d603b4e3619a507bb998e8c91f6cb55c9ee68bba42
+      command: ["bash"]
+      args: ["/tmp/run.sh"]
+      environment:
+        ACCEPT_EULA: Y
+        OMNI_KIT_ACCEPT_EULA: "YES"
+        OMNICLIENT_HUB_MODE: disabled
+        PXR_WORK_THREAD_LIMIT: "1"
+      files:
+      - localpath: ../../scripts/environments/inspect_factory_depth_cameras.py
+        path: /tmp/inspect_factory_depth_cameras.py
+      - path: /tmp/run.sh
+        contents: |
+          set -euo pipefail
+          cd /workspace/isaaclab
+          /workspace/isaaclab/isaaclab.sh -p /tmp/inspect_factory_depth_cameras.py \
+            --num_envs 7 \
+            --state_table_size {{ state_table_size }} \
+            --samples_per_cell {{ samples_per_cell }} \
+            --randomization_scale {{ randomization_scale }} \
+            --checkpoint /workspace/isaaclab/source/isaaclab_assets/data/checkpoints/factory/model_45200_gripper_1Hz.pt \
+            --capture_steps 0 20 40 80 \
+            --output_dir {{output}}
+
+default-values:
+  state_table_size: 1024
+  samples_per_cell: 3
+  randomization_scale: 1.0
