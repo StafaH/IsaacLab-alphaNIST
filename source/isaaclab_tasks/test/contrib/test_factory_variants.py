@@ -1146,6 +1146,28 @@ def test_accumulator_reports_adaptive_cell_probabilities() -> None:
     torch.testing.assert_close(actual.sum(dim=0), torch.full((3,), 1.0 / 3))
 
 
+@pytest.mark.parametrize("cell_indices", ([0, 1], [0, 2], [0, 3]))
+def test_accumulator_samples_with_empty_reset_cells(cell_indices: list[int]) -> None:
+    """Empty reset cells, rows, or variant columns must not make probabilities nonfinite."""
+    accumulator = variant_reset_accumulator.__new__(variant_reset_accumulator)
+    accumulator._num_cells = 4
+    accumulator.state_cell_indices = torch.tensor(cell_indices)
+    accumulator.cell_probabilities = torch.empty((2, 2))
+    accumulator._sampler = SimpleNamespace(
+        probabilities=lambda: torch.tensor([0.75, 0.25]),
+        sample=lambda probabilities, count: torch.multinomial(probabilities, count, replacement=True),
+    )
+
+    probabilities, slots = accumulator._sample_marginally_balanced(8)
+
+    assert slots.shape == (8,)
+    assert torch.isfinite(probabilities).all()
+    torch.testing.assert_close(probabilities, torch.tensor([0.5, 0.5]))
+    expected_cells = torch.zeros((2, 2))
+    expected_cells.flatten()[cell_indices] = 0.5
+    torch.testing.assert_close(accumulator.cell_probabilities, expected_cells)
+
+
 def test_accumulator_success_grid_pools_outcomes_by_label_and_asset() -> None:
     """Compute each grid cell from the episodes actually measured in that cell."""
     accumulator = variant_reset_accumulator.__new__(variant_reset_accumulator)

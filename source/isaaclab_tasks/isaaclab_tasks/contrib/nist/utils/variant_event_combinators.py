@@ -244,12 +244,15 @@ class variant_reset_accumulator(ManagerTermBase):
         raw_cell_probabilities = probabilities.new_zeros(self._num_cells)
         raw_cell_probabilities.scatter_add_(0, self.state_cell_indices, probabilities)
         cell_probabilities = raw_cell_probabilities.view_as(self.cell_probabilities).clone()
+        tiny = torch.finfo(probabilities.dtype).tiny
         for _ in range(4):
-            cell_probabilities.div_(cell_probabilities.sum(dim=1, keepdim=True) * cell_probabilities.shape[0])
-            cell_probabilities.div_(cell_probabilities.sum(dim=0, keepdim=True) * cell_probabilities.shape[1])
+            row_sums = cell_probabilities.sum(dim=1, keepdim=True)
+            cell_probabilities.div_(row_sums.clamp_min(tiny) * torch.count_nonzero(row_sums))
+            column_sums = cell_probabilities.sum(dim=0, keepdim=True)
+            cell_probabilities.div_(column_sums.clamp_min(tiny) * torch.count_nonzero(column_sums))
 
         self.cell_probabilities.copy_(cell_probabilities)
-        cell_scale = cell_probabilities.flatten().div_(raw_cell_probabilities)
+        cell_scale = cell_probabilities.flatten().div_(raw_cell_probabilities.clamp_min(tiny))
         probabilities.mul_(cell_scale[self.state_cell_indices]).div_(probabilities.sum())
         return probabilities, self._sampler.sample(probabilities, num_samples)
 
