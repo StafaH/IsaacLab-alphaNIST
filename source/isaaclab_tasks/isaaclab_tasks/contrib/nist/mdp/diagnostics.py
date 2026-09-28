@@ -99,6 +99,10 @@ class log_joint_velocity_stats(ManagerTermBase):
       1.0 means the joint is riding the limit on average
     * ``JointVel/frac_over_limit_<joint>`` -- fraction of environments past the limit, i.e. the
       per-joint decomposition of what trips ``abnormal``
+    * ``JointVel/max_util_<joint>`` -- the single worst environment's velocity as a fraction of
+      the limit. The RMS and fraction-over-limit are averages across environments, so a brief
+      excursion in one environment -- enough to trip ``abnormal``, which is a per-episode rate --
+      can round to zero in both. This is the metric that shows it.
     """
 
     def __init__(self, cfg: EventTermCfg, env: ManagerBasedRLEnv):
@@ -115,22 +119,34 @@ class log_joint_velocity_stats(ManagerTermBase):
         self._rms_keys = [f"JointVel/rms_{name}" for name in self._joint_names]
         self._util_keys = [f"JointVel/util_{name}" for name in self._joint_names]
         self._over_keys = [f"JointVel/frac_over_limit_{name}" for name in self._joint_names]
+        self._maxutil_keys = [f"JointVel/max_util_{name}" for name in self._joint_names]
 
     def __call__(self, env: ManagerBasedRLEnv, env_ids: Sequence[int] | None, asset_cfg: SceneEntityCfg) -> None:
         vel = self._asset.data.joint_vel.torch[:, self._joint_ids]
         # the same limit the ``abnormal`` termination compares against
         limits = self._asset.data.soft_joint_vel_limits.torch[:, self._joint_ids]
 
+        ratio = vel.abs() / limits.clamp_min(1e-9)
+
         per_joint_rms = vel.square().mean(dim=0).sqrt()
         per_joint_util = per_joint_rms / limits.mean(dim=0).clamp_min(1e-9)
         per_joint_over = (vel.abs() > limits).float().mean(dim=0)
-        totals = torch.stack((vel.square().mean().sqrt(), (vel.abs() > limits).float().mean()))
-        values = torch.cat((per_joint_rms, per_joint_util, per_joint_over, totals)).tolist()
+        per_joint_max_util = ratio.amax(dim=0)
+        totals = torch.stack(
+            (
+                vel.square().mean().sqrt(),
+                (vel.abs() > limits).float().mean(),
+                ratio.amax(),
+            )
+        )
+        values = torch.cat((per_joint_rms, per_joint_util, per_joint_over, per_joint_max_util, totals)).tolist()
 
         n = len(self._joint_names)
         log = dict(zip(self._rms_keys, values[:n]))
         log.update(zip(self._util_keys, values[n : 2 * n]))
         log.update(zip(self._over_keys, values[2 * n : 3 * n]))
-        log["JointVel/rms_all"] = values[3 * n]
-        log["JointVel/frac_over_limit_all"] = values[3 * n + 1]
+        log.update(zip(self._maxutil_keys, values[3 * n : 4 * n]))
+        log["JointVel/rms_all"] = values[4 * n]
+        log["JointVel/frac_over_limit_all"] = values[4 * n + 1]
+        log["JointVel/max_util_all"] = values[4 * n + 2]
         env.extras.setdefault("log", {}).update(log)

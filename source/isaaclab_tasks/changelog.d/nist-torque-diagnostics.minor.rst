@@ -12,7 +12,8 @@ Added
   penalty excludes.
 * Added :class:`~isaaclab_tasks.contrib.nist.mdp.log_joint_velocity_stats`, the companion diagnostic
   for joint velocity. It logs ``JointVel/rms_<joint>``, ``JointVel/util_<joint>`` (that RMS as a
-  fraction of the joint's soft velocity limit) and ``JointVel/frac_over_limit_<joint>``, measured
-  against the same :attr:`~isaaclab.assets.ArticulationData.soft_joint_vel_limits` the ``abnormal``
+  fraction of the joint's soft velocity limit) and ``JointVel/frac_over_limit_<joint>`` and
+  ``JointVel/max_util_<joint>`` (the worst single environment, which the environment-averaged
+  metrics hide), measured against the same :attr:`~isaaclab.assets.ArticulationData.soft_joint_vel_limits` the ``abnormal``
   termination uses. The termination reports one boolean per environment, so the joint responsible
   for it was not otherwise observable.
