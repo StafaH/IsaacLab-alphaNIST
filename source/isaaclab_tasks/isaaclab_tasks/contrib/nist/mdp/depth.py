@@ -44,12 +44,15 @@ def preprocess_factory_depth(
     return image
 
 
-def factory_depth_image(env: ManagerBasedEnv, sensor_cfg: SceneEntityCfg) -> torch.Tensor:
+def factory_depth_image(
+    env: ManagerBasedEnv, sensor_cfg: SceneEntityCfg, output_size: tuple[int, int] = (128, 128)
+) -> torch.Tensor:
     """Read and preprocess a Factory depth camera for the student policy.
 
     Args:
         env: Factory environment containing the camera.
         sensor_cfg: Camera scene entity.
+        output_size: Output image size [pixels] as (height, width).
 
     Returns:
         Normalized depth and validity mask, shape [N, H, W, 2].
@@ -57,4 +60,4 @@ def factory_depth_image(env: ManagerBasedEnv, sensor_cfg: SceneEntityCfg) -> tor
     depth = env.scene.sensors[sensor_cfg.name].data.output["depth"]
     if not isinstance(depth, torch.Tensor):
         depth = depth.torch
-    return preprocess_factory_depth(depth)
+    return preprocess_factory_depth(depth, output_size=output_size)

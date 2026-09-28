@@ -129,3 +129,23 @@ class FactoryDepthThirdPersonEnvCfg(FactoryDepthEnvCfg):
 
     scene: FactoryDepthThirdPersonSceneCfg = FactoryDepthThirdPersonSceneCfg()
     observations: FactoryDepthThirdPersonObservationsCfg = FactoryDepthThirdPersonObservationsCfg()
+
+
+@configclass
+class FactoryDepthInsertionEnvCfg(FactoryDepthEnvCfg):
+    """Collect grasped near-goal starts for focused insertion training."""
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        choice = self.events.reset_strategies.params["reset_term"].params["terms"]["reset_strategies"].params
+        choice["terms"] = {"grasped_near_goal": choice["terms"]["grasped_near_goal"]}
+
+
+@configclass
+class FactoryDepthThirdPersonInsertionEnvCfg(FactoryDepthThirdPersonEnvCfg):
+    """Focused insertion training with the provisional external camera."""
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        choice = self.events.reset_strategies.params["reset_term"].params["terms"]["reset_strategies"].params
+        choice["terms"] = {"grasped_near_goal": choice["terms"]["grasped_near_goal"]}

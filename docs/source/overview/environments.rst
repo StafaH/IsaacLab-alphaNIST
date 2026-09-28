@@ -627,6 +627,20 @@ Use a distinct ``agent.experiment_name`` when comparing checkpoints::
         agent.student.encoder_cfg.wrist_depth_2.pooling=spatial_softmax \
         agent.experiment_name=factory_depth_spatial_softmax
 
+For focused insertion training, ``IsaacContrib-Factory-Variant-Depth-Insertion-Franka``
+samples only validated ``grasped_near_goal`` starts. The teacher keeps its original
+state and point-cloud observations::
+
+    uv run isaaclab train --task IsaacContrib-Factory-Variant-Depth-Insertion-Franka \
+        --rl_library rsl_rl --agent rsl_rl_distillation_cfg_entry_point \
+        --checkpoint /path/to/variant_teacher.pt
+
+``IsaacContrib-Factory-Variant-Depth-ThirdPerson-Insertion-Franka`` adds the
+provisional external view to the same reset distribution. To test 256 × 256 wrist
+observations, set ``env.scene.wrist_camera_1.width`` and ``height`` to 256, and
+set both wrist observation terms' ``image.params.output_size`` to ``[256,256]``.
+The second wrist camera already renders at 512 × 512 pixels.
+
 Start with a small environment count because camera rendering and rollout storage
 use substantially more memory than state-only training. The third-person task uses
 the same command with its own task name. Verify the camera views, depth validity,
@@ -1500,7 +1514,15 @@ including disabling runtime perturbations used for training.
       - Manager Based
       - **rsl_rl** (DISTILLATION)
       - **renderer=** ``isaacsim_rtx``, ``newton_renderer``, ``ovrtx``
+    * - IsaacContrib-Factory-Variant-Depth-Insertion-Franka
+      - Manager Based
+      - **rsl_rl** (DISTILLATION)
+      - **renderer=** ``isaacsim_rtx``, ``newton_renderer``, ``ovrtx``
     * - IsaacContrib-Factory-Variant-Depth-ThirdPerson-Franka
+      - Manager Based
+      - **rsl_rl** (DISTILLATION)
+      - **renderer=** ``isaacsim_rtx``, ``newton_renderer``, ``ovrtx``
+    * - IsaacContrib-Factory-Variant-Depth-ThirdPerson-Insertion-Franka
       - Manager Based
       - **rsl_rl** (DISTILLATION)
       - **renderer=** ``isaacsim_rtx``, ``newton_renderer``, ``ovrtx``

@@ -26,6 +26,11 @@ names trains on a mixture. Place the USDs in
 ``source/isaaclab_assets/data/Factory/industreal_ige`` or point
 ``ISAACLAB_INDUSTREAL_ASSET_DIR`` to their directory before launching the scene.
 
+The depth insertion tasks sample only ``grasped_near_goal`` starts. Use
+``IsaacContrib-Factory-Variant-Depth-Insertion-Franka`` for two wrist cameras or
+``IsaacContrib-Factory-Variant-Depth-ThirdPerson-Insertion-Franka`` to add the
+provisional external camera.
+
 See :mod:`..factory_presets` for the robot registry and how to add new robots.
 """
 
@@ -88,6 +93,32 @@ gym.register(
     disable_env_checker=True,
     kwargs={
         "env_cfg_entry_point": "isaaclab_tasks.contrib.nist.factory_depth_env_cfg:FactoryDepthThirdPersonEnvCfg",
+        "rsl_rl_distillation_cfg_entry_point": (
+            f"{agents.__name__}.rsl_rl_depth_distillation_cfg:FactoryDepthThirdPersonDistillationRunnerCfg"
+        ),
+    },
+)
+
+gym.register(
+    id="IsaacContrib-Factory-Variant-Depth-Insertion-Franka",
+    entry_point="isaaclab.envs:ManagerBasedRLEnv",
+    disable_env_checker=True,
+    kwargs={
+        "env_cfg_entry_point": "isaaclab_tasks.contrib.nist.factory_depth_env_cfg:FactoryDepthInsertionEnvCfg",
+        "rsl_rl_distillation_cfg_entry_point": (
+            f"{agents.__name__}.rsl_rl_depth_distillation_cfg:FactoryDepthDistillationRunnerCfg"
+        ),
+    },
+)
+
+gym.register(
+    id="IsaacContrib-Factory-Variant-Depth-ThirdPerson-Insertion-Franka",
+    entry_point="isaaclab.envs:ManagerBasedRLEnv",
+    disable_env_checker=True,
+    kwargs={
+        "env_cfg_entry_point": (
+            "isaaclab_tasks.contrib.nist.factory_depth_env_cfg:FactoryDepthThirdPersonInsertionEnvCfg"
+        ),
         "rsl_rl_distillation_cfg_entry_point": (
             f"{agents.__name__}.rsl_rl_depth_distillation_cfg:FactoryDepthThirdPersonDistillationRunnerCfg"
         ),

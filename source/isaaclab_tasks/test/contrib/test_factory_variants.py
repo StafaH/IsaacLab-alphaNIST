@@ -51,7 +51,7 @@ from isaaclab_tasks.contrib.nist.config.agents.rsl_rl_depth_distillation_cfg imp
 )
 from isaaclab_tasks.contrib.nist.config.agents.rsl_rl_depth_ppo_cfg import FactoryDepthPPORunnerCfg
 from isaaclab_tasks.contrib.nist.config.agents.rsl_rl_ppo_cfg import FactoryVariantPPORunnerCfg
-from isaaclab_tasks.contrib.nist.factory_depth_env_cfg import FactoryDepthEnvCfg
+from isaaclab_tasks.contrib.nist.factory_depth_env_cfg import FactoryDepthEnvCfg, FactoryDepthInsertionEnvCfg
 from isaaclab_tasks.contrib.nist.factory_env_cfg import FactoryBaseEnvCfg as StaticFactoryEnvCfg
 from isaaclab_tasks.contrib.nist.factory_variant_env_cfg import (
     FactoryVariantEnvCfg,
@@ -139,6 +139,17 @@ def test_depth_student_keeps_teacher_observation_contract() -> None:
     assert not hasattr(env_cfg.observations.proprio, "joint_vel")
     assert env_cfg.scene.wrist_camera_1.update_latest_camera_pose
     assert env_cfg.scene.wrist_camera_2.update_latest_camera_pose
+
+
+def test_focused_insertion_uses_only_grasped_near_goal_starts() -> None:
+    """Collect nontrivial near-goal starts without assembled reset states."""
+    cfg = FactoryDepthInsertionEnvCfg()
+    choice = cfg.events.reset_strategies.params["reset_term"].params["terms"]["reset_strategies"].params
+    assert list(choice["terms"]) == ["grasped_near_goal"]
+    wrist = gym.spec("IsaacContrib-Factory-Variant-Depth-Insertion-Franka")
+    external = gym.spec("IsaacContrib-Factory-Variant-Depth-ThirdPerson-Insertion-Franka")
+    assert "rsl_rl_distillation_cfg_entry_point" in wrist.kwargs
+    assert "rsl_rl_distillation_cfg_entry_point" in external.kwargs
 
 
 def test_factory_depth_ppo_uses_images_only_for_actor() -> None:
