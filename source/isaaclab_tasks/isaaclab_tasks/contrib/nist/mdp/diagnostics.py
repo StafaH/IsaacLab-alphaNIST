@@ -150,3 +150,44 @@ class log_joint_velocity_stats(ManagerTermBase):
         log["JointVel/frac_over_limit_all"] = values[4 * n + 1]
         log["JointVel/max_util_all"] = values[4 * n + 2]
         env.extras.setdefault("log", {}).update(log)
+
+
+class log_action_stats(ManagerTermBase):
+    """Log per-joint policy action statistics to ``extras["log"]``.
+
+    The ``action_l2`` reward reduces the action to ``sum(a^2)`` over the whole vector, so neither
+    the per-joint distribution nor the tail is observable. Both matter when an action term maps
+    joints through different scales: the joint that saturates first is the one whose
+    ``stiffness * scale`` is largest relative to its effort limit, not the one with the largest
+    action. Contributes nothing to the MDP.
+
+    * ``Action/rms_<i>`` -- RMS action for action-vector index ``i``
+    * ``Action/max_abs_<i>`` -- the worst single environment's ``|action|``
+    * ``Action/rms_all`` / ``Action/max_abs_all`` -- across the whole action vector
+    """
+
+    def __init__(self, cfg: EventTermCfg, env: ManagerBasedRLEnv):
+        super().__init__(cfg, env)
+        # the action manager does not exist yet when event terms are constructed, so the
+        # action dimension is resolved on first call instead
+        self._n: int | None = None
+        self._rms_keys: list[str] = []
+        self._max_keys: list[str] = []
+
+    def __call__(self, env: ManagerBasedRLEnv, env_ids: Sequence[int] | None) -> None:
+        act = env.action_manager.action
+        if self._n is None:
+            self._n = act.shape[1]
+            self._rms_keys = [f"Action/rms_{i}" for i in range(self._n)]
+            self._max_keys = [f"Action/max_abs_{i}" for i in range(self._n)]
+        per_rms = act.square().mean(dim=0).sqrt()
+        per_max = act.abs().amax(dim=0)
+        totals = torch.stack((act.square().mean().sqrt(), act.abs().amax()))
+        values = torch.cat((per_rms, per_max, totals)).tolist()
+
+        n = self._n
+        log = dict(zip(self._rms_keys, values[:n]))
+        log.update(zip(self._max_keys, values[n : 2 * n]))
+        log["Action/rms_all"] = values[2 * n]
+        log["Action/max_abs_all"] = values[2 * n + 1]
+        env.extras.setdefault("log", {}).update(log)

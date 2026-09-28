@@ -4,6 +4,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 __all__ = [
+    "log_action_stats",
     "log_joint_torque_stats",
     "log_joint_velocity_stats",
     "HoldableRelativeJointPositionAction",
@@ -69,7 +70,7 @@ from .actions import (
     RateLimitedBinaryJointPositionAction,
     RateLimitedBinaryJointPositionActionCfg,
 )
-from .diagnostics import log_joint_torque_stats, log_joint_velocity_stats
+from .diagnostics import log_action_stats, log_joint_torque_stats, log_joint_velocity_stats
 from .assembly_variants import (
     AssemblyVariantContext,
     assembly_variant_context,

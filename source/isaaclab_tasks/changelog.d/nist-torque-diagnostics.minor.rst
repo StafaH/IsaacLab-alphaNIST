@@ -17,3 +17,9 @@ Added
   metrics hide), measured against the same :attr:`~isaaclab.assets.ArticulationData.soft_joint_vel_limits` the ``abnormal``
   termination uses. The termination reports one boolean per environment, so the joint responsible
   for it was not otherwise observable.
+* Added :class:`~isaaclab_tasks.contrib.nist.mdp.log_action_stats`, the companion diagnostic for
+  policy actions. It logs ``Action/rms_<i>`` and ``Action/max_abs_<i>`` per action-vector index.
+  The ``action_l2`` reward reduces the action to ``sum(a^2)`` over the whole vector, which hides
+  the per-joint distribution -- and that distribution is what determines which joint saturates
+  first, since the torque an action demands is ``stiffness * scale * action`` and both gains and
+  scale differ per joint.

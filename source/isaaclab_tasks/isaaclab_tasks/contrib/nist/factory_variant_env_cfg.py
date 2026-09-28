@@ -122,6 +122,13 @@ class FactoryVariantEventCfg:
         params={"asset_cfg": SceneEntityCfg("robot")},
     )
 
+    action_stats = EventTerm(
+        func=mdp.log_action_stats,
+        mode="interval",
+        interval_range_s=(0.0, 0.0),
+        is_global_time=True,
+    )
+
 
 @configclass
 class FactoryVariantRewardsCfg(FactoryRewardsCfg):
