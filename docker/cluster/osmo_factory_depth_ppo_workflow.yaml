@@ -13,7 +13,7 @@ workflow:
       cpu: 8
       memory: 64Gi
       storage: 96Gi
-      platform: dgx-h100
+      platform: "{{ platform }}"
 
   groups:
   - name: training
@@ -74,12 +74,15 @@ workflow:
             --max_iterations {{ max_iterations }} \
             agent.actor.encoder_cfg.wrist_depth_1.pooling=spatial_softmax \
             agent.actor.encoder_cfg.wrist_depth_2.pooling=spatial_softmax \
+            agent.run_name={{ run_name }} \
             agent.experiment_name=factory_depth_ppo_spatial_softmax {{ args }}
 
 default-values:
+  platform: dgx-h100
   image: nvcr.io/nvidian/octi-isaac-lab:factory-depth-ppo-spatial-softmax-20260926
   num_envs: 16
   max_iterations: 15000
+  run_name: nist20_spatial_softmax
   num_cpu: 8
   cache_user: iakinola
   cluster_cache_root: ""
