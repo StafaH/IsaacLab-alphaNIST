@@ -36,6 +36,8 @@ GripperJointNamesCfg.default = ["panda_finger.*"]
 IKJointNamesCfg.default = ["panda_joint.*"]
 GripperGraspOffsetCfg.default = PANDA_HAND.gripper_center_grasp_point
 JointEffortNamesCfg.default = "(?!panda_joint7$|panda_finger_.*$).*"
+# ``default`` exempts panda_joint7; ``all_arm`` includes it, exempting only the fingers.
+JointEffortNamesCfg.all_arm = "(?!panda_finger_.*$).*"
 
 
 RobotArticulationCfg.default = preset(

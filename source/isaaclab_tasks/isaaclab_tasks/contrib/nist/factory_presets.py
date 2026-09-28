@@ -99,6 +99,9 @@ class JointEffortNamesCfg(PresetCfg):
 
     default: str | None = None
 
+    all_arm: str | None = None
+    """Every actuated arm joint, including any the robot's ``default`` exempts."""
+
 
 # ---------------------------------------------------------------------------
 # Task-specific presets
