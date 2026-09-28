@@ -105,6 +105,9 @@ def _restore_states(env: ManagerBasedRLEnv, states: torch.Tensor, labels: list[d
     accumulator.sampled_cells[env_ids] = accumulator.state_cell_indices[accumulator.sampled_slots[env_ids]]
     env.scene.write_data_to_sim()
     env.sim.forward()
+    # Reset invalidates sensor frames from env.reset(), which were rendered before restoring the saved state.
+    for sensor in env.scene.sensors.values():
+        sensor.reset(env_ids)
     for _ in range(max(1, env.cfg.num_rerenders_on_reset)):
         env.sim.render()
     env.observation_manager.reset(env_ids)
