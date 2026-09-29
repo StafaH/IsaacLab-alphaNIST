@@ -22,3 +22,15 @@ class FactoryDepthPPORunnerCfg(FactoryVariantPPORunnerCfg):
         "critic": ["policy", "perception"],
     }
     actor: SimBaModelCfg = _student_model(init_std=1.0)
+
+
+@configclass
+class FactoryDepthThirdPersonPPORunnerCfg(FactoryDepthPPORunnerCfg):
+    """Train the three-camera actor with the same privileged critic and PPO settings."""
+
+    experiment_name = "factory_depth_third_person_ppo"
+    obs_groups = {
+        "actor": ["proprio", "wrist_depth_1", "wrist_depth_2", "third_person_depth"],
+        "critic": ["policy", "perception"],
+    }
+    actor: SimBaModelCfg = _student_model(include_third_person=True, init_std=1.0)

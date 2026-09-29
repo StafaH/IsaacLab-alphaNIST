@@ -49,7 +49,10 @@ from isaaclab_tasks.contrib.nist.config.agents.rsl_rl_depth_distillation_cfg imp
     FactoryDepthDistillationRunnerCfg,
     FactoryDepthThirdPersonDistillationRunnerCfg,
 )
-from isaaclab_tasks.contrib.nist.config.agents.rsl_rl_depth_ppo_cfg import FactoryDepthPPORunnerCfg
+from isaaclab_tasks.contrib.nist.config.agents.rsl_rl_depth_ppo_cfg import (
+    FactoryDepthPPORunnerCfg,
+    FactoryDepthThirdPersonPPORunnerCfg,
+)
 from isaaclab_tasks.contrib.nist.config.agents.rsl_rl_ppo_cfg import FactoryVariantPPORunnerCfg
 from isaaclab_tasks.contrib.nist.factory_depth_env_cfg import FactoryDepthEnvCfg, FactoryDepthInsertionEnvCfg
 from isaaclab_tasks.contrib.nist.factory_env_cfg import FactoryBaseEnvCfg as StaticFactoryEnvCfg
@@ -166,6 +169,16 @@ def test_factory_depth_ppo_uses_images_only_for_actor() -> None:
     assert set(cfg.actor.encoder_cfg) == {"wrist_depth_1", "wrist_depth_2"}
     assert set(cfg.critic.encoder_cfg) == {"perception"}
     assert cfg.actor.distribution_cfg.init_std == FactoryVariantPPORunnerCfg().actor.distribution_cfg.init_std
+
+    external_spec = gym.spec("IsaacContrib-Factory-Variant-Depth-ThirdPerson-Franka")
+    assert external_spec.kwargs["rsl_rl_cfg_entry_point"].endswith(
+        "rsl_rl_depth_ppo_cfg:FactoryDepthThirdPersonPPORunnerCfg"
+    )
+    external_cfg = FactoryDepthThirdPersonPPORunnerCfg()
+    assert external_cfg.obs_groups["actor"] == ["proprio", "wrist_depth_1", "wrist_depth_2", "third_person_depth"]
+    assert external_cfg.obs_groups["critic"] == cfg.obs_groups["critic"]
+    assert set(external_cfg.actor.encoder_cfg) == {"wrist_depth_1", "wrist_depth_2", "third_person_depth"}
+    assert external_cfg.actor.distribution_cfg.init_std == cfg.actor.distribution_cfg.init_std
 
 
 def test_factory_depth_preprocessing_and_encoder() -> None:

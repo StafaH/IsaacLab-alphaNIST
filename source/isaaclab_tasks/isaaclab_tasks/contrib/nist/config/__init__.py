@@ -26,7 +26,9 @@ names trains on a mixture. Place the USDs in
 ``source/isaaclab_assets/data/Factory/industreal_ige`` or point
 ``ISAACLAB_INDUSTREAL_ASSET_DIR`` to their directory before launching the scene.
 
-The depth insertion tasks sample only ``grasped_near_goal`` starts. Use
+The two-wrist and three-camera depth variant tasks support direct PPO training
+with spatial-softmax encoders and a privileged critic. The depth insertion tasks
+sample only ``grasped_near_goal`` starts. Use
 ``IsaacContrib-Factory-Variant-Depth-Insertion-Franka`` for two wrist cameras or
 ``IsaacContrib-Factory-Variant-Depth-ThirdPerson-Insertion-Franka`` to add the
 provisional external camera.
@@ -93,6 +95,7 @@ gym.register(
     disable_env_checker=True,
     kwargs={
         "env_cfg_entry_point": "isaaclab_tasks.contrib.nist.factory_depth_env_cfg:FactoryDepthThirdPersonEnvCfg",
+        "rsl_rl_cfg_entry_point": f"{agents.__name__}.rsl_rl_depth_ppo_cfg:FactoryDepthThirdPersonPPORunnerCfg",
         "rsl_rl_distillation_cfg_entry_point": (
             f"{agents.__name__}.rsl_rl_depth_distillation_cfg:FactoryDepthThirdPersonDistillationRunnerCfg"
         ),
