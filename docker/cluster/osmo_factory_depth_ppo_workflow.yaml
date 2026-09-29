@@ -3,23 +3,29 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-# Train the two-wrist Factory depth actor directly with PPO and spatial-softmax encoders.
+# By default, train the two-wrist Factory depth actor with PPO and spatial-softmax encoders.
+# Override task and pooling_overrides for a state-policy control on the same task setup.
 # Build and push this checkout's image before submitting the workflow.
 workflow:
   name: factory-depth-ppo-spatial-softmax
   resources:
     default:
-      gpu: 1
-      cpu: 8
-      memory: 64Gi
-      storage: 96Gi
+      gpu: {{ num_gpu }}
+      cpu: {{ num_cpu }}
+      memory: {{ memory }}Gi
+      storage: {{ storage }}Gi
       platform: "{{ platform }}"
 
   groups:
   - name: training
     tasks:
+    {% for item in range(num_nodes) %}
+    {% if item == 0 %}
     - name: trainer
       lead: true
+    {% else %}
+    - name: worker_{{ item }}
+    {% endif %}
       image: "{{ image }}"
       command: ["bash"]
       args: ["/tmp/run.sh"]
@@ -30,6 +36,11 @@ workflow:
         OMNICLIENT_HUB_MODE: disabled
         PXR_WORK_THREAD_LIMIT: "1"
         WANDB_USERNAME: "{{ wandb_entity }}"
+        {% if platform == "ovx-l40" and num_nodes > 1 %}
+        NCCL_NET: Socket
+        NCCL_SOCKET_IFNAME: eth0
+        GLOO_SOCKET_IFNAME: eth0
+        {% endif %}
       credentials:
         wandb:
           WANDB_API_KEY: wandb_api_key
@@ -37,7 +48,10 @@ workflow:
       - path: /tmp/run.sh
         contents: |
           set -euo pipefail
-          export OMP_NUM_THREADS={{ num_cpu }}
+          export OMP_NUM_THREADS=$(( {{ num_cpu }} / {{ num_gpu }} ))
+          if [ "${OMP_NUM_THREADS}" -lt 1 ]; then
+            export OMP_NUM_THREADS=1
+          fi
           export MKL_NUM_THREADS="${OMP_NUM_THREADS}"
           export OPENBLAS_NUM_THREADS="${OMP_NUM_THREADS}"
 
@@ -65,25 +79,44 @@ workflow:
           fi
 
           cd {{output}}
-          uv run --no-sync --project /workspace/isaaclab isaaclab train \
+          launcher=(uv run --no-sync --project /workspace/isaaclab isaaclab train)
+          {% if num_gpu > 1 or num_nodes > 1 %}
+          launcher=(uv run --no-sync --project /workspace/isaaclab isaaclab train_multigpu
+            --num_gpus {{ num_gpu }}
+            --nnodes {{ num_nodes }}
+            --node_rank {{ item }}
+            --master_addr {% if num_nodes > 1 %}{{host:trainer}}{% else %}127.0.0.1{% endif %}
+            --master_port {{ master_port }})
+          {% endif %}
+          "${launcher[@]}" \
             --rl_library rsl_rl \
-            --task IsaacContrib-Factory-Variant-Depth-Franka \
+            --task {{ task }} \
             --logger wandb \
-            --log_project_name factory-depth-ppo \
+            --log_project_name {{ log_project_name }} \
             --num_envs {{ num_envs }} \
             --max_iterations {{ max_iterations }} \
-            agent.actor.encoder_cfg.wrist_depth_1.pooling=spatial_softmax \
-            agent.actor.encoder_cfg.wrist_depth_2.pooling=spatial_softmax \
+            {{ pooling_overrides }} \
             agent.run_name={{ run_name }} \
-            agent.experiment_name=factory_depth_ppo_spatial_softmax {{ args }}
+            agent.experiment_name={{ experiment_name }} {{ args }}
+    {% endfor %}
 
 default-values:
   platform: dgx-h100
   image: nvcr.io/nvidian/octi-isaac-lab:factory-depth-ppo-spatial-softmax-20260926
+  task: IsaacContrib-Factory-Variant-Depth-Franka
+  log_project_name: factory-depth-ppo
+  experiment_name: factory_depth_ppo_spatial_softmax
+  pooling_overrides: "agent.actor.encoder_cfg.wrist_depth_1.pooling=spatial_softmax agent.actor.encoder_cfg.wrist_depth_2.pooling=spatial_softmax"
+  num_gpu: 1
+  num_nodes: 1
+  master_port: 29400
+  # RSL-RL creates this many environments on each GPU rank.
   num_envs: 16
   max_iterations: 15000
   run_name: nist20_spatial_softmax
   num_cpu: 8
+  memory: 64
+  storage: 96
   cache_user: iakinola
   cluster_cache_root: ""
   wandb_entity: nvr-srl
