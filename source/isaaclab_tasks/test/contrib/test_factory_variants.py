@@ -54,7 +54,11 @@ from isaaclab_tasks.contrib.nist.config.agents.rsl_rl_depth_ppo_cfg import (
     FactoryDepthThirdPersonPPORunnerCfg,
 )
 from isaaclab_tasks.contrib.nist.config.agents.rsl_rl_ppo_cfg import FactoryVariantPPORunnerCfg
-from isaaclab_tasks.contrib.nist.factory_depth_env_cfg import FactoryDepthEnvCfg, FactoryDepthInsertionEnvCfg
+from isaaclab_tasks.contrib.nist.factory_depth_env_cfg import (
+    FactoryDepthEnvCfg,
+    FactoryDepthInsertionEnvCfg,
+    FactoryDepthThreePhaseEnvCfg,
+)
 from isaaclab_tasks.contrib.nist.factory_env_cfg import FactoryBaseEnvCfg as StaticFactoryEnvCfg
 from isaaclab_tasks.contrib.nist.factory_variant_env_cfg import (
     FactoryVariantEnvCfg,
@@ -152,7 +156,17 @@ def test_focused_insertion_uses_only_grasped_near_goal_starts() -> None:
     wrist = gym.spec("IsaacContrib-Factory-Variant-Depth-Insertion-Franka")
     external = gym.spec("IsaacContrib-Factory-Variant-Depth-ThirdPerson-Insertion-Franka")
     assert "rsl_rl_distillation_cfg_entry_point" in wrist.kwargs
+    assert wrist.kwargs["rsl_rl_cfg_entry_point"].endswith("rsl_rl_depth_ppo_cfg:FactoryDepthPPORunnerCfg")
     assert "rsl_rl_distillation_cfg_entry_point" in external.kwargs
+
+
+def test_depth_three_phase_reset_mix_and_ppo_registration() -> None:
+    """The broader focused task selects exactly the requested reset phases."""
+    cfg = FactoryDepthThreePhaseEnvCfg()
+    choice = cfg.events.reset_strategies.params["reset_term"].params["terms"]["reset_strategies"].params
+    assert list(choice["terms"]) == ["grasped_near_goal", "start_near_assembled", "start_assembled"]
+    spec = gym.spec("IsaacContrib-Factory-Variant-Depth-ThreePhase-Franka")
+    assert spec.kwargs["rsl_rl_cfg_entry_point"].endswith("rsl_rl_depth_ppo_cfg:FactoryDepthPPORunnerCfg")
 
 
 def test_factory_depth_ppo_uses_images_only_for_actor() -> None:

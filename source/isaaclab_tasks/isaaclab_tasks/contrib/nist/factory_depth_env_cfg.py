@@ -142,6 +142,18 @@ class FactoryDepthInsertionEnvCfg(FactoryDepthEnvCfg):
 
 
 @configclass
+class FactoryDepthThreePhaseEnvCfg(FactoryDepthEnvCfg):
+    """Train on near-goal grasped, near-assembled, and assembled starts."""
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        choice = self.events.reset_strategies.params["reset_term"].params["terms"]["reset_strategies"].params
+        choice["terms"] = {
+            name: choice["terms"][name] for name in ("grasped_near_goal", "start_near_assembled", "start_assembled")
+        }
+
+
+@configclass
 class FactoryDepthThirdPersonInsertionEnvCfg(FactoryDepthThirdPersonEnvCfg):
     """Focused insertion training with the provisional external camera."""
 

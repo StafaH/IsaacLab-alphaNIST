@@ -635,6 +635,11 @@ state and point-cloud observations::
         --rl_library rsl_rl --agent rsl_rl_distillation_cfg_entry_point \
         --checkpoint /path/to/variant_teacher.pt
 
+The insertion task also accepts the default ``rsl_rl`` PPO agent. For a broader
+focused PPO run, use ``IsaacContrib-Factory-Variant-Depth-ThreePhase-Franka``;
+it samples ``grasped_near_goal``, ``start_near_assembled``, and
+``start_assembled`` with the same two-camera actor and privileged critic.
+
 ``IsaacContrib-Factory-Variant-Depth-ThirdPerson-Insertion-Franka`` adds the
 provisional external view to the same reset distribution. To test 256 × 256 wrist
 observations, set ``env.scene.wrist_camera_1.width`` and ``height`` to 256, and
@@ -1530,7 +1535,7 @@ including disabling runtime perturbations used for training.
       - **renderer=** ``isaacsim_rtx``, ``newton_renderer``, ``ovrtx``
     * - IsaacContrib-Factory-Variant-Depth-Insertion-Franka
       - Manager Based
-      - **rsl_rl** (DISTILLATION)
+      - **rsl_rl** (PPO, DISTILLATION)
       - **renderer=** ``isaacsim_rtx``, ``newton_renderer``, ``ovrtx``
     * - IsaacContrib-Factory-Variant-Depth-ThirdPerson-Franka
       - Manager Based
@@ -1539,6 +1544,10 @@ including disabling runtime perturbations used for training.
     * - IsaacContrib-Factory-Variant-Depth-ThirdPerson-Insertion-Franka
       - Manager Based
       - **rsl_rl** (DISTILLATION)
+      - **renderer=** ``isaacsim_rtx``, ``newton_renderer``, ``ovrtx``
+    * - IsaacContrib-Factory-Variant-Depth-ThreePhase-Franka
+      - Manager Based
+      - **rsl_rl** (PPO)
       - **renderer=** ``isaacsim_rtx``, ``newton_renderer``, ``ovrtx``
     * - IsaacContrib-Factory-Variant-Franka
       - Manager Based

@@ -32,6 +32,8 @@ sample only ``grasped_near_goal`` starts. Use
 ``IsaacContrib-Factory-Variant-Depth-Insertion-Franka`` for two wrist cameras or
 ``IsaacContrib-Factory-Variant-Depth-ThirdPerson-Insertion-Franka`` to add the
 provisional external camera.
+``IsaacContrib-Factory-Variant-Depth-ThreePhase-Franka`` samples
+``grasped_near_goal``, ``start_near_assembled``, and ``start_assembled``.
 
 See :mod:`..factory_presets` for the robot registry and how to add new robots.
 """
@@ -108,9 +110,20 @@ gym.register(
     disable_env_checker=True,
     kwargs={
         "env_cfg_entry_point": "isaaclab_tasks.contrib.nist.factory_depth_env_cfg:FactoryDepthInsertionEnvCfg",
+        "rsl_rl_cfg_entry_point": f"{agents.__name__}.rsl_rl_depth_ppo_cfg:FactoryDepthPPORunnerCfg",
         "rsl_rl_distillation_cfg_entry_point": (
             f"{agents.__name__}.rsl_rl_depth_distillation_cfg:FactoryDepthDistillationRunnerCfg"
         ),
+    },
+)
+
+gym.register(
+    id="IsaacContrib-Factory-Variant-Depth-ThreePhase-Franka",
+    entry_point="isaaclab.envs:ManagerBasedRLEnv",
+    disable_env_checker=True,
+    kwargs={
+        "env_cfg_entry_point": "isaaclab_tasks.contrib.nist.factory_depth_env_cfg:FactoryDepthThreePhaseEnvCfg",
+        "rsl_rl_cfg_entry_point": f"{agents.__name__}.rsl_rl_depth_ppo_cfg:FactoryDepthPPORunnerCfg",
     },
 )
 
