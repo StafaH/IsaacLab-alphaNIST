@@ -29,6 +29,7 @@ parser.add_argument(
 parser.add_argument("--num_envs", type=int, default=32)
 parser.add_argument("--seed", type=int, default=0, help="Seed for generating the paired reset-state bank.")
 parser.add_argument("--state_table_size", type=int, default=2048)
+parser.add_argument("--state_bank_dir", help="Reuse the saved reset states and run configuration in this directory.")
 parser.add_argument("--samples_per_variant", type=int, default=8)
 parser.add_argument(
     "--variant", action="append", choices=_VARIANTS, help="Assembly variant to evaluate; repeat as needed."
@@ -120,6 +121,21 @@ def _select_states(env: ManagerBasedRLEnv, reset_strategy: str) -> tuple[torch.T
                 {"reset_strategy": reset_strategy, "variant": variant, "sample_index": sample_index, "reset_slot": slot}
             )
     return accumulator.state_data[slot_ids].clone(), labels
+
+
+def _load_states(env: ManagerBasedRLEnv, reset_strategy: str, bank_dir: Path) -> tuple[torch.Tensor, list[dict]]:
+    """Load a reset bank after verifying strategy, variant, and sample labels."""
+    expected_states, expected_labels = _select_states(env, reset_strategy)
+    bank = torch.load(bank_dir / f"{reset_strategy}_states.pt", map_location="cpu", weights_only=True)
+    states, labels = bank["states"], bank["labels"]
+    label_keys = ("reset_strategy", "variant", "sample_index")
+    labels_match = len(labels) == len(expected_labels) and all(
+        tuple(label[key] for key in label_keys) == tuple(expected[key] for key in label_keys)
+        for label, expected in zip(labels, expected_labels)
+    )
+    if not labels_match or states.shape != expected_states.shape:
+        raise ValueError(f"Reset bank for {reset_strategy} does not match the current task configuration.")
+    return states.to(env.device), expected_labels
 
 
 def _restore_states(env: ManagerBasedRLEnv, states: torch.Tensor, labels: list[dict]) -> None:
@@ -355,6 +371,22 @@ def main() -> None:
     reset_strategies = args.reset_strategy or (
         ["grasped_near_goal"] if args.focused_insertion else ["start_near_assembled"]
     )
+    bank_dir = Path(args.state_bank_dir).resolve() if args.state_bank_dir else None
+    if bank_dir is not None:
+        if bank_dir == output_dir:
+            raise ValueError("state_bank_dir and output_dir must be different directories.")
+        bank_config = json.loads((bank_dir / "run_config.json").read_text())
+        requested = {
+            "seed": args.seed,
+            "state_table_size": args.state_table_size,
+            "samples_per_variant": args.samples_per_variant,
+            "variants": list(variants),
+            "reset_strategies": reset_strategies,
+            "randomization_scale": args.randomization_scale,
+        }
+        for field, value in requested.items():
+            if bank_config[field] != value:
+                raise ValueError(f"Reset bank {field}={bank_config[field]!r} does not match requested {value!r}.")
     sys.argv = [sys.argv[0]]
     task_name = "IsaacContrib-Factory-Variant-Depth"
     if args.third_person:
@@ -375,6 +407,11 @@ def main() -> None:
         cfg.scene.wrist_camera_1.height = max(cfg.scene.wrist_camera_1.height, args.image_resolution)
         for group_name in ("wrist_depth_1", "wrist_depth_2"):
             getattr(cfg.observations, group_name).image.params["output_size"] = (
+                args.image_resolution,
+                args.image_resolution,
+            )
+        if args.third_person:
+            cfg.observations.third_person_depth.image.params["output_size"] = (
                 args.image_resolution,
                 args.image_resolution,
             )
@@ -459,7 +496,10 @@ def main() -> None:
             rows = []
             with torch.inference_mode():
                 for reset_strategy in reset_strategies:
-                    states, labels = _select_states(env, reset_strategy)
+                    if bank_dir is None:
+                        states, labels = _select_states(env, reset_strategy)
+                    else:
+                        states, labels = _load_states(env, reset_strategy, bank_dir)
                     torch.save({"states": states.cpu(), "labels": labels}, output_dir / f"{reset_strategy}_states.pt")
                     print(
                         f"[INFO] Evaluating {len(labels)} paired {reset_strategy} starts over {max_steps} steps.",
@@ -492,6 +532,7 @@ def main() -> None:
                 "student_checkpoints": args.student_checkpoint,
                 "num_envs": args.num_envs,
                 "state_table_size": args.state_table_size,
+                "state_bank_dir": str(bank_dir) if bank_dir is not None else None,
                 "samples_per_variant": args.samples_per_variant,
                 "variants": variants,
                 "reset_strategies": reset_strategies,

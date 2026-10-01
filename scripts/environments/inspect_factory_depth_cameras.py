@@ -26,12 +26,32 @@ _ORIENTATION_AXES = ("roll", "pitch", "yaw")
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--num_envs", type=int, default=7)
+parser.add_argument("--seed", type=int, default=0)
 parser.add_argument("--state_table_size", type=int, default=1024)
 parser.add_argument("--checkpoint", required=True, help="State-based RSL-RL teacher checkpoint.")
 parser.add_argument("--capture_steps", type=int, nargs="+", default=[0, 20, 40, 80])
 parser.add_argument("--samples_per_cell", type=int, default=3)
 parser.add_argument("--randomization_scale", type=float, default=1.0)
 parser.add_argument("--capture_instance_segmentation", action="store_true")
+parser.add_argument(
+    "--third_person_position",
+    type=float,
+    nargs=3,
+    metavar=("X", "Y", "Z"),
+    help="Override external camera position [m].",
+)
+parser.add_argument(
+    "--third_person_quaternion",
+    type=float,
+    nargs=4,
+    metavar=("X", "Y", "Z", "W"),
+    help="Override external camera world-convention orientation (x, y, z, w).",
+)
+parser.add_argument("--third_person_focal_length", type=float, help="Override external camera focal length [mm].")
+parser.add_argument("--state_bank_dir", help="Replay saved reset states from another camera diagnostic run.")
+parser.add_argument(
+    "--replay_trajectory", action="store_true", help="Render saved teacher states at capture steps without stepping."
+)
 parser.add_argument("--output_dir", default="logs/factory_camera_diagnostics")
 add_launcher_args(parser)
 args = parser.parse_args()
@@ -235,7 +255,7 @@ def _capture(
 
 
 def _place_reset_states(
-    env: ManagerBasedRLEnv, variant_index: int, sample_index: int
+    env: ManagerBasedRLEnv, variant_index: int, sample_index: int, output_dir: Path, bank_dir: Path | None
 ) -> tuple[dict, list[str | None], torch.Tensor]:
     """Start one environment per reset strategy from validated accumulator states."""
     env.reset()
@@ -244,43 +264,165 @@ def _place_reset_states(
     if env.num_envs < len(strategies):
         raise ValueError(f"Need at least {len(strategies)} environments for all reset strategies.")
     slots: list[int] = []
-    labels: list[str | None] = [None] * env.num_envs
+    bank_file = f"{_VARIANTS[variant_index]}_sample{sample_index:02d}_states.pt"
+    bank = torch.load(bank_dir / bank_file, map_location="cpu", weights_only=True) if bank_dir is not None else None
+    labels: list[str | None] = [None] * env.num_envs if bank is None else bank["labels"]
+    if (
+        len(labels) != env.num_envs
+        or any(
+            label is not None and label != strategies[index] for index, label in enumerate(labels[: len(strategies)])
+        )
+        or any(label is not None for label in labels[len(strategies) :])
+    ):
+        raise ValueError(f"Reset state bank entry {bank_file} does not match this task configuration.")
     for strategy_index, strategy in enumerate(strategies):
+        if bank is not None and labels[strategy_index] is None:
+            continue
         cell = strategy_index * len(accumulator.variant_names) + variant_index
         matching = (accumulator.state_cell_indices == cell).nonzero(as_tuple=True)[0]
-        if matching.numel() <= sample_index:
+        if matching.numel() == 0 or (bank is None and matching.numel() <= sample_index):
+            if bank is not None:
+                raise ValueError(f"No validated reset slot for {strategy}/{accumulator.variant_names[variant_index]}.")
             print(
                 f"[WARN] Missing reset sample {sample_index} for {strategy}/{accumulator.variant_names[variant_index]}"
             )
             continue
-        slots.append(int(matching[sample_index]))
+        slots.append(int(matching[min(sample_index, matching.numel() - 1)]))
         labels[strategy_index] = strategy
     env_ids = torch.tensor(
         [i for i, label in enumerate(labels) if label is not None], device=env.device, dtype=torch.long
     )
     if env_ids.numel():
         slot_ids = torch.tensor(slots, device=env.device, dtype=torch.long)
-        reset_state.set_reset_state(
-            env, accumulator.state_data[slot_ids], env_ids, accumulator.reset_assets, is_relative=True
-        )
+        state_data = accumulator.state_data[slot_ids]
+        if bank is not None:
+            if bank["states"].shape != state_data.shape:
+                raise ValueError(f"Reset state bank entry {bank_file} does not match this task configuration.")
+            state_data = bank["states"].to(env.device)
+        else:
+            torch.save({"states": state_data.cpu(), "labels": labels}, output_dir / bank_file)
+        reset_state.set_reset_state(env, state_data, env_ids, accumulator.reset_assets, is_relative=True)
         accumulator.sampled_slots[env_ids] = slot_ids
         accumulator.sampled_cells[env_ids] = accumulator.state_cell_indices[slot_ids]
-        env.scene.write_data_to_sim()
-        env.sim.forward()
-        for sensor in env.scene.sensors.values():
-            sensor.reset(env_ids)
-        for _ in range(max(1, env.cfg.num_rerenders_on_reset)):
-            env.sim.render()
-        env.observation_manager.reset(env_ids)
-    env.obs_buf = env.observation_manager.compute(update_history=True)
+        _render_restored_state(env, env_ids)
+    else:
+        env.obs_buf = env.observation_manager.compute(update_history=True)
     active = torch.zeros(env.num_envs, device=env.device, dtype=torch.bool)
     active[env_ids] = True
     return env.obs_buf, labels, active
 
 
+def _render_restored_state(env: ManagerBasedRLEnv, env_ids: torch.Tensor) -> dict:
+    """Refresh simulation frames and observations after restoring physical state."""
+    env.scene.write_data_to_sim()
+    env.sim.forward()
+    for sensor in env.scene.sensors.values():
+        sensor.reset(env_ids)
+    for _ in range(max(1, env.cfg.num_rerenders_on_reset)):
+        env.sim.render()
+    env.observation_manager.reset(env_ids)
+    env.obs_buf = env.observation_manager.compute(update_history=True)
+    return env.obs_buf
+
+
+def _trajectory_file(directory: Path, variant: str, sample_index: int, step: int) -> Path:
+    return directory / f"{variant}_sample{sample_index:02d}_step{step:03d}_states.pt"
+
+
+def _capture_sample_trajectory(
+    env: ManagerBasedRLEnv,
+    wrapped: RslRlVecEnvWrapper,
+    policy,
+    obs: dict,
+    strategies: list[str | None],
+    active: torch.Tensor,
+    variant: str,
+    sample_index: int,
+    capture_steps: list[int],
+    output_dir: Path,
+    bank_dir: Path | None,
+) -> list[dict]:
+    """Capture a teacher rollout or render saved trajectory states from another view."""
+    accumulator = env.event_manager.get_term_cfg("reset_strategies").func
+    rows: list[dict] = []
+    if args.replay_trajectory:
+        for step in capture_steps:
+            snapshot = torch.load(
+                _trajectory_file(bank_dir, variant, sample_index, step), map_location="cpu", weights_only=True
+            )
+            if snapshot["labels"] != strategies or snapshot["active"].shape != active.shape:
+                raise ValueError(f"Trajectory snapshot does not match {variant} sample {sample_index}.")
+            active = snapshot["active"].to(env.device)
+            env_ids = active.nonzero(as_tuple=True)[0]
+            if snapshot["states"].shape != (len(env_ids), accumulator.state_data.shape[1]):
+                raise ValueError(f"Trajectory state shape does not match {variant} sample {sample_index}.")
+            if not len(env_ids):
+                continue
+            reset_state.set_reset_state(
+                env, snapshot["states"].to(env.device), env_ids, accumulator.reset_assets, is_relative=True
+            )
+            obs = _render_restored_state(env, env_ids)
+            rows.extend(
+                _capture(env, obs, strategies, step, sample_index, args.randomization_scale, active, output_dir)
+            )
+        return rows
+
+    for step in range(capture_steps[-1] + 1):
+        if step in capture_steps:
+            env_ids = active.nonzero(as_tuple=True)[0]
+            torch.save(
+                {
+                    "states": reset_state.get_reset_state(
+                        env, env_ids, accumulator.reset_assets, is_relative=True
+                    ).cpu(),
+                    "active": active.cpu(),
+                    "labels": strategies,
+                },
+                _trajectory_file(output_dir, variant, sample_index, step),
+            )
+            rows.extend(
+                _capture(env, obs, strategies, step, sample_index, args.randomization_scale, active, output_dir)
+            )
+        if step == capture_steps[-1] or not bool(active.any()):
+            break
+        actions = policy(wrapped.get_observations())
+        obs, _, terminated, truncated, _ = env.step(actions)
+        active &= ~(terminated | truncated)
+    # Record empty later steps so replay can distinguish completed episodes from missing snapshots.
+    for future_step in capture_steps:
+        if future_step > step:
+            torch.save(
+                {
+                    "states": accumulator.state_data.new_empty((0, accumulator.state_data.shape[1])).cpu(),
+                    "active": active.cpu(),
+                    "labels": strategies,
+                },
+                _trajectory_file(output_dir, variant, sample_index, future_step),
+            )
+    return rows
+
+
 def main() -> None:
     output_dir = Path(args.output_dir).resolve()
     output_dir.mkdir(parents=True, exist_ok=True)
+    bank_dir = Path(args.state_bank_dir).resolve() if args.state_bank_dir else None
+    if args.replay_trajectory and bank_dir is None:
+        raise ValueError("replay_trajectory requires state_bank_dir.")
+    if bank_dir is not None:
+        if bank_dir == output_dir:
+            raise ValueError("state_bank_dir and output_dir must be different directories.")
+        bank_config = json.loads((bank_dir / "run_config.json").read_text())
+        requested = {
+            "randomization_scale": args.randomization_scale,
+            "samples_per_cell": args.samples_per_cell,
+            "variants": list(_VARIANTS),
+            "seed": args.seed,
+        }
+        for field, value in requested.items():
+            if bank_config[field] != value:
+                raise ValueError(f"Reset state bank {field}={bank_config[field]!r} does not match {value!r}.")
+        if args.replay_trajectory and not set(args.capture_steps).issubset(bank_config["capture_steps"]):
+            raise ValueError("The reset state bank does not contain all requested trajectory steps.")
     sys.argv = [sys.argv[0]]
     if min(args.capture_steps) < 0:
         raise ValueError("capture_steps must be nonnegative.")
@@ -294,13 +436,20 @@ def main() -> None:
     )
     _, teacher_cfg = resolve_task_config("IsaacContrib-Factory-Variant-Franka", "rsl_rl_cfg_entry_point")
     cfg.scene.num_envs = args.num_envs
-    cfg.seed = 0
+    cfg.seed = args.seed
     cfg.sim.device = args.device
     cfg.sim.physics.solver_cfg.separate_worlds = True
     cfg.events.assembly_variants.params["variant_names"] = _VARIANTS
     cfg.events.reset_strategies.params["state_table_size"] = args.state_table_size
     cfg.actions.gripper_action.control_hz = 1.0
     _scale_reset_randomization(cfg, args.randomization_scale)
+    external_camera = cfg.scene.third_person_camera
+    if args.third_person_position is not None:
+        external_camera.offset.pos = tuple(args.third_person_position)
+    if args.third_person_quaternion is not None:
+        external_camera.offset.rot = tuple(args.third_person_quaternion)
+    if args.third_person_focal_length is not None:
+        external_camera.spawn.focal_length = args.third_person_focal_length
     if args.capture_instance_segmentation:
         cfg.scene.fixed_asset.spawn.semantic_tags = [("class", "fixed_asset")]
         cfg.scene.held_asset.spawn.semantic_tags = [("class", "held_asset")]
@@ -320,6 +469,11 @@ def main() -> None:
                 "variants": _VARIANTS,
                 "checkpoint": args.checkpoint,
                 "seed": cfg.seed,
+                "third_person_position": external_camera.offset.pos,
+                "third_person_quaternion": external_camera.offset.rot,
+                "third_person_focal_length": external_camera.spawn.focal_length,
+                "state_bank_dir": str(bank_dir) if bank_dir is not None else None,
+                "replay_trajectory": args.replay_trajectory,
             },
             indent=2,
         )
@@ -338,30 +492,28 @@ def main() -> None:
             with torch.inference_mode():
                 for variant_index, variant in enumerate(_VARIANTS):
                     for sample_index in range(args.samples_per_cell):
-                        obs, strategies, active = _place_reset_states(env, variant_index, sample_index)
+                        obs, strategies, active = _place_reset_states(
+                            env, variant_index, sample_index, output_dir, bank_dir
+                        )
                         print(
                             f"[INFO] Capturing {variant} sample {sample_index}:"
                             f" {sum(label is not None for label in strategies)} reset modes"
                         )
-                        for step in range(capture_steps[-1] + 1):
-                            if step in capture_steps:
-                                rows.extend(
-                                    _capture(
-                                        env,
-                                        obs,
-                                        strategies,
-                                        step,
-                                        sample_index,
-                                        args.randomization_scale,
-                                        active,
-                                        output_dir,
-                                    )
-                                )
-                            if step == capture_steps[-1] or not bool(active.any()):
-                                break
-                            actions = policy(wrapped.get_observations())
-                            obs, _, terminated, truncated, _ = env.step(actions)
-                            active &= ~(terminated | truncated)
+                        rows.extend(
+                            _capture_sample_trajectory(
+                                env,
+                                wrapped,
+                                policy,
+                                obs,
+                                strategies,
+                                active,
+                                variant,
+                                sample_index,
+                                capture_steps,
+                                output_dir,
+                                bank_dir,
+                            )
+                        )
         finally:
             env.close()
 

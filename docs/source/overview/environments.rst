@@ -639,12 +639,11 @@ The insertion task also accepts the default ``rsl_rl`` PPO agent. For a broader
 focused PPO run, use ``IsaacContrib-Factory-Variant-Depth-ThreePhase-Franka``;
 it samples ``grasped_near_goal``, ``start_near_assembled``, and
 ``start_assembled`` with the same two-camera actor and privileged critic.
-
-``IsaacContrib-Factory-Variant-Depth-ThirdPerson-Insertion-Franka`` adds the
-provisional external view to the same reset distribution. To test 256 × 256 wrist
-observations, set ``env.scene.wrist_camera_1.width`` and ``height`` to 256, and
-set both wrist observation terms' ``image.params.output_size`` to ``[256,256]``.
-The second wrist camera already renders at 512 × 512 pixels.
+The ``IsaacContrib-Factory-Variant-Depth-ThirdPerson-Insertion-Franka`` task adds the
+provisional external view to the same focused reset distribution. To test 256 × 256
+wrist observations, set ``env.scene.wrist_camera_1.width`` and ``height`` to 256,
+and set both wrist observation terms' ``image.params.output_size`` to
+``[256,256]``. The second wrist camera already renders at 512 × 512 pixels.
 
 Use ``scripts/environments/evaluate_factory_depth_paired.py`` with ``--seed``
 to compare saved policies on reproducible reset states; the script also saves
