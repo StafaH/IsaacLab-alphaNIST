@@ -42,9 +42,15 @@ workflow:
             --randomization_scale {{ randomization_scale }} \
             --checkpoint /workspace/isaaclab/source/isaaclab_assets/data/checkpoints/factory/model_45200_gripper_1Hz.pt \
             --capture_steps 0 20 40 80 \
-            --output_dir {{output}}
+            --capture_instance_segmentation \
+            --output_dir {{ output }} \
+            {{ args }}
+          sleep {{ hold_seconds }}
 
 default-values:
   state_table_size: 1024
   samples_per_cell: 3
   randomization_scale: 1.0
+  output: /workspace/isaaclab/logs/factory_camera_diagnostics
+  hold_seconds: 180
+  args: ""

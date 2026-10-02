@@ -44,10 +44,17 @@ parser.add_argument(
     "--third_person_quaternion",
     type=float,
     nargs=4,
-    metavar=("X", "Y", "Z", "W"),
-    help="Override external camera world-convention orientation (x, y, z, w).",
+    metavar=("W", "X", "Y", "Z"),
+    help="Override external camera world-convention orientation (w, x, y, z).",
 )
 parser.add_argument("--third_person_focal_length", type=float, help="Override external camera focal length [mm].")
+parser.add_argument(
+    "--third_person_resolution",
+    type=int,
+    nargs=2,
+    metavar=("WIDTH", "HEIGHT"),
+    help="Override external camera render resolution.",
+)
 parser.add_argument("--state_bank_dir", help="Replay saved reset states from another camera diagnostic run.")
 parser.add_argument(
     "--replay_trajectory", action="store_true", help="Render saved teacher states at capture steps without stepping."
@@ -64,6 +71,7 @@ from pathlib import Path  # noqa: E402
 
 import numpy as np  # noqa: E402
 import torch  # noqa: E402
+import torch.nn.functional as F  # noqa: E402
 from PIL import Image, ImageDraw  # noqa: E402
 from rsl_rl.runners import OnPolicyRunner  # noqa: E402
 
@@ -116,6 +124,13 @@ def _depth_image(depth: np.ndarray, mask: np.ndarray) -> Image.Image:
     rgb = np.repeat(gray[..., None], 3, axis=-1)
     rgb[~mask] = (255, 0, 255)
     return Image.fromarray(rgb).resize((256, 256))
+
+
+def _student_resolution_pixel_count(mask: np.ndarray, output_size: tuple[int, int]) -> int:
+    """Count visible object pixels after the student's nearest-neighbor resize."""
+    tensor = torch.from_numpy(mask.astype(np.float32))[None, None]
+    resized = F.interpolate(tensor, size=output_size, mode="nearest")
+    return int(resized.count_nonzero())
 
 
 def _make_sheet(variant: str, strategy: str, step: int, images: dict[str, dict[str, np.ndarray]]) -> Image.Image:
@@ -224,6 +239,12 @@ def _capture(
             if args.capture_instance_segmentation:
                 row["fixed_visible_pixels"] = int(fixed_visible_mask.sum())
                 row["held_visible_pixels"] = int(held_visible_mask.sum())
+                row["fixed_visible_pixels_student"] = _student_resolution_pixel_count(
+                    fixed_visible_mask, student_np.shape[1:3]
+                )
+                row["held_visible_pixels_student"] = _student_resolution_pixel_count(
+                    held_visible_mask, student_np.shape[1:3]
+                )
             rows.append(row)
             images_by_env[env_index][camera_name] = {
                 "raw_depth": depth,
@@ -450,6 +471,8 @@ def main() -> None:
         external_camera.offset.rot = tuple(args.third_person_quaternion)
     if args.third_person_focal_length is not None:
         external_camera.spawn.focal_length = args.third_person_focal_length
+    if args.third_person_resolution is not None:
+        external_camera.width, external_camera.height = args.third_person_resolution
     if args.capture_instance_segmentation:
         cfg.scene.fixed_asset.spawn.semantic_tags = [("class", "fixed_asset")]
         cfg.scene.held_asset.spawn.semantic_tags = [("class", "held_asset")]
@@ -472,6 +495,7 @@ def main() -> None:
                 "third_person_position": external_camera.offset.pos,
                 "third_person_quaternion": external_camera.offset.rot,
                 "third_person_focal_length": external_camera.spawn.focal_length,
+                "third_person_resolution": [external_camera.width, external_camera.height],
                 "state_bank_dir": str(bank_dir) if bank_dir is not None else None,
                 "replay_trajectory": args.replay_trajectory,
             },
@@ -546,6 +570,18 @@ def main() -> None:
                     "mean_center_valid_fraction": float(np.mean([row["center_valid_fraction"] for row in subset])),
                     "max_student_error": max(row["student_max_abs_error"] for row in subset),
                 }
+                if args.capture_instance_segmentation:
+                    for asset in ("fixed", "held"):
+                        raw_pixels = [row[f"{asset}_visible_pixels"] for row in subset]
+                        student_pixels = [row[f"{asset}_visible_pixels_student"] for row in subset]
+                        summary[f"{camera_name}/{strategy}/step_{step}"].update(
+                            {
+                                f"median_{asset}_visible_pixels": int(np.median(raw_pixels)),
+                                f"{asset}_visible_fraction": float(np.mean(np.asarray(raw_pixels) > 0)),
+                                f"median_{asset}_visible_pixels_student": int(np.median(student_pixels)),
+                                f"{asset}_visible_fraction_student": float(np.mean(np.asarray(student_pixels) > 0)),
+                            }
+                        )
     (output_dir / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
     print(json.dumps(summary, indent=2))
     print(f"Camera diagnostics saved to {output_dir}")
