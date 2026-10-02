@@ -1,0 +1,107 @@
+# Copyright (c) 2022-2026, The Isaac Lab Project Developers (https://github.com/isaac-sim/IsaacLab/blob/main/CONTRIBUTORS.md).
+# All rights reserved.
+#
+# SPDX-License-Identifier: BSD-3-Clause
+
+# Balanced paired distillation runs for start_pick and start_random. The two local
+# source overlays register the reach-only task configs without rebuilding the image.
+workflow:
+  name: factory-depth-reach-distillation
+  resources:
+    default:
+      gpu: 1
+      cpu: 8
+      memory: 64Gi
+      storage: 96Gi
+      platform: ovx-l40
+
+  groups:
+  - name: training
+    tasks:
+    - name: trainer
+      lead: true
+      image: {{ image }}
+      command: ["bash"]
+      args: ["/tmp/run.sh"]
+      environment:
+        ISAACLAB_WORKFLOW_ID: "{{workflow_id}}"
+        ACCEPT_EULA: Y
+        OMNI_KIT_ACCEPT_EULA: "YES"
+        OMNICLIENT_HUB_MODE: disabled
+        PXR_WORK_THREAD_LIMIT: "1"
+        WANDB_USERNAME: nvr-srl
+      credentials:
+        wandb:
+          WANDB_API_KEY: wandb_api_key
+      files:
+      - localpath: ../../source/isaaclab_tasks/isaaclab_tasks/contrib/nist/factory_depth_env_cfg.py
+        path: /workspace/isaaclab/source/isaaclab_tasks/isaaclab_tasks/contrib/nist/factory_depth_env_cfg.py
+      - localpath: ../../source/isaaclab_tasks/isaaclab_tasks/contrib/nist/mdp/depth.py
+        path: /workspace/isaaclab/source/isaaclab_tasks/isaaclab_tasks/contrib/nist/mdp/depth.py
+      - localpath: ../../source/isaaclab_tasks/isaaclab_tasks/contrib/nist/config/__init__.py
+        path: /workspace/isaaclab/source/isaaclab_tasks/isaaclab_tasks/contrib/nist/config/__init__.py
+      - path: /tmp/run.sh
+        contents: |
+          set -euo pipefail
+          export OMP_NUM_THREADS=8
+          export MKL_NUM_THREADS=8
+          export OPENBLAS_NUM_THREADS=8
+          cd /workspace/isaaclab
+
+          checkpoint="/workspace/isaaclab/source/isaaclab_assets/data/checkpoints/factory/{{ teacher_checkpoint }}"
+          if [ ! -f "${checkpoint}" ]; then
+            echo "Teacher checkpoint not found in the image: ${checkpoint}" >&2
+            exit 1
+          fi
+
+          resolution_overrides=()
+          student_encoder_overrides=()
+          resolution_observations=(wrist_depth_1 wrist_depth_2)
+          resolution_cameras=(wrist_camera_1 wrist_camera_2)
+          case "{{ task }}" in
+            *ThirdPerson*)
+              resolution_observations+=(third_person_depth)
+              resolution_cameras+=(third_person_camera)
+              student_encoder_overrides+=("agent.student.encoder_cfg.third_person_depth.pooling=spatial_softmax")
+              ;;
+          esac
+          if [ "{{ image_resolution }}" != "128" ]; then
+            for observation in "${resolution_observations[@]}"; do
+              resolution_overrides+=("env.observations.${observation}.image.params.output_size=[{{ image_resolution }},{{ image_resolution }}]")
+            done
+            for camera in "${resolution_cameras[@]}"; do
+              resolution_overrides+=("env.scene.${camera}.width={{ image_resolution }}")
+              resolution_overrides+=("env.scene.${camera}.height={{ image_resolution }}")
+            done
+          fi
+
+          uv run --no-sync --project /workspace/isaaclab isaaclab train \
+            --rl_library rsl_rl \
+            --task {{ task }} \
+            --agent rsl_rl_distillation_cfg_entry_point \
+            --checkpoint "${checkpoint}" \
+            --logger wandb \
+            --log_project_name factory-depth-mimic \
+            --num_envs {{ num_envs }} \
+            --max_iterations {{ max_iterations }} \
+            agent.run_name={{ run_name }} \
+            agent.experiment_name=factory_depth_reach \
+            agent.seed={{ seed }} \
+            env.seed={{ seed }} \
+            agent.student.encoder_cfg.wrist_depth_1.pooling=spatial_softmax \
+            agent.student.encoder_cfg.wrist_depth_2.pooling=spatial_softmax \
+            env.actions.gripper_action.control_hz=1.0 \
+            "${student_encoder_overrides[@]}" \
+            "${resolution_overrides[@]}" \
+            {{ args }}
+
+default-values:
+  image: nvcr.io/nvidian/octi-isaac-lab:factory-depth-ppo-focused-20260930@sha256:84ea33865b703ef906b0b0e883a76513165716af1601ff3bb6194e56d6495c51
+  task: IsaacContrib-Factory-Variant-Depth-Reach-Franka
+  teacher_checkpoint: model_45200_baseline.pt
+  num_envs: 64
+  max_iterations: 20000
+  image_resolution: 128
+  run_name: factory_depth_reach_dual_wrist_seed17
+  seed: 17
+  args: ""

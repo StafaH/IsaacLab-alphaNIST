@@ -20,6 +20,7 @@ from . import mdp
 from .factory_variant_env_cfg import FactoryVariantEnvCfg, FactoryVariantObservationsCfg
 from .factory_variant_scene_cfg import FactoryVariantSceneCfg
 from .mdp.depth import factory_depth_image
+from .utils import SamplerCfg, UniformSamplingStrategyCfg
 
 _PANDA_HAND_PRIM_PATH = (
     "{ENV_REGEX_NS}/Robot/Geometry/panda_link0/panda_link1/panda_link2/panda_link3/"
@@ -151,6 +152,42 @@ class FactoryDepthThreePhaseEnvCfg(FactoryDepthEnvCfg):
         choice["terms"] = {
             name: choice["terms"][name] for name in ("grasped_near_goal", "start_near_assembled", "start_assembled")
         }
+
+
+def _configure_reach_training(
+    cfg: FactoryDepthEnvCfg, reset_names: tuple[str, ...] = ("start_pick", "start_random")
+) -> None:
+    """Balance selected reset strategies and NIST insert assets for student training."""
+    cfg.events.assembly_variants.params["variant_names"] = (
+        "rod_insert_12mm",
+        "rod_insert_16mm",
+        "peg_insert_12mm",
+        "peg_insert_16mm",
+    )
+    reset = cfg.events.reset_strategies.params
+    reset["state_table_size"] = 4096
+    reset["sampling"] = SamplerCfg(strategies=[UniformSamplingStrategyCfg(weight=1.0)], eps=0.0)
+    scene_reset = reset["reset_term"]
+    choice = scene_reset.params["terms"]["reset_strategies"].params
+    choice["terms"] = {name: choice["terms"][name] for name in reset_names}
+
+
+@configclass
+class FactoryDepthReachEnvCfg(FactoryDepthEnvCfg):
+    """Train a two-wrist depth student on balanced pickup and random starts."""
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        _configure_reach_training(self)
+
+
+@configclass
+class FactoryDepthThirdPersonReachEnvCfg(FactoryDepthThirdPersonEnvCfg):
+    """Train a three-camera depth student on balanced pickup and random starts."""
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        _configure_reach_training(self)
 
 
 @configclass

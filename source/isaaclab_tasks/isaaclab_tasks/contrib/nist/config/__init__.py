@@ -128,6 +128,31 @@ gym.register(
 )
 
 gym.register(
+    id="IsaacContrib-Factory-Variant-Depth-Reach-Franka",
+    entry_point="isaaclab.envs:ManagerBasedRLEnv",
+    disable_env_checker=True,
+    kwargs={
+        "env_cfg_entry_point": "isaaclab_tasks.contrib.nist.factory_depth_env_cfg:FactoryDepthReachEnvCfg",
+        "rsl_rl_cfg_entry_point": f"{agents.__name__}.rsl_rl_depth_ppo_cfg:FactoryDepthPPORunnerCfg",
+        "rsl_rl_distillation_cfg_entry_point": (
+            f"{agents.__name__}.rsl_rl_depth_distillation_cfg:FactoryDepthDistillationRunnerCfg"
+        ),
+    },
+)
+
+gym.register(
+    id="IsaacContrib-Factory-Variant-Depth-ThirdPerson-Reach-Franka",
+    entry_point="isaaclab.envs:ManagerBasedRLEnv",
+    disable_env_checker=True,
+    kwargs={
+        "env_cfg_entry_point": ("isaaclab_tasks.contrib.nist.factory_depth_env_cfg:FactoryDepthThirdPersonReachEnvCfg"),
+        "rsl_rl_distillation_cfg_entry_point": (
+            f"{agents.__name__}.rsl_rl_depth_distillation_cfg:FactoryDepthThirdPersonDistillationRunnerCfg"
+        ),
+    },
+)
+
+gym.register(
     id="IsaacContrib-Factory-Variant-Depth-ThirdPerson-Insertion-Franka",
     entry_point="isaaclab.envs:ManagerBasedRLEnv",
     disable_env_checker=True,

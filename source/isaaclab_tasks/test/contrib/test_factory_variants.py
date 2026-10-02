@@ -57,6 +57,8 @@ from isaaclab_tasks.contrib.nist.config.agents.rsl_rl_ppo_cfg import FactoryVari
 from isaaclab_tasks.contrib.nist.factory_depth_env_cfg import (
     FactoryDepthEnvCfg,
     FactoryDepthInsertionEnvCfg,
+    FactoryDepthReachEnvCfg,
+    FactoryDepthThirdPersonReachEnvCfg,
     FactoryDepthThreePhaseEnvCfg,
 )
 from isaaclab_tasks.contrib.nist.factory_env_cfg import FactoryBaseEnvCfg as StaticFactoryEnvCfg
@@ -167,6 +169,24 @@ def test_depth_three_phase_reset_mix_and_ppo_registration() -> None:
     assert list(choice["terms"]) == ["grasped_near_goal", "start_near_assembled", "start_assembled"]
     spec = gym.spec("IsaacContrib-Factory-Variant-Depth-ThreePhase-Franka")
     assert spec.kwargs["rsl_rl_cfg_entry_point"].endswith("rsl_rl_depth_ppo_cfg:FactoryDepthPPORunnerCfg")
+
+
+def test_depth_reach_tasks_balance_pick_and_random_starts() -> None:
+    """The reach distillation tasks sample both reset modes and four target variants uniformly."""
+    expected_variants = ("rod_insert_12mm", "rod_insert_16mm", "peg_insert_12mm", "peg_insert_16mm")
+    for cfg_type in (FactoryDepthReachEnvCfg, FactoryDepthThirdPersonReachEnvCfg):
+        cfg = cfg_type()
+        reset = cfg.events.reset_strategies.params
+        choice = reset["reset_term"].params["terms"]["reset_strategies"].params
+        assert tuple(cfg.events.assembly_variants.params["variant_names"]) == expected_variants
+        assert list(choice["terms"]) == ["start_pick", "start_random"]
+        assert isinstance(reset["sampling"].strategies[0], UniformSamplingStrategyCfg)
+        assert reset["sampling"].eps == 0.0
+
+    wrist = gym.spec("IsaacContrib-Factory-Variant-Depth-Reach-Franka")
+    external = gym.spec("IsaacContrib-Factory-Variant-Depth-ThirdPerson-Reach-Franka")
+    assert "rsl_rl_distillation_cfg_entry_point" in wrist.kwargs
+    assert "rsl_rl_distillation_cfg_entry_point" in external.kwargs
 
 
 def test_factory_depth_ppo_uses_images_only_for_actor() -> None:

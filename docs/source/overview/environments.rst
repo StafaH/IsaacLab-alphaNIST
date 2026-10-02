@@ -639,6 +639,11 @@ The insertion task also accepts the default ``rsl_rl`` PPO agent. For a broader
 focused PPO run, use ``IsaacContrib-Factory-Variant-Depth-ThreePhase-Franka``;
 it samples ``grasped_near_goal``, ``start_near_assembled``, and
 ``start_assembled`` with the same two-camera actor and privileged critic.
+For pickup and broad reach training, use
+``IsaacContrib-Factory-Variant-Depth-Reach-Franka`` or
+``IsaacContrib-Factory-Variant-Depth-ThirdPerson-Reach-Franka``. These tasks
+sample ``start_pick`` and ``start_random`` uniformly across rod and peg inserts
+at 12 mm and 16 mm; the latter adds the external camera.
 The ``IsaacContrib-Factory-Variant-Depth-ThirdPerson-Insertion-Franka`` task adds the
 provisional external view to the same focused reset distribution. To test 256 × 256
 wrist observations, set ``env.scene.wrist_camera_1.width`` and ``height`` to 256,
