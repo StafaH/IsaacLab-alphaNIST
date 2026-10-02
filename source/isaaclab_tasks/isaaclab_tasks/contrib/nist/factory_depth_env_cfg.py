@@ -191,6 +191,15 @@ class FactoryDepthThirdPersonReachEnvCfg(FactoryDepthThirdPersonEnvCfg):
 
 
 @configclass
+class FactoryDepthThirdPersonReachInsertionEnvCfg(FactoryDepthThirdPersonEnvCfg):
+    """Train a three-camera student on reach and grasped near-goal starts."""
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        _configure_reach_training(self, ("start_pick", "start_random", "grasped_near_goal"))
+
+
+@configclass
 class FactoryDepthThirdPersonInsertionEnvCfg(FactoryDepthThirdPersonEnvCfg):
     """Focused insertion training with the provisional external camera."""
 

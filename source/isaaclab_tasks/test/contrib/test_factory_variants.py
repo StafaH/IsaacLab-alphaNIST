@@ -59,6 +59,7 @@ from isaaclab_tasks.contrib.nist.factory_depth_env_cfg import (
     FactoryDepthInsertionEnvCfg,
     FactoryDepthReachEnvCfg,
     FactoryDepthThirdPersonReachEnvCfg,
+    FactoryDepthThirdPersonReachInsertionEnvCfg,
     FactoryDepthThreePhaseEnvCfg,
 )
 from isaaclab_tasks.contrib.nist.factory_env_cfg import FactoryBaseEnvCfg as StaticFactoryEnvCfg
@@ -187,6 +188,25 @@ def test_depth_reach_tasks_balance_pick_and_random_starts() -> None:
     external = gym.spec("IsaacContrib-Factory-Variant-Depth-ThirdPerson-Reach-Franka")
     assert "rsl_rl_distillation_cfg_entry_point" in wrist.kwargs
     assert "rsl_rl_distillation_cfg_entry_point" in external.kwargs
+
+
+def test_third_person_reach_insertion_combines_reach_and_precision_resets() -> None:
+    """The combined student task balances reach and grasped near-goal resets."""
+    cfg = FactoryDepthThirdPersonReachInsertionEnvCfg()
+    reset = cfg.events.reset_strategies.params
+    choice = reset["reset_term"].params["terms"]["reset_strategies"].params
+    assert list(choice["terms"]) == ["start_pick", "start_random", "grasped_near_goal"]
+    assert tuple(cfg.events.assembly_variants.params["variant_names"]) == (
+        "rod_insert_12mm",
+        "rod_insert_16mm",
+        "peg_insert_12mm",
+        "peg_insert_16mm",
+    )
+    assert isinstance(reset["sampling"].strategies[0], UniformSamplingStrategyCfg)
+    assert reset["sampling"].eps == 0.0
+    task = gym.spec("IsaacContrib-Factory-Variant-Depth-ThirdPerson-Reach-Insertion-Franka")
+    assert "rsl_rl_distillation_cfg_entry_point" in task.kwargs
+
 
 
 def test_factory_depth_ppo_uses_images_only_for_actor() -> None:

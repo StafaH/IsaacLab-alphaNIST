@@ -1,0 +1,96 @@
+# Copyright (c) 2022-2026, The Isaac Lab Project Developers (https://github.com/isaac-sim/IsaacLab/blob/main/CONTRIBUTORS.md).
+# All rights reserved.
+#
+# SPDX-License-Identifier: BSD-3-Clause
+
+# Single-GPU three-camera depth distillation across reach and insertion starts.
+workflow:
+  name: factory-depth-reach-insertion-distillation
+  resources:
+    default:
+      gpu: 1
+      cpu: 8
+      memory: 64Gi
+      storage: 96Gi
+      platform: ovx-l40
+
+  groups:
+  - name: training
+    tasks:
+    - name: trainer
+      lead: true
+      image: {{ image }}
+      command: ["bash"]
+      args: ["/tmp/run.sh"]
+      environment:
+        ISAACLAB_WORKFLOW_ID: "{{workflow_id}}"
+        ACCEPT_EULA: Y
+        OMNI_KIT_ACCEPT_EULA: "YES"
+        OMNICLIENT_HUB_MODE: disabled
+        PXR_WORK_THREAD_LIMIT: "1"
+        WANDB_USERNAME: nvr-srl
+      credentials:
+        wandb:
+          WANDB_API_KEY: wandb_api_key
+      files:
+      - localpath: ../../source/isaaclab_tasks/isaaclab_tasks/contrib/nist/factory_depth_env_cfg.py
+        path: /workspace/isaaclab/source/isaaclab_tasks/isaaclab_tasks/contrib/nist/factory_depth_env_cfg.py
+      - localpath: ../../source/isaaclab_tasks/isaaclab_tasks/contrib/nist/config/__init__.py
+        path: /workspace/isaaclab/source/isaaclab_tasks/isaaclab_tasks/contrib/nist/config/__init__.py
+      - path: /tmp/run.sh
+        contents: |
+          set -euo pipefail
+          export OMP_NUM_THREADS=8
+          export MKL_NUM_THREADS=8
+          export OPENBLAS_NUM_THREADS=8
+          cd /workspace/isaaclab
+
+          checkpoint="/workspace/isaaclab/source/isaaclab_assets/data/checkpoints/factory/{{ teacher_checkpoint }}"
+          if [ ! -f "${checkpoint}" ]; then
+            echo "Teacher checkpoint not found in image: ${checkpoint}" >&2
+            exit 1
+          fi
+
+          if [ -n "{{ resume_wandb_run }}" ]; then
+            uv run --no-project --with wandb python -c 'import sys, wandb; wandb.Api().run(sys.argv[1]).file(sys.argv[2]).download(root="/tmp", replace=True)' \
+              "nvr-srl/factory-depth-mimic/{{ resume_wandb_run }}" "{{ resume_wandb_checkpoint }}"
+            checkpoint="/tmp/{{ resume_wandb_checkpoint }}"
+          fi
+
+          uv run --no-sync --project /workspace/isaaclab isaaclab train \
+            --rl_library rsl_rl \
+            --task {{ task }} \
+            --agent rsl_rl_distillation_cfg_entry_point \
+            --checkpoint "${checkpoint}" \
+            --logger wandb \
+            --log_project_name factory-depth-mimic \
+            --num_envs {{ num_envs }} \
+            --max_iterations {{ max_iterations }} \
+            agent.run_name={{ run_name }} \
+            agent.experiment_name=factory_depth_reach_insertion \
+            agent.seed={{ seed }} \
+            env.seed={{ seed }} \
+            agent.num_steps_per_env={{ num_steps_per_env }} \
+            agent.algorithm.gradient_length={{ gradient_length }} \
+            agent.algorithm.num_learning_epochs={{ learning_epochs }} \
+            agent.algorithm.learning_rate=3.0e-5 \
+            agent.student.encoder_cfg.wrist_depth_1.pooling=spatial_softmax \
+            agent.student.encoder_cfg.wrist_depth_2.pooling=spatial_softmax \
+            agent.student.encoder_cfg.third_person_depth.pooling=spatial_softmax \
+            env.actions.gripper_action.control_hz=1.0 \
+            {{ args }}
+
+default-values:
+  image: nvcr.io/nvidian/octi-isaac-lab:factory-depth-ppo-focused-20260930@sha256:84ea33865b703ef906b0b0e883a76513165716af1601ff3bb6194e56d6495c51
+  teacher_checkpoint: model_45200_gripper_1Hz.pt
+  task: IsaacContrib-Factory-Variant-Depth-ThirdPerson-Reach-Insertion-Franka
+  num_envs: 64
+  max_iterations: 20000
+  run_name: factory_depth_reach_insertion_warmstart_32x8
+  seed: 17
+  num_steps_per_env: 32
+  gradient_length: 8
+  learning_epochs: 8
+  resume_wandb_run: ""
+  resume_wandb_checkpoint: model_49999.pt
+  args: ""

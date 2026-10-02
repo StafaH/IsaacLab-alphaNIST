@@ -644,6 +644,8 @@ For pickup and broad reach training, use
 ``IsaacContrib-Factory-Variant-Depth-ThirdPerson-Reach-Franka``. These tasks
 sample ``start_pick`` and ``start_random`` uniformly across rod and peg inserts
 at 12 mm and 16 mm; the latter adds the external camera.
+The ``IsaacContrib-Factory-Variant-Depth-ThirdPerson-Reach-Insertion-Franka`` task
+adds validated ``grasped_near_goal`` starts to the same balanced reach distribution.
 The ``IsaacContrib-Factory-Variant-Depth-ThirdPerson-Insertion-Franka`` task adds the
 provisional external view to the same focused reset distribution. To test 256 × 256
 wrist observations, set ``env.scene.wrist_camera_1.width`` and ``height`` to 256,
