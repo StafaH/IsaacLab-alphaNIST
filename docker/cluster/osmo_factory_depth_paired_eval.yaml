@@ -1,0 +1,97 @@
+# Paired teacher/student evaluation on identical start_pick and start_random states.
+workflow:
+  name: factory-depth-paired-evaluation
+  resources:
+    default:
+      gpu: 1
+      cpu: 8
+      memory: 64Gi
+      storage: 96Gi
+      platform: ovx-l40
+
+  groups:
+  - name: evaluation
+    tasks:
+    - name: evaluator
+      lead: true
+      image: {{ image }}
+      command: ["bash"]
+      args: ["/tmp/run.sh"]
+      environment:
+        ACCEPT_EULA: Y
+        OMNI_KIT_ACCEPT_EULA: "YES"
+        OMNICLIENT_HUB_MODE: disabled
+        PXR_WORK_THREAD_LIMIT: "1"
+        WANDB_USERNAME: nvr-srl
+        WANDB_CACHE_DIR: /tmp/wandb_cache
+      credentials:
+        wandb:
+          WANDB_API_KEY: wandb_api_key
+      files:
+      - localpath: ../../scripts/environments/evaluate_factory_depth_paired.py
+        path: /tmp/evaluate_factory_depth_paired.py
+      - localpath: ../../source/isaaclab_tasks/isaaclab_tasks/contrib/nist/factory_depth_env_cfg.py
+        path: /workspace/isaaclab/source/isaaclab_tasks/isaaclab_tasks/contrib/nist/factory_depth_env_cfg.py
+      - localpath: ../../source/isaaclab_tasks/isaaclab_tasks/contrib/nist/mdp/depth.py
+        path: /workspace/isaaclab/source/isaaclab_tasks/isaaclab_tasks/contrib/nist/mdp/depth.py
+      - localpath: ../../source/isaaclab_tasks/isaaclab_tasks/contrib/nist/config/__init__.py
+        path: /workspace/isaaclab/source/isaaclab_tasks/isaaclab_tasks/contrib/nist/config/__init__.py
+      - path: /tmp/fetch_checkpoint.py
+        contents: |
+          import sys
+          import wandb
+
+          run = wandb.Api().run(sys.argv[1])
+          run.file(sys.argv[2]).download(root="/tmp/student", replace=True)
+      - path: /tmp/fetch_state_bank.py
+        contents: |
+          import sys
+          import wandb
+
+          wandb.Api().artifact(sys.argv[1]).download(root=sys.argv[2])
+      - path: /tmp/run.sh
+        contents: |
+          set -euo pipefail
+          cd /workspace/isaaclab
+          mkdir -p /tmp/student
+          state_bank_args=()
+          if [ -n "{{ state_bank_dir }}" ]; then
+            if [ -n "{{ state_bank_artifact }}" ]; then
+              uv run --no-project --with wandb python /tmp/fetch_state_bank.py \
+                "{{ state_bank_artifact }}" "{{ state_bank_dir }}"
+            fi
+            while [[ ! -s "{{ state_bank_dir }}/run_config.json" || ! -s "{{ state_bank_dir }}/start_pick_states.pt" || ! -s "{{ state_bank_dir }}/start_random_states.pt" ]]; do
+              sleep 2
+            done
+            state_bank_args+=(--state_bank_dir "{{ state_bank_dir }}")
+          fi
+          uv run --no-project --with wandb python /tmp/fetch_checkpoint.py \
+            "{{ student_wandb_run }}" "{{ student_checkpoint }}"
+          /workspace/isaaclab/isaaclab.sh -p /tmp/evaluate_factory_depth_paired.py \
+            --teacher_checkpoint /workspace/isaaclab/source/isaaclab_assets/data/checkpoints/factory/model_45200_baseline.pt \
+            --student_checkpoint depth=/tmp/student/{{ student_checkpoint }} \
+            --num_envs {{ num_envs }} \
+            --samples_per_variant {{ samples_per_variant }} \
+            --state_table_size {{ state_table_size }} \
+            --seed {{ seed }} \
+            --randomization_scale {{ randomization_scale }} \
+            --reset_strategy start_pick \
+            --reset_strategy start_random \
+            {{ baseline_args }} \
+            --output_dir {{ output_dir }} "${state_bank_args[@]}" {{ third_person_args }}
+          sleep 180
+
+default-values:
+  image: nvcr.io/nvidian/octi-isaac-lab:factory-depth-ppo-focused-20260930@sha256:84ea33865b703ef906b0b0e883a76513165716af1601ff3bb6194e56d6495c51
+  student_wandb_run: nvr-srl/factory-depth-mimic/dt91oeg6
+  student_checkpoint: model_1000.pt
+  num_envs: 64
+  samples_per_variant: 16
+  state_table_size: 4096
+  seed: 29
+  randomization_scale: 1.0
+  output_dir: /workspace/isaaclab/logs/factory_depth_paired_eval
+  state_bank_dir: ""
+  state_bank_artifact: ""
+  baseline_args: "--no_baselines"
+  third_person_args: ""

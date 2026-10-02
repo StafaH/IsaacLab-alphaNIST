@@ -393,6 +393,14 @@ def main() -> None:
         task_name += "-ThirdPerson"
     if args.focused_insertion:
         task_name += "-Insertion"
+    elif "grasped_near_goal" in reset_strategies and set(reset_strategies).issubset(
+        {"start_pick", "start_random", "grasped_near_goal"}
+    ):
+        task_name += "-Reach-Insertion"
+    elif set(reset_strategies).issubset({"start_pick", "start_random"}):
+        # These resets have sparsely valid cells in the all-phase accumulator.
+        # Use the same reach-only config that generated the student's training data.
+        task_name += "-Reach"
     task_name += "-Franka"
     cfg, student_cfg = resolve_task_config(task_name, "rsl_rl_distillation_cfg_entry_point")
     _, teacher_cfg = resolve_task_config("IsaacContrib-Factory-Variant-Franka", "rsl_rl_cfg_entry_point")
@@ -403,8 +411,13 @@ def main() -> None:
     cfg.events.reset_strategies.params["state_table_size"] = args.state_table_size
     cfg.actions.gripper_action.control_hz = 1.0
     if args.image_resolution != 128:
-        cfg.scene.wrist_camera_1.width = max(cfg.scene.wrist_camera_1.width, args.image_resolution)
-        cfg.scene.wrist_camera_1.height = max(cfg.scene.wrist_camera_1.height, args.image_resolution)
+        camera_names = ["wrist_camera_1", "wrist_camera_2"]
+        if args.third_person:
+            camera_names.append("third_person_camera")
+        for camera_name in camera_names:
+            camera_cfg = getattr(cfg.scene, camera_name)
+            camera_cfg.width = args.image_resolution
+            camera_cfg.height = args.image_resolution
         for group_name in ("wrist_depth_1", "wrist_depth_2"):
             getattr(cfg.observations, group_name).image.params["output_size"] = (
                 args.image_resolution,
