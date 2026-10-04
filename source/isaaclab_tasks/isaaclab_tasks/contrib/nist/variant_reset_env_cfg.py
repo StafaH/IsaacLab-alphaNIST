@@ -233,6 +233,8 @@ GRASPED_NEAR_GOAL.params["terms"]["reset_end_effector"].params["pose_range_b"] =
 
 START_PICK = START_RANDOM.copy()
 _drop = START_PICK.params["terms"]["reset_held_asset"]
+_drop.params["pose_range"]["x"] = (0.54, 0.56)
+_drop.params["pose_range"]["y"] = (-0.46, -0.44)
 _drop.params["pose_range"]["z"] = (0.03, 0.05)
 _SETTLE_HELD_ASSET = EventTerm(
     func=mdp.sample_settled_asset_pose,
@@ -251,7 +253,7 @@ START_PICK.params["terms"]["reset_end_effector"].params.update(
 )
 START_PICK.params["terms"]["reset_end_effector"].params["pose_range_b"]["z"] = (0.00, 0.01)
 START_PICK.params["terms"]["reset_end_effector"].params["pose_range_b"]["yaw"] = (-0.3, 0.3)
-START_PICK.params["terms"]["grasp_held_asset"].params["flexible_angle"] = False
+START_PICK.params["terms"]["grasp_held_asset"].params["open_gripper"] = True
 
 
 SCENE_RESET = EventTerm(

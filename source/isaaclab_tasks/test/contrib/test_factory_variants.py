@@ -1066,11 +1066,37 @@ def test_reset_table_tiles_the_label_asset_grid() -> None:
     assert set(reset_choice.params) == {"terms"}
     assert "settling_term" not in VARIANT_ACCUMULATOR_RESET.params
     assert start_pick.params["terms"]["reset_held_asset"].func is factory_events.sample_settled_asset_pose
+    assert start_pick.params["terms"]["grasp_held_asset"].params["open_gripper"] is True
     assert not {
         "state_tag_names_bind",
         "state_tag_indices_bind",
         "state_tag_weight_bind",
     }.intersection(VARIANT_ACCUMULATOR_RESET.params)
+
+
+def test_start_pick_opens_both_gripper_fingers(monkeypatch) -> None:
+    """The pre-pick gripper must clear the held asset before collision validation."""
+    joint_pos = torch.tensor([[0.005, 0.006], [0.007, 0.008], [0.009, 0.010]])
+    limits = torch.tensor([[[0.0, 0.04], [0.0, 0.04]]] * len(joint_pos))
+    written = []
+    robot = SimpleNamespace(
+        data=SimpleNamespace(joint_pos=joint_pos, joint_pos_limits=limits),
+        write_joint_position_to_sim=lambda positions, joint_ids, env_ids: written.append(
+            (positions.clone(), joint_ids, env_ids.clone())
+        ),
+    )
+    env = SimpleNamespace(scene={"robot": robot}, device="cpu")
+    env_ids = torch.tensor([0, 2])
+    robot_cfg = SimpleNamespace(name="robot", joint_ids=[0, 1])
+    monkeypatch.setattr(factory_events.wp, "to_torch", lambda tensor: tensor)
+
+    factory_events.grasp_variant_held_asset(env, env_ids, robot_cfg, open_gripper=True)
+
+    assert len(written) == 1
+    positions, joint_ids, written_env_ids = written[0]
+    torch.testing.assert_close(positions, limits[env_ids, :, 1])
+    assert joint_ids == robot_cfg.joint_ids
+    torch.testing.assert_close(written_env_ids, env_ids)
 
 
 def test_accumulator_starts_without_an_assigned_slot() -> None:

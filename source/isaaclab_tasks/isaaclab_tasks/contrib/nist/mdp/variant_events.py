@@ -285,17 +285,31 @@ def grasp_variant_held_asset(
     robot_cfg: SceneEntityCfg,
     flexible_angle: bool = True,
     variant_context: str = "assembly_variants",
+    open_gripper: bool = False,
 ) -> None:
+    """Set the gripper opening for the selected assembly variants.
+
+    Args:
+        env: Factory environment.
+        env_ids: Environment indices to reset.
+        robot_cfg: Robot and finger joints to position.
+        flexible_angle: Sample finger joint positions [m] between half the grasp diameter and joint limit.
+        variant_context: Name of the assembly variant context.
+        open_gripper: Set both fingers to their upper joint limits for a pre-pick reset.
+    """
     robot: Articulation = env.scene[robot_cfg.name]
     joint_pos = wp.to_torch(robot.data.joint_pos)[:, robot_cfg.joint_ids][env_ids].clone()
-    min_angle = assembly_variant_context(env, variant_context).grasp_diameter(env_ids) / 2 * 1.05
-    if flexible_angle:
-        max_angle = wp.to_torch(robot.data.joint_pos_limits)[0, robot_cfg.joint_ids[0], 1]
-        joint_pos[:] = (torch.rand((len(env_ids),), device=env.device) * (max_angle - min_angle) + min_angle).unsqueeze(
-            1
-        )
+    if open_gripper:
+        joint_pos[:] = wp.to_torch(robot.data.joint_pos_limits)[env_ids][:, robot_cfg.joint_ids, 1]
     else:
-        joint_pos[:] = min_angle.unsqueeze(1)
+        min_angle = assembly_variant_context(env, variant_context).grasp_diameter(env_ids) / 2 * 1.05
+        if flexible_angle:
+            max_angle = wp.to_torch(robot.data.joint_pos_limits)[0, robot_cfg.joint_ids[0], 1]
+            joint_pos[:] = (
+                torch.rand((len(env_ids),), device=env.device) * (max_angle - min_angle) + min_angle
+            ).unsqueeze(1)
+        else:
+            joint_pos[:] = min_angle.unsqueeze(1)
 
     robot.write_joint_position_to_sim(joint_pos, robot_cfg.joint_ids, env_ids)  # type: ignore
 
