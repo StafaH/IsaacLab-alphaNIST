@@ -35,6 +35,16 @@ workflow:
       files:
       - localpath: ../../source/isaaclab_tasks/isaaclab_tasks/contrib/nist/factory_depth_env_cfg.py
         path: /workspace/isaaclab/source/isaaclab_tasks/isaaclab_tasks/contrib/nist/factory_depth_env_cfg.py
+      - localpath: ../../source/isaaclab_tasks/isaaclab_tasks/contrib/nist/config/agents/models.py
+        path: /workspace/isaaclab/source/isaaclab_tasks/isaaclab_tasks/contrib/nist/config/agents/models.py
+      - localpath: ../../source/isaaclab_tasks/isaaclab_tasks/contrib/nist/mdp/depth.py
+        path: /workspace/isaaclab/source/isaaclab_tasks/isaaclab_tasks/contrib/nist/mdp/depth.py
+      - localpath: ../../source/isaaclab_tasks/isaaclab_tasks/contrib/nist/mdp/variant_events.py
+        path: /workspace/isaaclab/source/isaaclab_tasks/isaaclab_tasks/contrib/nist/mdp/variant_events.py
+      - localpath: ../../source/isaaclab_tasks/isaaclab_tasks/contrib/nist/utils/variant_event_combinators.py
+        path: /workspace/isaaclab/source/isaaclab_tasks/isaaclab_tasks/contrib/nist/utils/variant_event_combinators.py
+      - localpath: ../../source/isaaclab_tasks/isaaclab_tasks/contrib/nist/variant_reset_env_cfg.py
+        path: /workspace/isaaclab/source/isaaclab_tasks/isaaclab_tasks/contrib/nist/variant_reset_env_cfg.py
       - localpath: ../../source/isaaclab_tasks/isaaclab_tasks/contrib/nist/config/__init__.py
         path: /workspace/isaaclab/source/isaaclab_tasks/isaaclab_tasks/contrib/nist/config/__init__.py
       - path: /tmp/run.sh
@@ -76,7 +86,6 @@ workflow:
             agent.algorithm.learning_rate=3.0e-5 \
             agent.student.encoder_cfg.wrist_depth_1.pooling=spatial_softmax \
             agent.student.encoder_cfg.wrist_depth_2.pooling=spatial_softmax \
-            agent.student.encoder_cfg.third_person_depth.pooling=spatial_softmax \
             env.actions.gripper_action.control_hz=1.0 \
             {{ args }}
 
