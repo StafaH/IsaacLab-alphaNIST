@@ -1125,6 +1125,8 @@ def test_accumulator_soft_balances_and_removes_precollection_terms(monkeypatch) 
     class Variants:
         variant_names = ("asset_a", "asset_b")
         variant_ids = torch.zeros(1, dtype=torch.int32)
+        mesh_variant_ids = torch.arange(2, dtype=torch.long)
+        num_variants = 2
 
         def prepare(self, variant_ids: torch.Tensor) -> None:
             self.variant_ids.copy_(variant_ids)

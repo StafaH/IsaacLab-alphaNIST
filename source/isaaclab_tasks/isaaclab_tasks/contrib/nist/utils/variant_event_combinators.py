@@ -7,6 +7,8 @@
 
 from __future__ import annotations
 
+import os
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import torch
@@ -72,6 +74,14 @@ class variant_reset_accumulator(ManagerTermBase):
         self.monitor_success_rate: torch.Tensor | None = None
         self.success_monitor = None
         self._sampler: Sampler | None = None
+        mixture = float(cfg.params.get("uniform_cell_mix", 0.0))
+        if not 0.0 <= mixture <= 1.0:
+            raise ValueError("uniform_cell_mix must be between zero and one.")
+        self._uniform_cell_mix = mixture
+        self._joint_cell_balance = bool(cfg.params.get("joint_cell_balance", False))
+        self._reset_label_weights = cfg.params.get("reset_label_weights")
+        if self._reset_label_weights is not None and not self._joint_cell_balance:
+            raise ValueError("reset_label_weights requires joint_cell_balance.")
 
     def __call__(
         self,
@@ -87,6 +97,12 @@ class variant_reset_accumulator(ManagerTermBase):
         variant_context: str = "assembly_variants",
         report: bool = False,
         monitor_exclude_terms: list[str] | tuple[str, ...] = (),
+        reset_bank_path: str | None = None,
+        reset_bank_save_path: str | None = None,
+        reset_bank_seed: int | None = None,
+        uniform_cell_mix: float = 0.0,
+        joint_cell_balance: bool = False,
+        reset_label_weights: dict[str, float] | None = None,
     ):
         if reset_assets and list(reset_assets) != self._requested_reset_assets:
             raise ValueError(
@@ -118,6 +134,12 @@ class variant_reset_accumulator(ManagerTermBase):
         if monitor_ids.numel() > 0:
             self.success_monitor.success_update(self.sampled_slots[monitor_ids], progress.is_success[monitor_ids])
 
+        if hasattr(self, "cell_completed_steps") and env_ids.numel():
+            completed = env_ids[self.sampled_slots[env_ids] >= 0]
+            self.cell_completed_steps.flatten().scatter_add_(
+                0, self.sampled_cells[completed], env.episode_length_buf[completed].long()
+            )
+
         log: dict[str, float] = {}
         if report:
             self._update_cell_success_rate()
@@ -139,6 +161,10 @@ class variant_reset_accumulator(ManagerTermBase):
             probs, slot_idx = self._sample_marginally_balanced(len(env_ids))
             self.sampled_slots[env_ids] = slot_idx
             self.sampled_cells[env_ids] = self.state_cell_indices[slot_idx]
+            if hasattr(self, "cell_episode_starts"):
+                cells = self.sampled_cells[env_ids]
+                self.cell_episode_starts.flatten().scatter_add_(0, cells, torch.ones_like(cells))
+                self.cell_last_sample_step.flatten()[cells] = env.common_step_counter
             reset_state.set_reset_state(env, self.state_data[slot_idx], env_ids, self.reset_assets, is_relative=True)
             env.extras["diagnostics"] = {
                 "factory_reset_slot": self.sampled_slots,
@@ -167,6 +193,21 @@ class variant_reset_accumulator(ManagerTermBase):
                 },
             }
 
+            if hasattr(self, "cell_episode_starts"):
+                for name, values in (
+                    ("ResetEpisodeStarts", self.cell_episode_starts),
+                    ("ResetCompletedSteps", self.cell_completed_steps),
+                    ("ResetStepsSinceSample", env.common_step_counter - self.cell_last_sample_step),
+                ):
+                    env.extras["heatmap"][f"Metrics/{name}"] = {
+                        "values": values,
+                        "x_labels": self.variant_names,
+                        "y_labels": tuple(self.state_tag_names),
+                        "color_label": name,
+                        "value_format": ".0f",
+                        "vmax": None,
+                    }
+
     def _precollect(self, env: ManagerBasedRLEnv, reset_term: EventTermCfg) -> None:
         variants = env.event_manager.get_term_cfg(self._variant_context_name).func
         tag_choice = reset_term.func.terms[self._tag_term_name].func
@@ -187,6 +228,27 @@ class variant_reset_accumulator(ManagerTermBase):
         )
         self.cell_probabilities = torch.full_like(self.cell_success_rate, torch.nan)
 
+        bank_path = self.cfg.params.get("reset_bank_path")
+        bank_seed = self.cfg.params.get("reset_bank_seed")
+        if bank_path:
+            self.load_reset_bank(env, bank_path)
+        elif bank_seed is None:
+            self._collect_states(env, reset_term, tag_choice)
+        else:
+            # Bank generation must not change the policy's subsequent initialization RNG.
+            with reset_state.temporary_seed(int(bank_seed) + int(os.environ.get("RANK", "0"))):
+                self._collect_states(env, reset_term, tag_choice)
+        self.cell_episode_starts = torch.zeros_like(self.cell_probabilities, dtype=torch.long)
+        self.cell_completed_steps = torch.zeros_like(self.cell_episode_starts)
+        self.cell_last_sample_step = torch.full_like(self.cell_episode_starts, -1)
+        output_path = self.cfg.params.get("reset_bank_save_path")
+        if output_path:
+            self.save_reset_bank(env, output_path)
+        del self.cfg.params["reset_term"]
+        self.precollecting_phase = False
+
+    def _collect_states(self, env: ManagerBasedRLEnv, reset_term: EventTermCfg, tag_choice) -> None:
+        variants = env.event_manager.get_term_cfg(self._variant_context_name).func
         capacity = self.state_data.shape[0]
         all_env_ids = torch.arange(env.num_envs, device=env.device)
         all_tag_indices = tag_choice.term_samples
@@ -235,8 +297,70 @@ class variant_reset_accumulator(ManagerTermBase):
             f"[reset_accumulator] joint cells: {int((counts > 0).sum())}/{self._num_cells}, "
             f"states per populated cell: {int(populated_counts.min())}-{int(populated_counts.max())}"
         )
-        del self.cfg.params["reset_term"]
-        self.precollecting_phase = False
+
+    def _bank_metadata(self, env: ManagerBasedRLEnv) -> dict:
+        return {
+            "version": 1,
+            "reset_assets": self.reset_assets,
+            "state_tag_names": self.state_tag_names,
+            "variant_names": list(self.variant_names),
+            "articulations": {
+                name: list(asset.joint_names)
+                for name, asset in env.scene._articulations.items()
+                if name in self.reset_assets
+            },
+            "rigid_objects": {
+                name: int(getattr(asset, "num_mesh_variants", 0))
+                for name, asset in env.scene._rigid_objects.items()
+                if name in self.reset_assets
+            },
+        }
+
+    def save_reset_bank(self, env: ManagerBasedRLEnv, path: str) -> None:
+        """Save origin-relative states, cell labels, and scene layout for exact reuse.
+
+        Args:
+            env: Environment owning the state table.
+            path: Output file; ``{rank}`` is replaced with the distributed rank.
+        """
+        destination = Path(path.format(rank=int(os.environ.get("RANK", "0"))))
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        payload = {
+            "metadata": self._bank_metadata(env),
+            "states": self.state_data.cpu(),
+            "cell_indices": self.state_cell_indices.cpu(),
+            "generation_seed": self.cfg.params.get("reset_bank_seed"),
+        }
+        temporary = destination.with_suffix(destination.suffix + ".tmp")
+        torch.save(payload, temporary)
+        temporary.replace(destination)
+        print(f"[reset_accumulator] Saved reset bank: {destination}")
+
+    def load_reset_bank(self, env: ManagerBasedRLEnv, path: str) -> None:
+        """Load a bank after checking its labels, dimensions, and scene layout.
+
+        Args:
+            env: Environment receiving the stored state table.
+            path: Input file; ``{rank}`` is replaced with the distributed rank.
+        """
+        source = Path(path.format(rank=int(os.environ.get("RANK", "0"))))
+        payload = torch.load(source, map_location=env.device, weights_only=True)
+        metadata = payload["metadata"]
+        expected_metadata = self._bank_metadata(env)
+        if metadata != expected_metadata or any(
+            list(metadata[key]) != list(expected_metadata[key]) for key in ("articulations", "rigid_objects")
+        ):
+            raise ValueError(f"Reset bank layout or labels do not match the environment: {source}")
+        states, cells = payload["states"], payload["cell_indices"]
+        if states.shape != self.state_data.shape or cells.shape != self.state_cell_indices.shape:
+            raise ValueError(f"Reset bank dimensions do not match the configured table: {source}")
+        if not states.is_floating_point() or not torch.isfinite(states).all():
+            raise ValueError(f"Reset bank contains invalid states: {source}")
+        if cells.dtype != torch.long or ((cells < 0) | (cells >= self._num_cells)).any():
+            raise ValueError(f"Reset bank contains invalid cell indices: {source}")
+        self.state_data = states.contiguous()
+        self.state_cell_indices = cells.contiguous()
+        print(f"[reset_accumulator] Loaded reset bank: {source}")
 
     def _sample_marginally_balanced(self, num_samples: int) -> tuple[torch.Tensor, torch.Tensor]:
         """Balance label and asset marginals without flattening their joint curriculum."""
@@ -245,15 +369,47 @@ class variant_reset_accumulator(ManagerTermBase):
         raw_cell_probabilities.scatter_add_(0, self.state_cell_indices, probabilities)
         cell_probabilities = raw_cell_probabilities.view_as(self.cell_probabilities).clone()
         tiny = torch.finfo(probabilities.dtype).tiny
-        for _ in range(4):
-            row_sums = cell_probabilities.sum(dim=1, keepdim=True)
-            cell_probabilities.div_(row_sums.clamp_min(tiny) * torch.count_nonzero(row_sums))
-            column_sums = cell_probabilities.sum(dim=0, keepdim=True)
-            cell_probabilities.div_(column_sums.clamp_min(tiny) * torch.count_nonzero(column_sums))
+        target_cells = None
+        if getattr(self, "_joint_cell_balance", False):
+            counts = torch.bincount(self.state_cell_indices, minlength=self._num_cells)
+            populated = counts.view_as(cell_probabilities) > 0
+            weights = getattr(self, "_reset_label_weights", None)
+            if weights is not None and set(weights) != set(self.state_tag_names):
+                raise ValueError(
+                    f"reset_label_weights must specify every configured reset label exactly once: "
+                    f"expected {self.state_tag_names}, received {list(weights)}."
+                )
+            row_weights = probabilities.new_tensor(
+                [weights[name] for name in self.state_tag_names] if weights is not None else [1.0] * populated.shape[0]
+            )
+            if not torch.isfinite(row_weights).all() or (row_weights <= 0).any():
+                raise ValueError("reset_label_weights must be finite and strictly positive.")
+            if not populated.any(dim=1).all():
+                raise ValueError("joint_cell_balance requires a populated cell for every reset label.")
+            row_weights.div_(row_weights.sum())
+            target_cells = populated.to(probabilities.dtype) * (row_weights / populated.sum(dim=1)).unsqueeze(1)
+            cell_probabilities.copy_(target_cells)
+        else:
+            for _ in range(4):
+                row_sums = cell_probabilities.sum(dim=1, keepdim=True)
+                cell_probabilities.div_(row_sums.clamp_min(tiny) * torch.count_nonzero(row_sums))
+                column_sums = cell_probabilities.sum(dim=0, keepdim=True)
+                cell_probabilities.div_(column_sums.clamp_min(tiny) * torch.count_nonzero(column_sums))
 
-        self.cell_probabilities.copy_(cell_probabilities)
         cell_scale = cell_probabilities.flatten().div_(raw_cell_probabilities.clamp_min(tiny))
         probabilities.mul_(cell_scale[self.state_cell_indices]).div_(probabilities.sum())
+        mixture = getattr(self, "_uniform_cell_mix", 0.0)
+        if mixture:
+            counts = torch.bincount(self.state_cell_indices, minlength=self._num_cells)
+            uniform = counts[self.state_cell_indices].to(probabilities.dtype).reciprocal_()
+            if target_cells is None:
+                uniform.div_(torch.count_nonzero(counts))
+            else:
+                uniform.mul_(target_cells.flatten()[self.state_cell_indices])
+            probabilities.mul_(1.0 - mixture).add_(uniform, alpha=mixture)
+        effective_cells = probabilities.new_zeros(self._num_cells)
+        effective_cells.scatter_add_(0, self.state_cell_indices, probabilities)
+        self.cell_probabilities.copy_(effective_cells.view_as(self.cell_probabilities))
         return probabilities, self._sampler.sample(probabilities, num_samples)
 
     def _update_cell_success_rate(self) -> None:

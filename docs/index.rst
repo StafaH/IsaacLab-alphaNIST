@@ -122,6 +122,7 @@ Table of Contents
 
    source/overview/core-concepts/index
    source/overview/environments
+   source/overview/factory_reset_bank_experiments
    source/overview/reinforcement-learning/index
    source/overview/imitation-learning/index
    source/overview/showroom
