@@ -1522,7 +1522,7 @@ including disabling runtime perturbations used for training.
       - Manager Based
       - **rsl_rl** (PPO)
       - | **physics=** ``isaacsim_physx``, ``newton_mjwarp``
-          | **presets=** ``accumulator``, ``bnc``, ``choice``, ``dsub``, ``gear_mesh_large``, ``gear_mesh_medium``, ``gear_mesh_small``, ``nut_thread_m12``, ``nut_thread_m16``, ``nut_thread_m4``, ``nut_thread_m8``, ``peg_insert_12mm``, ``peg_insert_16mm``, ``peg_insert_4mm``, ``peg_insert_8mm``, ``rj45``, ``rod_insert_12mm``, ``rod_insert_16mm``, ``rod_insert_4mm``, ``rod_insert_8mm``, ``usba``, ``waterproof``
+          | **presets=** ``accumulator``, ``all_arm``, ``bnc``, ``choice``, ``dsub``, ``gear_mesh_large``, ``gear_mesh_medium``, ``gear_mesh_small``, ``nut_thread_m12``, ``nut_thread_m16``, ``nut_thread_m4``, ``nut_thread_m8``, ``peg_insert_12mm``, ``peg_insert_16mm``, ``peg_insert_4mm``, ``peg_insert_8mm``, ``rj45``, ``rod_insert_12mm``, ``rod_insert_16mm``, ``rod_insert_4mm``, ``rod_insert_8mm``, ``usba``, ``waterproof``
     * - IsaacContrib-Factory-GearMesh-Direct
       - Direct
       - **rl_games** (PPO)
@@ -1537,37 +1537,42 @@ including disabling runtime perturbations used for training.
       -
     * - IsaacContrib-Factory-Variant-Depth-Franka
       - Manager Based
-      - **rsl_rl** (DISTILLATION)
-      - **renderer=** ``isaacsim_rtx``, ``newton_renderer``, ``ovrtx``
+      - **rsl_rl** (PPO, DISTILLATION)
+      - | **renderer=** ``isaacsim_rtx``, ``newton_renderer``, ``ovrtx``
+          | **presets=** ``all_arm``
     * - IsaacContrib-Factory-Variant-Depth-Insertion-Franka
       - Manager Based
       - **rsl_rl** (PPO, DISTILLATION)
-      - **renderer=** ``isaacsim_rtx``, ``newton_renderer``, ``ovrtx``
+      - | **renderer=** ``isaacsim_rtx``, ``newton_renderer``, ``ovrtx``
+          | **presets=** ``all_arm``
     * - IsaacContrib-Factory-Variant-Depth-ThirdPerson-Franka
       - Manager Based
-      - **rsl_rl** (DISTILLATION)
-      - **renderer=** ``isaacsim_rtx``, ``newton_renderer``, ``ovrtx``
+      - **rsl_rl** (PPO, DISTILLATION)
+      - | **renderer=** ``isaacsim_rtx``, ``newton_renderer``, ``ovrtx``
+          | **presets=** ``all_arm``
     * - IsaacContrib-Factory-Variant-Depth-ThirdPerson-Insertion-Franka
       - Manager Based
       - **rsl_rl** (DISTILLATION)
-      - **renderer=** ``isaacsim_rtx``, ``newton_renderer``, ``ovrtx``
+      - | **renderer=** ``isaacsim_rtx``, ``newton_renderer``, ``ovrtx``
+          | **presets=** ``all_arm``
     * - IsaacContrib-Factory-Variant-Depth-ThreePhase-Franka
       - Manager Based
       - **rsl_rl** (PPO)
-      - **renderer=** ``isaacsim_rtx``, ``newton_renderer``, ``ovrtx``
+      - | **renderer=** ``isaacsim_rtx``, ``newton_renderer``, ``ovrtx``
+          | **presets=** ``all_arm``
     * - IsaacContrib-Factory-Variant-Franka
       - Manager Based
       - **rsl_rl** (PPO)
-      -
+      - **presets=** ``all_arm``
     * - IsaacContrib-Factory-Variant-Video-Franka
       - Manager Based
       - **rsl_rl** (PPO)
-      -
+      - **presets=** ``all_arm``
     * - IsaacContrib-Factory-Video-Franka
       - Manager Based
       - **rsl_rl** (PPO)
       - | **physics=** ``isaacsim_physx``, ``newton_mjwarp``
-          | **presets=** ``accumulator``, ``bnc``, ``choice``, ``dsub``, ``gear_mesh_large``, ``gear_mesh_medium``, ``gear_mesh_small``, ``nut_thread_m12``, ``nut_thread_m16``, ``nut_thread_m4``, ``nut_thread_m8``, ``peg_insert_12mm``, ``peg_insert_16mm``, ``peg_insert_4mm``, ``peg_insert_8mm``, ``rj45``, ``rod_insert_12mm``, ``rod_insert_16mm``, ``rod_insert_4mm``, ``rod_insert_8mm``, ``usba``, ``waterproof``
+          | **presets=** ``accumulator``, ``all_arm``, ``bnc``, ``choice``, ``dsub``, ``gear_mesh_large``, ``gear_mesh_medium``, ``gear_mesh_small``, ``nut_thread_m12``, ``nut_thread_m16``, ``nut_thread_m4``, ``nut_thread_m8``, ``peg_insert_12mm``, ``peg_insert_16mm``, ``peg_insert_4mm``, ``peg_insert_8mm``, ``rj45``, ``rod_insert_12mm``, ``rod_insert_16mm``, ``rod_insert_4mm``, ``rod_insert_8mm``, ``usba``, ``waterproof``
     * - IsaacContrib-Forge-GearMesh-Direct
       - Direct
       - **rl_games** (PPO)
