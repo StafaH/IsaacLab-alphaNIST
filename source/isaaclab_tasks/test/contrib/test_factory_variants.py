@@ -256,6 +256,17 @@ def test_factory_depth_spatial_softmax_preserves_feature_locations() -> None:
     assert encoder(torch.zeros(2, 16, 16, 2)).shape == (2, 8)
 
 
+def test_factory_depth_spatial_softmax_loads_across_image_resolutions() -> None:
+    """Spatial-softmax checkpoints remain loadable when the image size changes."""
+    low_resolution = DepthEncoder((128, 128, 2), output_dim=8, pooling="spatial_softmax")
+    high_resolution = DepthEncoder((256, 256, 2), output_dim=8, pooling="spatial_softmax")
+    legacy_state = low_resolution.state_dict()
+    legacy_state["cnn.6.pos_x"] = low_resolution.cnn[6].pos_x.clone()
+    legacy_state["cnn.6.pos_y"] = low_resolution.cnn[6].pos_y.clone()
+    high_resolution.load_state_dict(legacy_state)
+    assert high_resolution(torch.zeros(2, 256, 256, 2)).shape == (2, 8)
+
+
 @pytest.mark.parametrize("pooling", ["avg", "spatial_softmax"])
 @pytest.mark.parametrize(
     "runner_cfg", [FactoryDepthDistillationRunnerCfg, FactoryDepthThirdPersonDistillationRunnerCfg]

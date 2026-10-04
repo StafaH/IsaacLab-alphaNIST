@@ -98,15 +98,39 @@ class SpatialSoftmax2d(nn.Module):
             torch.linspace(-1.0, 1.0, width) if width > 1 else torch.zeros(1),
             indexing="ij",
         )
-        self.register_buffer("pos_x", x.reshape(1, 1, -1))
-        self.register_buffer("pos_y", y.reshape(1, 1, -1))
+        self._position_shape = (height, width)
+        self.register_buffer("pos_x", x.reshape(1, 1, -1), persistent=False)
+        self.register_buffer("pos_y", y.reshape(1, 1, -1), persistent=False)
         self.log_temperature = nn.Parameter(torch.zeros(1, num_channels, 1))
+
+    def _load_from_state_dict(
+        self, state_dict, prefix, local_metadata, strict, missing_keys, unexpected_keys, error_msgs
+    ) -> None:
+        # Older checkpoints saved these deterministic grids, which vary with image resolution.
+        state_dict.pop(prefix + "pos_x", None)
+        state_dict.pop(prefix + "pos_y", None)
+        super()._load_from_state_dict(
+            state_dict, prefix, local_metadata, strict, missing_keys, unexpected_keys, error_msgs
+        )
 
     def forward(self, features: torch.Tensor) -> torch.Tensor:
         """Return per-channel ``(x, y)`` coordinates from features shaped ``[N, C, H, W]``."""
         logits = features.flatten(start_dim=2) / self.log_temperature.exp().clamp_min(1.0e-3)
         weights = logits.softmax(dim=-1)
-        return torch.cat(((weights * self.pos_x).sum(dim=-1), (weights * self.pos_y).sum(dim=-1)), dim=-1)
+        if features.shape[-2:] == self._position_shape:
+            pos_x, pos_y = self.pos_x, self.pos_y
+        else:
+            y, x = torch.meshgrid(
+                torch.linspace(-1.0, 1.0, features.shape[-2], device=features.device, dtype=features.dtype)
+                if features.shape[-2] > 1
+                else torch.zeros(1, device=features.device, dtype=features.dtype),
+                torch.linspace(-1.0, 1.0, features.shape[-1], device=features.device, dtype=features.dtype)
+                if features.shape[-1] > 1
+                else torch.zeros(1, device=features.device, dtype=features.dtype),
+                indexing="ij",
+            )
+            pos_x, pos_y = x.reshape(1, 1, -1), y.reshape(1, 1, -1)
+        return torch.cat(((weights * pos_x).sum(dim=-1), (weights * pos_y).sum(dim=-1)), dim=-1)
 
 
 class DepthEncoder(nn.Module):
