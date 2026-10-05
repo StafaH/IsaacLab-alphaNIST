@@ -125,6 +125,17 @@ class FactoryDepthEnvCfg(FactoryVariantEnvCfg):
 
 
 @configclass
+class FactoryDepthUniformEnvCfg(FactoryDepthEnvCfg):
+    """Two-camera depth task with uniform sampling across the full reset bank."""
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        self.events.reset_strategies.params["sampling"] = SamplerCfg(
+            strategies=[UniformSamplingStrategyCfg(weight=1.0)], eps=0.0
+        )
+
+
+@configclass
 class FactoryDepthThirdPersonEnvCfg(FactoryDepthEnvCfg):
     """Three-camera depth student with a provisional external viewpoint."""
 

@@ -34,6 +34,8 @@ sample only ``grasped_near_goal`` starts. Use
 provisional external camera.
 ``IsaacContrib-Factory-Variant-Depth-ThreePhase-Franka`` samples
 ``grasped_near_goal``, ``start_near_assembled``, and ``start_assembled``.
+Use ``IsaacContrib-Factory-Variant-Depth-Uniform-Franka`` for uniform sampling
+across the full two-camera reset bank.
 
 See :mod:`..factory_presets` for the robot registry and how to add new robots.
 """
@@ -85,6 +87,18 @@ gym.register(
     kwargs={
         "env_cfg_entry_point": "isaaclab_tasks.contrib.nist.factory_depth_env_cfg:FactoryDepthEnvCfg",
         "rsl_rl_cfg_entry_point": f"{agents.__name__}.rsl_rl_depth_ppo_cfg:FactoryDepthPPORunnerCfg",
+        "rsl_rl_distillation_cfg_entry_point": (
+            f"{agents.__name__}.rsl_rl_depth_distillation_cfg:FactoryDepthDistillationRunnerCfg"
+        ),
+    },
+)
+
+gym.register(
+    id="IsaacContrib-Factory-Variant-Depth-Uniform-Franka",
+    entry_point="isaaclab.envs:ManagerBasedRLEnv",
+    disable_env_checker=True,
+    kwargs={
+        "env_cfg_entry_point": "isaaclab_tasks.contrib.nist.factory_depth_env_cfg:FactoryDepthUniformEnvCfg",
         "rsl_rl_distillation_cfg_entry_point": (
             f"{agents.__name__}.rsl_rl_depth_distillation_cfg:FactoryDepthDistillationRunnerCfg"
         ),

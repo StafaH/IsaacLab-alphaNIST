@@ -1,0 +1,77 @@
+# Copyright (c) 2022-2026, The Isaac Lab Project Developers (https://github.com/isaac-sim/IsaacLab/blob/main/CONTRIBUTORS.md).
+# All rights reserved.
+#
+# SPDX-License-Identifier: BSD-3-Clause
+
+# Full-reset two-wrist depth distillation with uniform reset-bank sampling.
+workflow:
+  name: factory-depth-uniform-distillation
+  resources:
+    default:
+      gpu: 1
+      cpu: 8
+      memory: 64Gi
+      storage: 96Gi
+      platform: ovx-l40
+
+  groups:
+  - name: training
+    tasks:
+    - name: trainer
+      lead: true
+      image: {{ image }}
+      command: ["bash"]
+      args: ["/tmp/run.sh"]
+      environment:
+        ISAACLAB_WORKFLOW_ID: "{{workflow_id}}"
+        ACCEPT_EULA: Y
+        OMNI_KIT_ACCEPT_EULA: "YES"
+        OMNICLIENT_HUB_MODE: disabled
+        PXR_WORK_THREAD_LIMIT: "1"
+        WANDB_USERNAME: nvr-srl
+      credentials:
+        wandb:
+          WANDB_API_KEY: wandb_api_key
+      files:
+      - localpath: ../../source/isaaclab_tasks/isaaclab_tasks/contrib/nist/factory_depth_env_cfg.py
+        path: /workspace/isaaclab/source/isaaclab_tasks/isaaclab_tasks/contrib/nist/factory_depth_env_cfg.py
+      - localpath: ../../source/isaaclab_tasks/isaaclab_tasks/contrib/nist/config/__init__.py
+        path: /workspace/isaaclab/source/isaaclab_tasks/isaaclab_tasks/contrib/nist/config/__init__.py
+      - path: /tmp/run.sh
+        contents: |
+          set -euo pipefail
+          export OMP_NUM_THREADS=8
+          export MKL_NUM_THREADS=8
+          export OPENBLAS_NUM_THREADS=8
+          cd /workspace/isaaclab
+
+          checkpoint="/workspace/isaaclab/source/isaaclab_assets/data/checkpoints/factory/{{ teacher_checkpoint }}"
+          if [ ! -f "${checkpoint}" ]; then
+            echo "Teacher checkpoint not found in the image: ${checkpoint}" >&2
+            exit 1
+          fi
+
+          uv run --no-sync --project /workspace/isaaclab isaaclab train \
+            --rl_library rsl_rl \
+            --task IsaacContrib-Factory-Variant-Depth-Uniform-Franka \
+            --agent rsl_rl_distillation_cfg_entry_point \
+            --checkpoint "${checkpoint}" \
+            --logger wandb \
+            --log_project_name factory-depth-mimic \
+            --num_envs 64 \
+            --max_iterations 100000 \
+            agent.run_name=factory_depth_all_resets_2cam_s64_ep16_uniform_scratch_100k \
+            agent.experiment_name=factory_depth_all_resets \
+            agent.seed=17 \
+            env.seed=17 \
+            agent.num_steps_per_env=64 \
+            agent.algorithm.gradient_length=8 \
+            agent.algorithm.num_learning_epochs=16 \
+            agent.algorithm.learning_rate=3.0e-5 \
+            agent.student.encoder_cfg.wrist_depth_1.pooling=spatial_softmax \
+            agent.student.encoder_cfg.wrist_depth_2.pooling=spatial_softmax \
+            env.actions.gripper_action.control_hz=1.0
+
+default-values:
+  image: nvcr.io/nvidian/octi-isaac-lab:factory-depth-ppo-focused-20260930@sha256:84ea33865b703ef906b0b0e883a76513165716af1601ff3bb6194e56d6495c51
+  teacher_checkpoint: model_45200_gripper_1Hz.pt
