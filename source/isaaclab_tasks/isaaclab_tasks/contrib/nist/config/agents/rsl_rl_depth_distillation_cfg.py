@@ -57,3 +57,17 @@ class FactoryDepthThirdPersonDistillationRunnerCfg(FactoryDepthDistillationRunne
         "teacher": ["policy", "perception"],
     }
     student: SimBaModelCfg = _student_model(include_third_person=True)
+
+
+@configclass
+class FactoryDepthMixedDistillationRunnerCfg(FactoryDepthDistillationRunnerCfg):
+    """Distill from both student and teacher rollout episodes."""
+
+    @configclass
+    class MixedAlgorithmCfg(RslRlDistillationAlgorithmCfg):
+        class_name: str = (
+            "isaaclab_tasks.contrib.nist.config.agents.mixed_rollout_distillation:MixedRolloutDistillation"
+        )
+        teacher_rollout_prob: float = 0.5
+
+    algorithm: MixedAlgorithmCfg = MixedAlgorithmCfg(num_learning_epochs=2, learning_rate=1.0e-4, gradient_length=8)

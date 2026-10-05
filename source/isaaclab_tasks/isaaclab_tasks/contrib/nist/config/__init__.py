@@ -114,6 +114,9 @@ gym.register(
         "rsl_rl_distillation_cfg_entry_point": (
             f"{agents.__name__}.rsl_rl_depth_distillation_cfg:FactoryDepthDistillationRunnerCfg"
         ),
+        "rsl_rl_mixed_distillation_cfg_entry_point": (
+            f"{agents.__name__}.rsl_rl_depth_distillation_cfg:FactoryDepthMixedDistillationRunnerCfg"
+        ),
     },
 )
 

@@ -17,6 +17,7 @@ import numpy as np
 import pytest
 import torch
 import warp as wp
+from rsl_rl.algorithms import Distillation
 from rsl_rl.modules import commit_normalization
 from tensordict import TensorDict
 
@@ -36,6 +37,7 @@ from isaaclab_tasks.contrib.nist.assembly_variants import (
     DEFAULT_ASSEMBLY_VARIANT_NAMES,
     INDUSTREAL_ASSEMBLY_VARIANT_NAMES,
 )
+from isaaclab_tasks.contrib.nist.config.agents.mixed_rollout_distillation import MixedRolloutDistillation
 from isaaclab_tasks.contrib.nist.config.agents.models import (
     DepthEncoder,
     MLPEncoder,
@@ -207,6 +209,22 @@ def test_third_person_reach_insertion_combines_reach_and_precision_resets() -> N
     task = gym.spec("IsaacContrib-Factory-Variant-Depth-ThirdPerson-Reach-Insertion-Franka")
     assert "rsl_rl_distillation_cfg_entry_point" in task.kwargs
 
+
+def test_mixed_distillation_keeps_rollout_source_until_episode_reset(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A completed environment can switch source while an ongoing one keeps its source."""
+    student_actions = torch.tensor([[1.0], [2.0]])
+    teacher_actions = torch.tensor([[3.0], [4.0]])
+    monkeypatch.setattr(Distillation, "act", lambda self, obs: student_actions)
+    monkeypatch.setattr(Distillation, "process_env_step", lambda self, *args: None)
+    algorithm = object.__new__(MixedRolloutDistillation)
+    algorithm.transition = SimpleNamespace(privileged_actions=teacher_actions, actions=None)
+    algorithm.teacher_rollout_prob = 0.0
+    algorithm._teacher_episode_mask = torch.tensor([True, True])
+    extras = {}
+    algorithm.process_env_step(None, None, torch.tensor([[1], [0]]), extras)
+    torch.testing.assert_close(algorithm.act(None), torch.tensor([[1.0], [4.0]]))
+    torch.testing.assert_close(algorithm.transition.privileged_actions, teacher_actions)
+    assert extras["log"]["Mix/teacher_rollout_fraction"] == 1.0
 
 
 def test_factory_depth_ppo_uses_images_only_for_actor() -> None:

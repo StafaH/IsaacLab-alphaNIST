@@ -635,6 +635,12 @@ state and point-cloud observations::
         --rl_library rsl_rl --agent rsl_rl_distillation_cfg_entry_point \
         --checkpoint /path/to/variant_teacher.pt
 
+An experimental runner, ``rsl_rl_mixed_distillation_cfg_entry_point``, assigns
+each environment to teacher-driven or student-driven episodes while retaining
+teacher actions as the distillation target. Configure the teacher episode
+fraction with ``agent.algorithm.teacher_rollout_prob``. This rollout mixture has
+not yet shown a validated task-success benefit.
+
 The insertion task also accepts the default ``rsl_rl`` PPO agent. For a broader
 focused PPO run, use ``IsaacContrib-Factory-Variant-Depth-ThreePhase-Franka``;
 it samples ``grasped_near_goal``, ``start_near_assembled``, and
