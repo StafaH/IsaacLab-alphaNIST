@@ -41,6 +41,9 @@ parser.add_argument("--hybrid_actions", action="store_true", help="Evaluate teac
 parser.add_argument("--no_baselines", action="store_true", help="Skip zero-action and closed-gripper baselines.")
 parser.add_argument("--teacher_only", action="store_true", help="Evaluate only the teacher policy.")
 parser.add_argument("--capture_visibility", action="store_true", help="Count asset pixels in the student wrist views.")
+parser.add_argument(
+    "--trace_visibility", action="store_true", help="Trace target pixels with valid depth for the selected episode."
+)
 parser.add_argument("--trace_peg", action="store_true", help="Save action/pose traces and sampled RGB/depth peg views.")
 parser.add_argument("--third_person", action="store_true", help="Use the depth task with an external camera.")
 parser.add_argument(
@@ -193,6 +196,83 @@ def _visibility_counts(env: ManagerBasedRLEnv, count: int) -> list[dict[str, int
     return counts
 
 
+def _target_instance_ids(env: ManagerBasedRLEnv, env_index: int) -> dict[str, dict[str, int | None]]:
+    """Resolve the selected environment's fixed and held asset instance IDs per camera."""
+    camera_names = (
+        ("wrist_camera_1", "wrist_camera_2", "third_person_camera")
+        if args.third_person
+        else ("wrist_camera_1", "wrist_camera_2")
+    )
+    target_ids = {}
+    for camera_name in camera_names:
+        labels = env.scene.sensors[camera_name].data.info["instance_segmentation"]["idToLabels"]
+        label_to_id = {label: int(instance_id) for instance_id, label in labels.items()}
+        target_ids[camera_name] = {
+            asset_name: label_to_id.get(f"/World/envs/env_{env_index}/{asset_name.title()}Asset")
+            for asset_name in ("fixed", "held")
+        }
+    return target_ids
+
+
+def _target_depth_visibility(env: ManagerBasedRLEnv, env_index: int, target_ids: dict) -> dict[str, int | None]:
+    """Count visible asset pixels and those with valid student depth at 128x128."""
+    counts = {}
+    for camera_name, asset_ids in target_ids.items():
+        camera = env.scene.sensors[camera_name]
+        segmentation = camera.data.output["instance_segmentation"]
+        depth = camera.data.output["depth"]
+        if not isinstance(segmentation, torch.Tensor):
+            segmentation = segmentation.torch
+        if not isinstance(depth, torch.Tensor):
+            depth = depth.torch
+        segmentation = F.interpolate(
+            segmentation[env_index : env_index + 1, ..., 0][:, None].float(),
+            size=(128, 128),
+            mode="nearest",
+        )[0, 0].to(torch.int64)
+        valid_depth = torch.isfinite(depth[env_index, ..., 0])
+        valid_depth &= depth[env_index, ..., 0] >= 0.05
+        valid_depth &= depth[env_index, ..., 0] <= 2.0
+        valid_depth = F.interpolate(valid_depth[None, None].float(), size=(128, 128), mode="nearest")[0, 0] > 0.5
+        for asset_name, instance_id in asset_ids.items():
+            prefix = f"{camera_name}_{asset_name}asset"
+            if instance_id is None:
+                counts[f"{prefix}_pixels_128"] = None
+                counts[f"{prefix}_valid_depth_pixels_128"] = None
+                continue
+            asset_mask = segmentation == instance_id
+            counts[f"{prefix}_pixels_128"] = int(asset_mask.sum())
+            counts[f"{prefix}_valid_depth_pixels_128"] = int((asset_mask & valid_depth).sum())
+    return counts
+
+
+def _prepare_visibility_trace(env: ManagerBasedRLEnv, video_env: int | None) -> dict | None:
+    if not args.trace_visibility:
+        return None
+    if video_env is None:
+        raise ValueError("No selected environment is available for the visibility trace.")
+    return _target_instance_ids(env, video_env)
+
+
+def _append_visibility_trace(
+    trace: list[dict], env, active, video_env, labels, controller, step, progress, lift_m, target_ids
+) -> None:
+    if target_ids is None or not bool(active[video_env]):
+        return
+    trace.append(
+        {
+            **labels[video_env],
+            "controller": controller,
+            "step": step,
+            "xy_error_m": float(progress.xy_distance[video_env]),
+            "orientation_error_rad": float(progress.euler_xy_diff[video_env]),
+            "z_error_m": float(progress.z_distance[video_env]),
+            "held_lift_from_start_m": float(lift_m[video_env]),
+            **_target_depth_visibility(env, video_env, target_ids),
+        }
+    )
+
+
 def _save_peg_views(env, observations, name: str, label: dict, env_index: int, step: int) -> None:
     """Save RGB, raw depth, and student depth for a selected peg episode."""
     root = Path(args.output_dir).resolve() / "peg_frames" / name / f"{label['variant']}_{label['sample_index']}"
@@ -334,6 +414,8 @@ def _run_controller(env, wrapped, name, policy, teacher_policy, states, labels, 
             codec="libx264",
         )
         print(f"[VIDEO] Recording {video_path}", flush=True)
+    target_ids = _prepare_visibility_trace(env, video_env)
+    visibility_trace = []
     arm_mask = torch.ones(env.action_manager.total_action_dim, dtype=torch.bool, device=env.device)
     arm_mask[gripper_index] = False
     trace = []
@@ -358,6 +440,9 @@ def _run_controller(env, wrapped, name, policy, teacher_policy, states, labels, 
                 held_asset_root_pos_w = held_asset_root_pos_w.torch
             lift_m = held_asset_root_pos_w[:count, 2] - held_asset_start_z
             contact_force = _assembly_contact_force(env)
+            _append_visibility_trace(
+                visibility_trace, env, active, video_env, labels, name, step, progress, lift_m, target_ids
+            )
             if video_writer is not None and active[video_env]:
                 video_writer.append_data(_video_frame(env, video_env, labels[video_env], step, progress))
             if args.trace_peg:
@@ -440,6 +525,16 @@ def _run_controller(env, wrapped, name, policy, teacher_policy, states, labels, 
             writer = csv.DictWriter(stream, fieldnames=list(trace[0]))
             writer.writeheader()
             writer.writerows(trace)
+    if visibility_trace:
+        visibility_path = (
+            Path(args.output_dir).resolve()
+            / f"visibility_{labels[0]['reset_strategy']}_{name}_{args.video_variant}_{args.video_sample_index}.csv"
+        )
+        with visibility_path.open("w", newline="") as stream:
+            writer = csv.DictWriter(stream, fieldnames=list(visibility_trace[0]))
+            writer.writeheader()
+            writer.writerows(visibility_trace)
+        print(f"[VISIBILITY] Saved {visibility_path}", flush=True)
     return rows
 
 
@@ -483,6 +578,8 @@ def _validate_inputs() -> tuple[list[str], list[str], Path, Path | None]:
         raise ValueError("video_fps must be positive and video_sample_index must be non-negative.")
     if args.record_videos and not args.third_person:
         raise ValueError("record_videos requires --third_person so each video includes all three camera views.")
+    if args.trace_visibility and (not args.capture_visibility or not args.third_person):
+        raise ValueError("trace_visibility requires --capture_visibility and --third_person.")
     if args.teacher_only and args.student_checkpoint:
         raise ValueError("teacher_only cannot be combined with student_checkpoint.")
     if args.policy_oracle and args.full_oracle:
@@ -678,6 +775,7 @@ def _write_run_config(output_dir, variants, reset_strategies, bank_dir, max_step
         "no_baselines": args.no_baselines,
         "teacher_only": args.teacher_only,
         "capture_visibility": args.capture_visibility,
+        "trace_visibility": args.trace_visibility,
         "trace_peg": args.trace_peg,
         "record_videos": args.record_videos,
         "video_variant": args.video_variant,
