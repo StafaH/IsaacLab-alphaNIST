@@ -55,6 +55,18 @@ parser.add_argument(
     action="store_true",
     help="Evaluate the depth student on teacher-visited observations without applying its actions.",
 )
+parser.add_argument(
+    "--camera_search", action="store_true", help="Replay captured scenes to screen external camera views."
+)
+parser.add_argument(
+    "--mirror_baseline",
+    action="store_true",
+    help="Show both wrists and baseline/mirrored external views in camera replay.",
+)
+parser.add_argument("--camera_comparison_dir", help="Render selected-view videos from an existing camera-search run.")
+parser.add_argument("--save_scene_snapshots", action="store_true", help="Save full physical scenes for camera replay.")
+parser.add_argument("--snapshot_interval", type=int, default=25, help="Capture every N control steps, before actions.")
+parser.add_argument("--camera_search_rounds", type=int, choices=(1, 2, 3), default=3)
 parser.add_argument("--trace_peg", action="store_true", help="Save action/pose traces and sampled RGB/depth peg views.")
 parser.add_argument("--third_person", action="store_true", help="Use the depth task with an external camera.")
 parser.add_argument(
@@ -414,6 +426,24 @@ def _assembly_contact_force(env) -> torch.Tensor:
     return torch.linalg.norm(forces, dim=-1).flatten(start_dim=1).amax(dim=1)
 
 
+def _capture_scene_snapshot(env, active, scene_assets, labels, name, step):
+    if not (args.save_scene_snapshots or args.camera_search) or step % args.snapshot_interval:
+        return []
+    ids = active.nonzero(as_tuple=True)[0]
+    snapshot = {
+        "states": reset_state.get_reset_state(env, ids, scene_assets, is_relative=True).cpu(),
+        "labels": [{**labels[i], "controller": name, "step": step, "source_env_index": i} for i in ids.tolist()],
+    }
+    if args.camera_search:
+        from factory_camera_search import camera_pixel_counts
+
+        snapshot["camera_counts"] = {
+            camera_name: torch.from_numpy(camera_pixel_counts(env.scene.sensors[camera_name], env.num_envs))[ids.cpu()]
+            for camera_name in ("wrist_camera_1", "wrist_camera_2", "third_person_camera")
+        }
+    return [snapshot]
+
+
 def _run_controller(
     env, wrapped, name, policy, teacher_policy, states, labels, max_steps, gripper_index, counterfactual_policy=None
 ):
@@ -491,10 +521,13 @@ def _run_controller(
     visibility_traces = {env_index: [] for env_index in target_ids or {}}
     arm_mask = torch.ones(env.action_manager.total_action_dim, dtype=torch.bool, device=env.device)
     arm_mask[gripper_index] = False
+    snapshots = []
+    scene_assets = list(env.scene.articulations) + list(env.scene.rigid_objects)
     trace = []
     frame_steps = {1, 10, 25, 50, 75, 100, 150, 250, 350}
     try:
         for step in range(1, max_steps + 1):
+            snapshots.extend(_capture_scene_snapshot(env, active, scene_assets, labels, name, step - 1))
             observations = wrapped.get_observations()
             if policy is None:
                 actions = torch.zeros((env.num_envs, env.action_manager.total_action_dim), device=env.device)
@@ -609,6 +642,13 @@ def _run_controller(
             writer = csv.DictWriter(stream, fieldnames=list(trace[0]))
             writer.writeheader()
             writer.writerows(trace)
+    if snapshots:
+        directory = Path(args.output_dir).resolve() / "scene_snapshots"
+        directory.mkdir(exist_ok=True)
+        torch.save(
+            {"format_version": 1, "assets": scene_assets, "snapshots": snapshots},
+            directory / f"{labels[0]['reset_strategy']}_{name}.pt",
+        )
     _save_visibility_traces(Path(args.output_dir).resolve(), name, labels, visibility_traces)
     return rows
 
@@ -657,6 +697,16 @@ def _validate_inputs() -> tuple[list[str], list[str], Path, Path | None]:
         raise ValueError("trace_visibility requires --capture_visibility and --third_person.")
     if args.trace_counterfactual_actions and (not args.trace_visibility or not args.student_checkpoint):
         raise ValueError("trace_counterfactual_actions requires trace_visibility and a student_checkpoint.")
+    if args.mirror_baseline and not args.camera_comparison_dir:
+        raise ValueError("mirror_baseline requires --camera_comparison_dir.")
+    if args.camera_comparison_dir and not args.third_person:
+        raise ValueError("camera_comparison_dir requires --third_person.")
+    if args.snapshot_interval < 1:
+        raise ValueError("snapshot_interval must be positive.")
+    if args.camera_search and args.image_resolution != 128:
+        raise ValueError("camera_search currently scores the 128x128 policy setup only.")
+    if args.camera_search and not args.third_person:
+        raise ValueError("camera_search requires --third_person.")
     if args.visibility_trace_samples < 1:
         raise ValueError("visibility_trace_samples must be positive.")
     if args.teacher_only and args.student_checkpoint:
@@ -669,6 +719,12 @@ def _validate_inputs() -> tuple[list[str], list[str], Path, Path | None]:
         raise ValueError("image_resolution must be in [1, 512].")
     output_dir = Path(args.output_dir).resolve()
     output_dir.mkdir(parents=True, exist_ok=True)
+    if (args.save_scene_snapshots or args.camera_search) and any((output_dir / "scene_snapshots").glob("*.pt")):
+        raise ValueError(
+            "Choose a fresh output_dir for scene capture to avoid mixing trajectories from different runs."
+        )
+    if args.camera_search and args.samples_per_variant < 2:
+        raise ValueError("camera_search requires at least two samples per variant for the held-out split.")
     reset_strategies = args.reset_strategy or (
         ["grasped_near_goal"] if args.focused_insertion else ["start_near_assembled"]
     )
@@ -734,7 +790,7 @@ def _configure_environment(variants: list[str], reset_strategies: list[str]):
                 args.image_resolution,
             )
     _scale_reset_randomization(cfg, args.randomization_scale)
-    if args.capture_visibility:
+    if args.capture_visibility or args.camera_search or args.camera_comparison_dir:
         cfg.scene.fixed_asset.spawn.semantic_tags = [("class", "fixed_asset")]
         cfg.scene.held_asset.spawn.semantic_tags = [("class", "held_asset")]
         camera_names = (
@@ -746,7 +802,7 @@ def _configure_environment(variants: list[str], reset_strategies: list[str]):
             camera_cfg = getattr(cfg.scene, camera_name)
             camera_cfg.data_types.append("instance_segmentation")
             camera_cfg.renderer_cfg.colorize_instance_segmentation = False
-    if args.trace_peg or args.record_videos:
+    if args.trace_peg or args.record_videos or args.camera_comparison_dir:
         camera_names = (
             ("wrist_camera_1", "wrist_camera_2", "third_person_camera")
             if args.third_person
@@ -869,6 +925,10 @@ def _write_run_config(output_dir, variants, reset_strategies, bank_dir, max_step
         "trace_visibility": args.trace_visibility,
         "visibility_trace_samples": args.visibility_trace_samples,
         "trace_counterfactual_actions": args.trace_counterfactual_actions,
+        "save_scene_snapshots": args.save_scene_snapshots or args.camera_search,
+        "snapshot_interval": args.snapshot_interval,
+        "camera_search": args.camera_search,
+        "camera_search_rounds": args.camera_search_rounds,
         "trace_peg": args.trace_peg,
         "record_videos": args.record_videos,
         "video_variant": args.video_variant,
@@ -890,11 +950,28 @@ def main() -> None:
     with launch_simulation(cfg, args):
         env = ManagerBasedRLEnv(cfg=cfg)
         try:
+            if args.camera_comparison_dir:
+                from factory_camera_search import record_view_comparisons
+
+                env.reset()
+                record_view_comparisons(
+                    env,
+                    Path(args.camera_comparison_dir),
+                    sample_index=args.video_sample_index,
+                    mirror_baseline=args.mirror_baseline,
+                )
+                return
             wrapped = RslRlVecEnvWrapper(env, clip_actions=teacher_cfg.clip_actions)
             gripper_index, teacher_policy, controllers = _load_controllers(env, wrapped, student_cfg, teacher_cfg)
             _evaluate_reset_strategies(
                 env, wrapped, controllers, teacher_policy, gripper_index, reset_strategies, bank_dir
             )
+            if args.camera_search:
+                from factory_camera_search import search_views
+
+                search_views(
+                    env, output_dir / "scene_snapshots", output_dir / "camera_search", rounds=args.camera_search_rounds
+                )
         finally:
             env.close()
     _write_run_config(output_dir, variants, reset_strategies, bank_dir, max_steps, cfg)
