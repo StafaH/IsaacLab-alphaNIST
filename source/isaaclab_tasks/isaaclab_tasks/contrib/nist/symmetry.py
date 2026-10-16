@@ -1,0 +1,86 @@
+# Copyright (c) 2026, The Isaac Lab Project Developers (https://github.com/isaac-sim/IsaacLab/blob/main/CONTRIBUTORS.md).
+# All rights reserved.
+#
+# SPDX-License-Identifier: BSD-3-Clause
+
+"""Finite held-object symmetries for the experimental Factory teacher.
+
+Transforms act about the object center, in authored object coordinates. Unknown
+assets retain the identity symmetry and authored origin; they are never flipped.
+"""
+
+import math
+from dataclasses import dataclass
+
+import torch
+
+
+@dataclass(frozen=True)
+class FactorySymmetry:
+    """Held-object symmetry metadata; center is in local coordinates [m]."""
+
+    center: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    axial_order: int = 1
+    reversible: bool = False
+
+
+def factory_symmetry(name: str, rod_axial_samples: int = 8) -> FactorySymmetry:
+    """Get nominal NIST symmetries; rods approximate continuous axial symmetry."""
+    if not isinstance(rod_axial_samples, int) or rod_axial_samples < 1:
+        raise ValueError("rod_axial_samples must be positive.")
+    if name in {f"rod_insert_{size}mm" for size in (4, 8, 12, 16)}:
+        return FactorySymmetry((0.0, 0.0, 0.025), rod_axial_samples, True)
+    if name in {f"peg_insert_{size}mm" for size in (4, 8, 12, 16)}:
+        return FactorySymmetry((0.0, 0.0, 0.025), 4 if name == "peg_insert_4mm" else 2, True)
+    return FactorySymmetry()
+
+
+def symmetry_rotations(spec: FactorySymmetry, device: str | torch.device = "cpu") -> torch.Tensor:
+    """Return proper local rotations, shape (G, 3, 3), including identity first."""
+    if not isinstance(spec.axial_order, int) or spec.axial_order < 1:
+        raise ValueError("axial_order must be positive.")
+    angle = torch.arange(spec.axial_order, device=device) * (2.0 * math.pi / spec.axial_order)
+    c, s = angle.cos(), angle.sin()
+    rotations = torch.eye(3, device=device).repeat(spec.axial_order, 1, 1)
+    rotations[:, 0, 0] = c
+    rotations[:, 0, 1] = -s
+    rotations[:, 1, 0] = s
+    rotations[:, 1, 1] = c
+    if spec.reversible:
+        flip = torch.diag(rotations.new_tensor([1.0, -1.0, -1.0]))
+        rotations = torch.cat((rotations, rotations @ flip))
+    return rotations
+
+
+def symmetry_complete_points(points: torch.Tensor, spec: FactorySymmetry) -> torch.Tensor:
+    """Complete seed orbits at a fixed point budget; input/output shape (N, 3), in [m].
+
+    Uses N/G input seeds. The caller must not truncate or individually subsample
+    the returned orbits. Exact invariance is only promised for the finite group.
+    """
+    rotations = symmetry_rotations(spec, points.device).to(points.dtype)
+    count = len(rotations)
+    if len(points) % count:
+        raise ValueError(f"Point budget {len(points)} must be divisible by symmetry order {count}.")
+    center = points.new_tensor(spec.center)
+    seeds = points[: len(points) // count] - center
+    return (torch.einsum("gij,nj->gni", rotations, seeds) + center).reshape_as(points)
+
+
+def symmetry_pose_candidates(
+    position: torch.Tensor,
+    rotation: torch.Tensor,
+    centers: torch.Tensor,
+    symmetries: torch.Tensor,
+    mask: torch.Tensor,
+) -> torch.Tensor:
+    """Encode center displacement [m], two rotation columns, and validity, shape (N, G, 10).
+
+    Position and rotation express the authored held frame in the fixed target
+    frame. Centers and right-acting symmetries are in held-object coordinates.
+    Padding has identity rotations and mask zero; downstream pooling must mask it.
+    """
+    center = position + (rotation @ centers.unsqueeze(-1)).squeeze(-1)
+    candidates = rotation[:, None] @ symmetries
+    six_d = candidates[..., :2].transpose(-1, -2).reshape(*candidates.shape[:-2], 6)
+    return torch.cat((center[:, None].expand(-1, candidates.shape[1], -1), six_d, mask[..., None]), -1)

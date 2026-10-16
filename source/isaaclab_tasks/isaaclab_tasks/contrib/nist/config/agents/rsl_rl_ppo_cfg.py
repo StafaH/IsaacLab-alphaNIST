@@ -91,3 +91,18 @@ class FactoryVariantPPORunnerCfg(FactoryPPORunnerCfg):
             )
         },
     )
+
+
+@configclass
+class FactorySymmetryPPORunnerCfg(FactoryVariantPPORunnerCfg):
+    """New-checkpoint-only teacher with set geometry and symmetry-aware pose encoders."""
+
+    obs_groups = {"actor": ["policy", "perception", "alignment"], "critic": ["policy", "perception", "alignment"]}
+
+    def __post_init__(self) -> None:
+        for model in (self.actor, self.critic):
+            model.encoder_normalization = False
+            model.encoder_cfg = {
+                "perception": SimBaModelCfg.PointSetEncoderCfg(),
+                "alignment": SimBaModelCfg.SymmetryPoseEncoderCfg(),
+            }

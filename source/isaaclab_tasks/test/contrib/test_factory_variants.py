@@ -1363,3 +1363,161 @@ def test_accumulator_exposes_only_the_requested_metric_schema() -> None:
     source = inspect.getsource(variant_reset_accumulator.__call__)
     metrics = set(re.findall(r"Metrics/[A-Za-z_/]+", source))
     assert metrics == {"Metrics/ResetSuccessRate", "Metrics/ResetProbs", "Metrics/success_rate"}
+
+
+@pytest.mark.parametrize(
+    "name,order",
+    [
+        ("rod_insert_12mm", 16),
+        ("rod_insert_16mm", 16),
+        ("peg_insert_4mm", 8),
+        ("peg_insert_8mm", 4),
+        ("peg_insert_12mm", 4),
+        ("peg_insert_16mm", 4),
+        ("usba", 1),
+    ],
+)
+def test_factory_symmetry_groups_preserve_pose_and_point_features(name: str, order: int) -> None:
+    """Equivalent authored frames must preserve both teacher branches together."""
+    from isaaclab_tasks.contrib.nist.config.agents.models import PointSetEncoder, SymmetryPoseEncoder
+    from isaaclab_tasks.contrib.nist.symmetry import (
+        factory_symmetry,
+        symmetry_complete_points,
+        symmetry_pose_candidates,
+        symmetry_rotations,
+    )
+
+    torch.manual_seed(42)
+    spec = factory_symmetry(name)
+    group = symmetry_rotations(spec)
+    assert len(group) == order
+    torch.testing.assert_close(torch.det(group), torch.ones(order))
+    samples = torch.randn(256, 3) * 0.02
+    points = symmetry_complete_points(samples, spec)
+    center = torch.tensor(spec.center)
+    position = torch.tensor([[0.3, -0.1, 0.2]])
+    rotation = math_utils.matrix_from_quat(
+        math_utils.quat_from_euler_xyz(torch.tensor([0.7]), torch.tensor([-0.2]), torch.tensor([0.5]))
+    )
+    pose_encoder = SymmetryPoseEncoder((5, order, 10), 8)
+    point_encoder = PointSetEncoder((768, 3), 8)
+    others = torch.randn(1, 256, 3)
+
+    def encode(p, r):
+        candidates = symmetry_pose_candidates(p, r, center[None], group[None], torch.ones(1, order))
+        cloud = points @ r[0].T + p
+        observation = torch.cat((others, cloud[None], others), dim=1)
+        return pose_encoder(candidates[:, None].expand(-1, 5, -1, -1)), point_encoder(observation)
+
+    expected = encode(position, rotation)
+    for transform in group:
+        new_rotation = rotation @ transform
+        new_position = position + (rotation @ (center - transform @ center)[None, :, None]).squeeze(-1)
+        actual = encode(new_position, new_rotation)
+        for a, b in zip(actual, expected, strict=True):
+            torch.testing.assert_close(a, b, atol=2e-6, rtol=1e-5)
+        transformed = (points - center) @ transform.T + center
+        assert (
+            torch.cdist(points[None], transformed[None], compute_mode="donot_use_mm_for_euclid_dist").amin(-1).max()
+            < 1e-6
+        )
+
+
+def test_factory_symmetry_encoders_ignore_order_and_padding_but_keep_geometry() -> None:
+    """Permutation/padding are irrelevant; a non-square peg quarter-turn is not."""
+    from isaaclab_tasks.contrib.nist.config.agents.models import PointSetEncoder, SymmetryPoseEncoder
+    from isaaclab_tasks.contrib.nist.symmetry import factory_symmetry, symmetry_pose_candidates, symmetry_rotations
+
+    torch.manual_seed(7)
+    point_encoder = PointSetEncoder((768, 3), 8)
+    points = torch.randn(2, 768, 3)
+    shuffled = torch.cat([block[:, torch.randperm(256)] for block in points.split(256, dim=1)], dim=1)
+    torch.testing.assert_close(point_encoder(points), point_encoder(shuffled))
+    group = symmetry_rotations(factory_symmetry("peg_insert_12mm"))
+    rotations = torch.eye(3).repeat(1, 16, 1, 1)
+    rotations[:, : len(group)] = group
+    mask = torch.zeros(1, 16)
+    mask[:, : len(group)] = 1
+    candidates = symmetry_pose_candidates(torch.zeros(1, 3), torch.eye(3)[None], torch.zeros(1, 3), rotations, mask)
+    encoder = SymmetryPoseEncoder((16, 10), 8)
+    expected = encoder(candidates)
+    changed = candidates.clone()
+    changed[:, len(group) :, :9] = 100 * torch.randn_like(changed[:, len(group) :, :9])
+    torch.testing.assert_close(encoder(changed[:, torch.randperm(16)]), expected)
+    quarter_turn = torch.tensor([[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]])
+    turned = symmetry_pose_candidates(torch.zeros(1, 3), quarter_turn[None], torch.zeros(1, 3), rotations, mask)
+    assert not torch.allclose(encoder(turned), expected, atol=1e-5)
+    encoder(candidates).square().sum().backward()
+    assert all(p.grad is not None and torch.isfinite(p.grad).all() for p in encoder.parameters())
+
+
+def test_factory_symmetry_configuration_is_opt_in_and_uses_one_group_order() -> None:
+    from isaaclab_tasks.contrib.nist.config.agents.rsl_rl_ppo_cfg import FactorySymmetryPPORunnerCfg
+    from isaaclab_tasks.contrib.nist.factory_symmetry_env_cfg import FactorySymmetryEnvCfg
+    from isaaclab_tasks.contrib.nist.symmetry import factory_symmetry, symmetry_complete_points
+
+    original = FactoryVariantEnvCfg()
+    cfg = FactorySymmetryEnvCfg(rod_axial_samples=16)
+    assert original.observations.policy.held_asset_in_fixed_asset_frame is not None
+    assert original.observations.perception.scene_point_cloud.params["flatten"]
+    assert cfg.observations.policy.held_asset_in_fixed_asset_frame is None
+    assert cfg.observations.alignment.pose.params["rod_axial_samples"] == 16
+    assert cfg.observations.perception.scene_point_cloud.params["held_symmetry_axial_samples"] == 16
+    assert not cfg.observations.perception.scene_point_cloud.params["flatten"]
+    runner = FactorySymmetryPPORunnerCfg()
+    assert not runner.actor.encoder_normalization
+    assert set(runner.actor.encoder_cfg) == {"perception", "alignment"}
+    with pytest.raises(ValueError, match="divisible"):
+        symmetry_complete_points(torch.zeros(255, 3), factory_symmetry("rod_insert_12mm"))
+
+
+def test_factory_symmetry_teacher_preserves_actions_under_group_transform() -> None:
+    """Both input branches and five-frame histories must agree through the policy head."""
+    from isaaclab_tasks.contrib.nist.config.agents.models import PointSetEncoder, SymmetryPoseEncoder
+    from isaaclab_tasks.contrib.nist.symmetry import (
+        factory_symmetry,
+        symmetry_complete_points,
+        symmetry_pose_candidates,
+        symmetry_rotations,
+    )
+
+    torch.manual_seed(12)
+    spec = factory_symmetry("rod_insert_12mm")
+    group = symmetry_rotations(spec)
+    center = torch.tensor(spec.center)
+    raw = torch.randn(256, 3) * 0.02
+    local = symmetry_complete_points(raw, spec)
+    transform = group[-1]
+    rotation = torch.stack([torch.eye(3), transform])
+    position = center - (rotation @ center[:, None]).squeeze(-1)
+    candidates = symmetry_pose_candidates(
+        position, rotation, center.expand(2, -1), group.expand(2, -1, -1, -1), torch.ones(2, len(group))
+    )
+    cloud = local[None] @ rotation.transpose(-1, -2) + position[:, None]
+    fixed_robot = torch.randn(1, 256, 3).expand(2, -1, -1)
+    obs = TensorDict(
+        {
+            "policy": torch.zeros(2, 115),
+            "perception": torch.cat([fixed_robot, cloud, fixed_robot], dim=1),
+            "alignment": candidates[:, None].expand(-1, 5, -1, -1),
+        },
+        batch_size=[2],
+    )
+    model = SimBaModel(
+        obs,
+        {"actor": list(obs.keys())},
+        "actor",
+        8,
+        hidden_dim=16,
+        obs_normalization=True,
+        encoder_cfg={
+            "perception": {"class_name": PointSetEncoder, "output_dim": 8},
+            "alignment": {"class_name": SymmetryPoseEncoder, "output_dim": 8},
+        },
+    )
+    model.update_normalization(obs)
+    output = model(obs)
+    torch.testing.assert_close(output[0], output[1], atol=2e-6, rtol=1e-5)
+    # Negative control: the old permanently sampled cloud is not a symmetry-complete set.
+    transformed_raw = (raw - center) @ transform.T + center
+    assert torch.cdist(raw, transformed_raw, compute_mode="donot_use_mm_for_euclid_dist").amin(-1).max() > 0.001

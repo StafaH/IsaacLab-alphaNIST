@@ -1,0 +1,84 @@
+Experimental symmetry-aware Factory teacher inputs
+=================================================
+
+This opt-in observation experiment uses ``FactorySymmetryEnvCfg`` and
+``FactorySymmetryPPORunnerCfg``. It requires a new teacher checkpoint. Existing
+Factory tasks and checkpoint observation contracts are unchanged. These classes
+are not registered as a new training task yet: reward, success, and reset semantics
+remain those of ``FactoryVariantEnvCfg``. Validate either-end task conditions and
+physical asset symmetry before using these inputs for a new training campaign.
+
+Inputs and encoders
+-------------------
+
+* ``policy`` retains five observations of joint positions, previous actions, and
+  end-effector linear/angular velocity. It removes the quaternion pose term.
+* ``perception`` contains fixed, held, and robot points in that order, shaped
+  ``(768, 3)``. Coordinates remain in the robot-base frame, in meters. A shared
+  pointwise ``3 -> 32 -> 64`` MLP and separate max pooling for the three object
+  roles produce features projected to 128 values. There are no point IDs,
+  per-slot normalizers, independent object scaling, or learned frame alignment.
+* ``alignment`` contains five observations of unordered pose candidates. Each
+  candidate has held-center displacement relative to the fixed target tip [m],
+  two columns of the relative rotation matrix (six values), and a validity mask.
+  The displacement is expressed in the target frame. A shared ``9 -> 64 -> 64``
+  MLP is mean-pooled over valid candidates independently at each history step;
+  the five pooled features are concatenated and projected to 128 values. Raw
+  rotation matrices are never averaged. Zero-mask padding cannot affect pooling.
+
+For the current Franka, default shapes including batch size N are ``(N, 115)``,
+``(N, 768, 3)``, and ``(N, 5, 16, 10)`` respectively. The actor and critic each
+have their own encoders. Encoder-input normalization must remain disabled;
+normalization of the passthrough robot-state group remains enabled.
+
+One symmetry definition for both branches
+----------------------------------------
+
+``factory_symmetry`` supplies the held-object center and local finite rotation
+set. Rotations act about that center, not the authored root at an endpoint.
+The point sampler uses complete orbits of seed points, while the pose observation
+right-multiplies relative rotations by precisely the same group.
+
+* NIST rods: K axial rotations and their end-for-end counterparts, 2K candidates.
+* NIST peg 4: four axial orientations with end reversal, eight candidates.
+* NIST pegs 8/12/16: two axial orientations with end reversal, four candidates.
+* Other assets, including IndustReal variants: identity only. Their authored
+  origin is retained until centered geometry and symmetries are explicitly
+  validated. No symmetry is inferred from an asset's name or silhouette.
+
+Set ``FactorySymmetryEnvCfg(rod_axial_samples=16)`` to configure both observation
+branches together. The default is K=8. Each held cloud retains 256 points:
+16 seeds times 16 group elements at K=8, or eight seeds times 32 elements at K=16.
+The point budget must be divisible by every active group order. Never truncate
+or individually subsample completed orbits. Fixed and robot clouds are unchanged.
+The preparation happens once, before rollout; subsequent steps only transform
+points as in the original scene-cloud implementation.
+
+This provides finite-group invariance up to floating-point error, including
+end reversal. Arbitrary rod axial rotations remain an approximation. There is
+no angle quantization or dynamically selected endpoint. The target socket frame
+is retained; this experiment does not quotient socket-frame symmetries.
+
+Nominal cylinder/prism symmetry is not proof of exact collision or dynamical
+symmetry. Measured mesh imperfections, mass distribution, socket clearance,
+threading, keys, and asymmetric ends require physical validation. This module
+changes observations only; it does not alter or repair asset geometry.
+
+Validation
+----------
+
+Run the narrow unit and integration-contract tests with::
+
+    uv run python -m pytest source/isaaclab_tasks/test/contrib/test_factory_variants.py -k factory_symmetry
+
+Tests cover finite-group point/pose/action invariance, five-step history,
+point permutation, masked padding, preservation of non-square peg quarter-turn
+information, unknown-asset identity behavior, and invalid point budgets. The
+old permanently sampled cloud is included as a negative control.
+
+Before training, also run a simulator reset/step and short PPO update check,
+measure arbitrary-angle feature drift for K=8 and K=16, and benchmark forward,
+backward, and activation memory at the intended minibatch size. Repeat the angle
+sweep on trained actions and values: small untrained feature drift does not
+establish learned-policy robustness. Point-set encoders have fewer parameters
+but can have substantially larger activation memory than the flattened MLP.

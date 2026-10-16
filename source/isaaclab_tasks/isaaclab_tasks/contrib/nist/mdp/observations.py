@@ -15,6 +15,8 @@ import warp as wp
 from isaaclab.managers import ManagerTermBase, SceneEntityCfg
 from isaaclab.sim.utils import resolve_matching_prims_from_source
 
+from ..assembly_variants import ASSEMBLY_VARIANT_NAMES
+from ..symmetry import factory_symmetry, symmetry_complete_points
 from ..utils.pose_offset import Offset
 from .assembly_variants import assembly_variant_context
 
@@ -222,6 +224,14 @@ class scene_point_cloud_b(ManagerTermBase):
 
         fixed_points = _sample_variant_points(env, fixed_asset, point_counts[0])
         held_points = _sample_variant_points(env, held_asset, point_counts[1])
+        axial_samples = cfg.params.get("held_symmetry_axial_samples")
+        if axial_samples is not None:
+            held_points = torch.stack(
+                [
+                    symmetry_complete_points(points, factory_symmetry(name, axial_samples))
+                    for name, points in zip(ASSEMBLY_VARIANT_NAMES, held_points, strict=True)
+                ]
+            )
         robot_points, robot_body_ids = _sample_articulation_points(env, robot_asset, robot_asset_cfg, point_counts[2])
         self._kernel_inputs = (
             wp.from_torch(fixed_points, dtype=wp.vec3f),
@@ -251,8 +261,14 @@ class scene_point_cloud_b(ManagerTermBase):
         held_num_points: int = 256,
         robot_num_points: int = 256,
         flatten: bool = True,
+        held_symmetry_axial_samples: int | None = None,
     ) -> torch.Tensor:
-        """Return ordered surface points [m], with fixed, held, then robot points."""
+        """Return surface points [m], with fixed, held, then robot groups.
+
+        ``held_symmetry_axial_samples`` opts into finite-group held sampling at
+        initialization. None preserves original sampling; rods use 2K elements.
+        The selected encoder must ignore order within each group.
+        """
         wp.launch(
             _scene_point_cloud_in_root_frame,
             dim=(self.num_envs, fixed_num_points + held_num_points + robot_num_points),

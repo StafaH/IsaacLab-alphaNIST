@@ -42,6 +42,17 @@ class SimBaModelCfg:
         last_activation: str | None = None
 
     @configclass
+    class PointSetEncoderCfg(EncoderCfg):
+        class_name: str = "isaaclab_tasks.contrib.nist.config.agents.models:PointSetEncoder"
+        output_dim: int = 128
+        point_counts: tuple[int, int, int] = (256, 256, 256)
+
+    @configclass
+    class SymmetryPoseEncoderCfg(EncoderCfg):
+        class_name: str = "isaaclab_tasks.contrib.nist.config.agents.models:SymmetryPoseEncoder"
+        output_dim: int = 128
+
+    @configclass
     class DepthEncoderCfg(EncoderCfg):
         class_name: str = "isaaclab_tasks.contrib.nist.config.agents.models:DepthEncoder"
         output_dim: int = 128
@@ -79,6 +90,49 @@ class MLPEncoder(nn.Module):
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         return self.mlp(x.flatten(start_dim=-self.feature_rank))
+
+
+class PointSetEncoder(nn.Module):
+    """Encode fixed/held/robot point sets without point identities.
+
+    Coordinates stay in the robot base frame [m]. No per-slot normalization,
+    independent centering, or learned alignment is applied.
+    """
+
+    def __init__(
+        self, input_shape: tuple[int, ...], output_dim: int = 128, point_counts: tuple[int, int, int] = (256, 256, 256)
+    ) -> None:
+        super().__init__()
+        if len(point_counts) != 3 or tuple(input_shape) != (sum(point_counts), 3) or min(point_counts) < 1:
+            raise ValueError("PointSetEncoder expects (sum(point_counts), 3) and positive counts.")
+        self.output_dim = output_dim
+        self.point_counts = point_counts
+        self.points = nn.Sequential(nn.Linear(3, 32), nn.ELU(), nn.Linear(32, 64), nn.ELU())
+        self.projection = nn.Linear(3 * 64, output_dim)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        features = self.points(x)
+        groups = features.split(self.point_counts, dim=-2)
+        return self.projection(torch.cat([group.amax(dim=-2) for group in groups], dim=-1))
+
+
+class SymmetryPoseEncoder(nn.Module):
+    """Encode masked unordered pose candidates independently at each history step."""
+
+    def __init__(self, input_shape: tuple[int, ...], output_dim: int = 128) -> None:
+        super().__init__()
+        if len(input_shape) < 2 or input_shape[-1] != 10:
+            raise ValueError("SymmetryPoseEncoder expects (..., candidates, 10).")
+        self.output_dim = output_dim
+        self.feature_rank = len(input_shape)
+        self.candidates = nn.Sequential(nn.Linear(9, 64), nn.ELU(), nn.Linear(64, 64), nn.ELU())
+        self.projection = nn.Linear(math.prod(input_shape[:-2]) * 64, output_dim)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        mask = x[..., 9:10]
+        features = self.candidates(x[..., :9])
+        pooled = (features * mask).sum(dim=-2) / mask.sum(dim=-2).clamp_min(1.0)
+        return self.projection(pooled.flatten(start_dim=x.ndim - self.feature_rank))
 
 
 class SpatialSoftmax2d(nn.Module):
