@@ -3,7 +3,7 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Opt-in symmetry-aware relative pose observations."""
+"""Opt-in symmetry-aware relative pose observations and insertion conditions."""
 
 from __future__ import annotations
 
@@ -12,15 +12,16 @@ from typing import TYPE_CHECKING
 import torch
 
 import isaaclab.utils.math as math_utils
-from isaaclab.managers import ObservationTermCfg, SceneEntityCfg
+from isaaclab.managers import ObservationTermCfg, SceneEntityCfg, TerminationTermCfg
 
 from ..assembly_variants import ASSEMBLY_VARIANT_NAMES
-from ..symmetry import factory_symmetry, symmetry_pose_candidates, symmetry_rotations
+from ..symmetry import factory_symmetry, symmetry_insertion_errors, symmetry_pose_candidates, symmetry_rotations
 from ..utils.pose_offset import Offset
 from .observations import target_asset_pose_in_root_asset_frame
+from .terminations import variant_progress_context
 
 if TYPE_CHECKING:
-    from isaaclab.envs import ManagerBasedEnv
+    from isaaclab.envs import ManagerBasedEnv, ManagerBasedRLEnv
 
 
 class symmetry_relative_pose(target_asset_pose_in_root_asset_frame):
@@ -60,3 +61,64 @@ class symmetry_relative_pose(target_asset_pose_in_root_asset_frame):
             self.rotations[ids],
             self.mask[ids],
         )
+
+
+class symmetry_progress_context(variant_progress_context):
+    """Recognize equivalent NIST rod/peg insertions; retain other asset semantics."""
+
+    def __init__(self, cfg: TerminationTermCfg, env: ManagerBasedRLEnv) -> None:
+        super().__init__(cfg, env)
+        specs = [factory_symmetry(name, rod_axial_samples=1) for name in ASSEMBLY_VARIANT_NAMES]
+        groups = [symmetry_rotations(spec, env.device) for spec in specs]
+        count = max(map(len, groups))
+        self.centers = torch.tensor([spec.center for spec in specs], device=env.device)
+        self.rotations = torch.eye(3, device=env.device).repeat(len(specs), count, 1, 1)
+        self.mask = torch.zeros((len(specs), count), dtype=torch.bool, device=env.device)
+        for i, group in enumerate(groups):
+            self.rotations[i, : len(group)] = group
+            self.mask[i, : len(group)] = True
+        self.supported = torch.tensor([spec.reversible for spec in specs], device=env.device)
+        self.continuous_axial = torch.tensor(
+            [name.startswith("rod_insert_") and spec.reversible for name, spec in zip(ASSEMBLY_VARIANT_NAMES, specs)],
+            device=env.device,
+        )
+
+    def __call__(
+        self,
+        env: ManagerBasedRLEnv,
+        success_threshold: float,
+        held_asset_cfg: SceneEntityCfg,
+        fixed_asset_cfg: SceneEntityCfg,
+        variant_context: str = "assembly_variants",
+        position_tolerance: float = 0.0025,
+        orientation_tolerance: float = 0.025,
+    ) -> torch.Tensor:
+        """Update shared reward/termination flags with distances [m] and angles [rad]."""
+        super().__call__(env, success_threshold, held_asset_cfg, fixed_asset_cfg, variant_context)
+        ids = self.held_asset.mesh_variant_ids.torch.long()
+        supported = self.supported[ids]
+        # NIST rod/peg held_align is the authored root; other assets retain the parent result.
+        position, quat = math_utils.subtract_frame_transforms(
+            *self.variants.apply("assembled", self.fixed_asset),
+            *self.variants.apply("held_align", self.held_asset),
+        )
+        errors = symmetry_insertion_errors(
+            position,
+            math_utils.matrix_from_quat(quat),
+            self.centers[ids],
+            self.rotations[ids],
+            self.mask[ids],
+            self.continuous_axial[ids],
+            position_tolerance,
+            orientation_tolerance,
+            success_threshold,
+        )
+        self.xy_distance[supported] = errors[supported, 0]
+        self.z_distance[supported] = errors[supported, 1]
+        # Keep the existing diagnostic field name; its value is now the symmetry-aware angle.
+        self.euler_xy_diff[supported] = errors[supported, 2]
+        self.position_centered[supported] = errors[supported, 0] < position_tolerance
+        self.z_distance_reached[supported] = errors[supported, 1] < success_threshold
+        self.orientation_aligned[supported] = errors[supported, 2] < orientation_tolerance
+        self.is_success[:] = self.position_centered & self.z_distance_reached & self.orientation_aligned
+        return self.dummy_false_tensor

@@ -1,12 +1,12 @@
 Experimental symmetry-aware Factory teacher inputs
 =================================================
 
-This opt-in observation experiment uses ``FactorySymmetryEnvCfg`` and
+This opt-in teacher experiment uses ``FactorySymmetryEnvCfg`` and
 ``FactorySymmetryPPORunnerCfg``. It requires a new teacher checkpoint. Existing
 Factory tasks and checkpoint observation contracts are unchanged. These classes
-are not registered as a new training task yet: reward, success, and reset semantics
-remain those of ``FactoryVariantEnvCfg``. Validate either-end task conditions and
-physical asset symmetry before using these inputs for a new training campaign.
+are not registered as a new training task yet. Reset semantics remain those of
+``FactoryVariantEnvCfg``; NIST rod/peg success uses the equivalent insertion
+conditions below. Validate physical asset symmetry before a training campaign.
 
 Inputs and encoders
 -------------------
@@ -61,8 +61,8 @@ is retained; this experiment does not quotient socket-frame symmetries.
 
 Nominal cylinder/prism symmetry is not proof of exact collision or dynamical
 symmetry. Measured mesh imperfections, mass distribution, socket clearance,
-threading, keys, and asymmetric ends require physical validation. This module
-changes observations only; it does not alter or repair asset geometry.
+threading, keys, and asymmetric ends require physical validation. These features
+do not alter or repair asset geometry.
 
 Validation
 ----------
@@ -82,3 +82,27 @@ backward, and activation memory at the intended minibatch size. Repeat the angle
 sweep on trained actions and values: small untrained feature drift does not
 establish learned-policy robustness. Point-set encoders have fewer parameters
 but can have substantially larger activation memory than the flattened MLP.
+
+Equivalent insertion conditions
+-------------------------------
+
+``symmetry_progress_context`` supplies both the existing success reward and
+success termination. For NIST rods it accepts either end and any axial rotation;
+for NIST pegs it accepts either end and the finite rotations listed above. The
+assembled socket frame remains fixed. Other assets retain their original success
+conditions. Existing Factory configurations are unchanged.
+
+All checks must hold for the same equivalent pose: lateral distance below
+2.5 mm, angular error below 0.025 rad, and axial displacement below +1 mm relative
+to the assembled pose. The legacy depth criterion is retained, with no lower
+bound. Signed ``z_distance`` remains available to diagnose excessive depth.
+Rod angular error is axis tilt; peg angular error is the full rotation angle
+modulo its symmetry group, including yaw unlike the legacy orientation check.
+The tolerances are explicit ``progress_context.params`` settings.
+
+Diagnostics retain ``xy_distance``, ``z_distance``, and ``euler_xy_diff`` for
+compatibility; the last now reports the symmetry-aware angle for supported
+assets. All three describe one candidate, selected by the minimum maximum
+normalized error. Thus a successful candidate always wins, without mixing an
+endpoint's depth with the opposite endpoint's orientation. Candidate selection
+only affects task metrics, never the observation history or object frame.

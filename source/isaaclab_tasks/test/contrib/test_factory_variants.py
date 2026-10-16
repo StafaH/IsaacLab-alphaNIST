@@ -1521,3 +1521,56 @@ def test_factory_symmetry_teacher_preserves_actions_under_group_transform() -> N
     # Negative control: the old permanently sampled cloud is not a symmetry-complete set.
     transformed_raw = (raw - center) @ transform.T + center
     assert torch.cdist(raw, transformed_raw, compute_mode="donot_use_mm_for_euclid_dist").amin(-1).max() > 0.001
+
+
+@pytest.mark.parametrize(
+    "name,yaw,flipped,z,xy,expected",
+    [
+        ("rod_insert_12mm", 0.73, False, 0.0, 0.0, True),
+        ("rod_insert_16mm", 0.73, True, 0.0, 0.0, True),
+        ("peg_insert_12mm", np.pi, True, 0.0, 0.0, True),
+        ("peg_insert_16mm", np.pi / 2, False, 0.0, 0.0, False),
+        ("peg_insert_8mm", np.pi / 2, True, 0.0, 0.0, False),
+        ("peg_insert_4mm", np.pi / 2, True, 0.0, 0.0, True),
+        ("rod_insert_12mm", 0.0, False, -0.01, 0.0, True),
+        ("rod_insert_12mm", 0.0, False, -0.0005, 0.0, True),
+        ("rod_insert_12mm", 0.0, False, 0.002, 0.0, False),
+        ("rod_insert_12mm", 0.0, True, 0.0, 0.003, False),
+        # Preserve the legacy one-sided depth criterion for either endpoint.
+        ("rod_insert_12mm", 0.0, True, -0.05, 0.0, True),
+        # Unknown assets retain the legacy yaw-insensitive semantics.
+        ("usba", 0.73, False, 0.0, 0.0, True),
+    ],
+)
+def test_factory_symmetry_insertion_reward_and_termination(name, yaw, flipped, z, xy, expected) -> None:
+    from isaaclab_tasks.contrib.nist.factory_symmetry_env_cfg import FactorySymmetryEnvCfg
+    from isaaclab_tasks.contrib.nist.mdp.rewards import success_reward
+    from isaaclab_tasks.contrib.nist.mdp.symmetry import symmetry_progress_context
+    from isaaclab_tasks.contrib.nist.mdp.terminations import success_termination, variant_progress_context
+
+    rotation = math_utils.quat_from_euler_xyz(
+        torch.tensor([np.pi if flipped else 0.0]), torch.zeros(1), torch.tensor([yaw])
+    )
+    position = torch.tensor([[xy, 0.0, z + (0.05 if flipped else 0.0)]])
+    held = _MeshAsset(torch.tensor([ASSEMBLY_VARIANT_NAMES.index(name)]))
+    fixed = object()
+    context = SimpleNamespace(
+        apply=lambda key, asset: (position, rotation)
+        if key == "held_align"
+        else (torch.zeros(1, 3), torch.tensor([[0.0, 0.0, 0.0, 1.0]]))
+    )
+    env = SimpleNamespace(
+        scene={"held_asset": held, "fixed_asset": fixed},
+        num_envs=1,
+        device="cpu",
+        extras={},
+        event_manager=SimpleNamespace(get_term_cfg=lambda name: SimpleNamespace(func=context)),
+    )
+    cfg = FactorySymmetryEnvCfg().terminations.progress_context
+    progress = symmetry_progress_context(cfg, env)
+    env.termination_manager = SimpleNamespace(get_term_cfg=lambda name: SimpleNamespace(func=progress))
+    progress(env, **cfg.params)
+    assert bool(success_termination(env)) == expected
+    assert float(success_reward(env)) == float(expected)
+    assert bool(env.extras["successes"]) == expected
+    assert FactoryVariantEnvCfg().terminations.progress_context.func is variant_progress_context

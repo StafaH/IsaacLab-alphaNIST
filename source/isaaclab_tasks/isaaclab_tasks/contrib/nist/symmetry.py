@@ -84,3 +84,40 @@ def symmetry_pose_candidates(
     candidates = rotation[:, None] @ symmetries
     six_d = candidates[..., :2].transpose(-1, -2).reshape(*candidates.shape[:-2], 6)
     return torch.cat((center[:, None].expand(-1, candidates.shape[1], -1), six_d, mask[..., None]), -1)
+
+
+def symmetry_insertion_errors(
+    position: torch.Tensor,
+    rotation: torch.Tensor,
+    centers: torch.Tensor,
+    symmetries: torch.Tensor,
+    mask: torch.Tensor,
+    continuous_axial: torch.Tensor,
+    position_tolerance: float = 0.0025,
+    orientation_tolerance: float = 0.025,
+    success_threshold: float = 0.001,
+) -> torch.Tensor:
+    """Return lateral [m], axial [m], angular [rad] errors of one equivalent pose.
+
+    Inputs express the held authored frame in the assembled target frame, with
+    per-object local centers and padded symmetry groups. Continuous axial objects
+    ignore yaw. A successful candidate takes precedence; otherwise select the
+    smallest maximum normalized error. All three errors come from the same pose.
+    Axial acceptance retains the legacy upper threshold, with no lower bound.
+    """
+    if min(position_tolerance, orientation_tolerance, success_threshold) <= 0:
+        raise ValueError("Insertion tolerances must be positive.")
+    candidate_rotations = rotation[:, None] @ symmetries
+    center = position + (rotation @ centers[..., None]).squeeze(-1)
+    tips = center[:, None] - (candidate_rotations @ centers[:, None, :, None]).squeeze(-1)
+    xy = tips[..., :2].norm(dim=-1)
+    z = tips[..., 2]
+    tilt = candidate_rotations[..., 2, 2].clamp(-1, 1).acos()
+    angle = ((candidate_rotations.diagonal(dim1=-2, dim2=-1).sum(-1) - 1) / 2).clamp(-1, 1).acos()
+    angle = torch.where(continuous_axial[:, None], tilt, angle)
+    depth_error = z.clamp_min(0) / success_threshold
+    score = torch.stack((xy / position_tolerance, depth_error, angle / orientation_tolerance), -1).amax(-1)
+    score = score.masked_fill(~mask.bool(), float("inf"))
+    selected = score.argmin(-1)
+    errors = torch.stack((xy, z, angle), -1)
+    return errors[torch.arange(len(position), device=position.device), selected]

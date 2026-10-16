@@ -11,7 +11,7 @@ from isaaclab.managers import SceneEntityCfg
 from isaaclab.utils.configclass import configclass
 
 from .factory_variant_env_cfg import FactoryVariantEnvCfg, FactoryVariantObservationsCfg
-from .mdp.symmetry import symmetry_relative_pose
+from .mdp.symmetry import symmetry_progress_context, symmetry_relative_pose
 
 
 @configclass
@@ -45,16 +45,14 @@ class FactorySymmetryObservationsCfg(FactoryVariantObservationsCfg):
 
 @configclass
 class FactorySymmetryEnvCfg(FactoryVariantEnvCfg):
-    """Opt-in observation experiment; existing Factory reset/reward semantics are retained.
-
-    This configuration validates the teacher inputs before changing task success
-    conditions or launching a new training wave. It is not yet an either-end task.
-    """
+    """Experimental teacher inputs and symmetry-aware NIST insertion success."""
 
     observations: FactorySymmetryObservationsCfg = FactorySymmetryObservationsCfg()
     rod_axial_samples: int = 8
 
     def __post_init__(self) -> None:
         super().__post_init__()
+        self.terminations.progress_context.func = symmetry_progress_context
+        self.terminations.progress_context.params.update(position_tolerance=0.0025, orientation_tolerance=0.025)
         self.observations.alignment.pose.params["rod_axial_samples"] = self.rod_axial_samples
         self.observations.perception.scene_point_cloud.params["held_symmetry_axial_samples"] = self.rod_axial_samples
