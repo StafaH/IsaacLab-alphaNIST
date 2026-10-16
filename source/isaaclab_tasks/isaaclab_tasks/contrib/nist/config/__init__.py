@@ -85,6 +85,20 @@ gym.register(
     },
 )
 
+for _suffix, _environment, _runner in (
+    ("Symmetry", "FactorySymmetryEnvCfg", "FactorySymmetryPPORunnerCfg"),
+    ("Symmetry-Baseline", "FactorySymmetryBaselineEnvCfg", "FactoryVariantPPORunnerCfg"),
+):
+    gym.register(
+        id=f"IsaacContrib-Factory-Variant-{_suffix}-Franka",
+        entry_point="isaaclab.envs:ManagerBasedRLEnv",
+        disable_env_checker=True,
+        kwargs={
+            "env_cfg_entry_point": f"isaaclab_tasks.contrib.nist.factory_symmetry_env_cfg:{_environment}",
+            "rsl_rl_cfg_entry_point": f"{agents.__name__}.rsl_rl_ppo_cfg:{_runner}",
+        },
+    )
+
 gym.register(
     id="IsaacContrib-Factory-Variant-Depth-Franka",
     entry_point="isaaclab.envs:ManagerBasedRLEnv",

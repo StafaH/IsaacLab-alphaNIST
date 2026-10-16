@@ -4,9 +4,13 @@ Experimental symmetry-aware Factory teacher inputs
 This opt-in teacher experiment uses ``FactorySymmetryEnvCfg`` and
 ``FactorySymmetryPPORunnerCfg``. It requires a new teacher checkpoint. Existing
 Factory tasks and checkpoint observation contracts are unchanged. These classes
-are not registered as a new training task yet. Reset semantics remain those of
-``FactoryVariantEnvCfg``; NIST rod/peg success uses the equivalent insertion
-conditions below. Validate physical asset symmetry before a training campaign.
+are registered as ``IsaacContrib-Factory-Variant-Symmetry-Franka``. The matched
+``IsaacContrib-Factory-Variant-Symmetry-Baseline-Franka`` task retains the original
+teacher inputs and runner with the same success conditions. Reset semantics
+remain those of ``FactoryVariantEnvCfg``; NIST rod/peg success uses the equivalent
+insertion conditions below. Validate physical asset symmetry before a training
+campaign. Select the rod sampling order with ``env.rod_axial_samples=8`` or ``16``
+on the symmetry task. The baseline does not use this setting.
 
 Inputs and encoders
 -------------------

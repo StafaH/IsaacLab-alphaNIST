@@ -44,7 +44,17 @@ class FactorySymmetryObservationsCfg(FactoryVariantObservationsCfg):
 
 
 @configclass
-class FactorySymmetryEnvCfg(FactoryVariantEnvCfg):
+class FactorySymmetryBaselineEnvCfg(FactoryVariantEnvCfg):
+    """Original teacher inputs with matched symmetry-aware success conditions."""
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        self.terminations.progress_context.func = symmetry_progress_context
+        self.terminations.progress_context.params.update(position_tolerance=0.0025, orientation_tolerance=0.025)
+
+
+@configclass
+class FactorySymmetryEnvCfg(FactorySymmetryBaselineEnvCfg):
     """Experimental teacher inputs and symmetry-aware NIST insertion success."""
 
     observations: FactorySymmetryObservationsCfg = FactorySymmetryObservationsCfg()
@@ -52,7 +62,5 @@ class FactorySymmetryEnvCfg(FactoryVariantEnvCfg):
 
     def __post_init__(self) -> None:
         super().__post_init__()
-        self.terminations.progress_context.func = symmetry_progress_context
-        self.terminations.progress_context.params.update(position_tolerance=0.0025, orientation_tolerance=0.025)
         self.observations.alignment.pose.params["rod_axial_samples"] = self.rod_axial_samples
         self.observations.perception.scene_point_cloud.params["held_symmetry_axial_samples"] = self.rod_axial_samples

@@ -534,6 +534,14 @@ when ``variant_names`` is omitted. Its catalog also includes 11 opt-in IndustRea
 pairs: four round peg/hole sizes, four rectangular peg/hole sizes, and three
 gear/base pairs. The first 20 mesh-variant indices retain their original order.
 
+``IsaacContrib-Factory-Variant-Symmetry-Franka`` offers experimental symmetry-aware
+state inputs and insertion success for a newly trained teacher. Its matched
+``IsaacContrib-Factory-Variant-Symmetry-Baseline-Franka`` task uses the original
+teacher inputs with the same success conditions. Both use RSL-RL PPO and the
+existing Factory scene. See :isaaclab-source:`the symmetry teacher guide
+<source/isaaclab_tasks/docs/factory_symmetry_teacher.rst>` for assumptions and
+validation requirements.
+
 The IndustReal USDs are local files and are excluded from Git. Prepare the 20
 USDs from ``assets/Factory/industreal_ige`` in the donor project with
 :isaaclab-source:`prepare_industreal_assets.py <scripts/tools/prepare_industreal_assets.py>`.
@@ -1541,12 +1549,27 @@ including disabling runtime perturbations used for training.
       - Direct
       - **rl_games** (PPO)
       -
+    * - IsaacContrib-Factory-Variant-Depth-FourCamera-Reach-Franka
+      - Manager Based
+      - **rsl_rl** (DISTILLATION)
+      - | **renderer=** ``isaacsim_rtx``, ``newton_renderer``, ``ovrtx``
+          | **presets=** ``all_arm``
+    * - IsaacContrib-Factory-Variant-Depth-FourCamera-Reach-Insertion-Mixture-Franka
+      - Manager Based
+      - **rsl_rl** (DISTILLATION, MIXED_DISTILLATION)
+      - | **renderer=** ``isaacsim_rtx``, ``newton_renderer``, ``ovrtx``
+          | **presets=** ``all_arm``
     * - IsaacContrib-Factory-Variant-Depth-Franka
       - Manager Based
       - **rsl_rl** (PPO, DISTILLATION)
       - | **renderer=** ``isaacsim_rtx``, ``newton_renderer``, ``ovrtx``
           | **presets=** ``all_arm``
     * - IsaacContrib-Factory-Variant-Depth-Insertion-Franka
+      - Manager Based
+      - **rsl_rl** (PPO, DISTILLATION, MIXED_DISTILLATION)
+      - | **renderer=** ``isaacsim_rtx``, ``newton_renderer``, ``ovrtx``
+          | **presets=** ``all_arm``
+    * - IsaacContrib-Factory-Variant-Depth-Reach-Franka
       - Manager Based
       - **rsl_rl** (PPO, DISTILLATION)
       - | **renderer=** ``isaacsim_rtx``, ``newton_renderer``, ``ovrtx``
@@ -1561,12 +1584,50 @@ including disabling runtime perturbations used for training.
       - **rsl_rl** (DISTILLATION)
       - | **renderer=** ``isaacsim_rtx``, ``newton_renderer``, ``ovrtx``
           | **presets=** ``all_arm``
+    * - IsaacContrib-Factory-Variant-Depth-ThirdPerson-Reach-Franka
+      - Manager Based
+      - **rsl_rl** (DISTILLATION, MIXED_DISTILLATION)
+      - | **renderer=** ``isaacsim_rtx``, ``newton_renderer``, ``ovrtx``
+          | **presets=** ``all_arm``
+    * - IsaacContrib-Factory-Variant-Depth-ThirdPerson-Reach-Grasp-Insertion-Mixture-Franka
+      - Manager Based
+      - **rsl_rl** (DISTILLATION, MIXED_DISTILLATION)
+      - | **renderer=** ``isaacsim_rtx``, ``newton_renderer``, ``ovrtx``
+          | **presets=** ``all_arm``
+    * - IsaacContrib-Factory-Variant-Depth-ThirdPerson-Reach-Insertion-Franka
+      - Manager Based
+      - **rsl_rl** (DISTILLATION)
+      - | **renderer=** ``isaacsim_rtx``, ``newton_renderer``, ``ovrtx``
+          | **presets=** ``all_arm``
+    * - IsaacContrib-Factory-Variant-Depth-ThirdPerson-Reach-Insertion-Mixture-Franka
+      - Manager Based
+      - **rsl_rl** (DISTILLATION, MIXED_DISTILLATION)
+      - | **renderer=** ``isaacsim_rtx``, ``newton_renderer``, ``ovrtx``
+          | **presets=** ``all_arm``
     * - IsaacContrib-Factory-Variant-Depth-ThreePhase-Franka
       - Manager Based
       - **rsl_rl** (PPO)
       - | **renderer=** ``isaacsim_rtx``, ``newton_renderer``, ``ovrtx``
           | **presets=** ``all_arm``
+    * - IsaacContrib-Factory-Variant-Depth-Uniform-Franka
+      - Manager Based
+      - **rsl_rl** (DISTILLATION)
+      - | **renderer=** ``isaacsim_rtx``, ``newton_renderer``, ``ovrtx``
+          | **presets=** ``all_arm``
+    * - IsaacContrib-Factory-Variant-Depth-Wrist-Reach-Insertion-Mixture-Franka
+      - Manager Based
+      - **rsl_rl** (DISTILLATION)
+      - | **renderer=** ``isaacsim_rtx``, ``newton_renderer``, ``ovrtx``
+          | **presets=** ``all_arm``
     * - IsaacContrib-Factory-Variant-Franka
+      - Manager Based
+      - **rsl_rl** (PPO)
+      - **presets=** ``all_arm``
+    * - IsaacContrib-Factory-Variant-Symmetry-Baseline-Franka
+      - Manager Based
+      - **rsl_rl** (PPO)
+      - **presets=** ``all_arm``
+    * - IsaacContrib-Factory-Variant-Symmetry-Franka
       - Manager Based
       - **rsl_rl** (PPO)
       - **presets=** ``all_arm``

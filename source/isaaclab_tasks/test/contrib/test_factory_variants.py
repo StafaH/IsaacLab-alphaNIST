@@ -1457,7 +1457,20 @@ def test_factory_symmetry_configuration_is_opt_in_and_uses_one_group_order() -> 
     from isaaclab_tasks.contrib.nist.symmetry import factory_symmetry, symmetry_complete_points
 
     original = FactoryVariantEnvCfg()
+    from isaaclab_tasks.contrib.nist.factory_symmetry_env_cfg import FactorySymmetryBaselineEnvCfg
+
+    baseline = FactorySymmetryBaselineEnvCfg()
+    assert baseline.observations.policy.held_asset_in_fixed_asset_frame is not None
+    assert baseline.observations.perception.scene_point_cloud.params["flatten"]
+    for suffix, config_name, runner_name in (
+        ("Symmetry", "FactorySymmetryEnvCfg", "FactorySymmetryPPORunnerCfg"),
+        ("Symmetry-Baseline", "FactorySymmetryBaselineEnvCfg", "FactoryVariantPPORunnerCfg"),
+    ):
+        spec = gym.spec(f"IsaacContrib-Factory-Variant-{suffix}-Franka")
+        assert spec.kwargs["env_cfg_entry_point"].endswith(f":{config_name}")
+        assert spec.kwargs["rsl_rl_cfg_entry_point"].endswith(f":{runner_name}")
     cfg = FactorySymmetryEnvCfg(rod_axial_samples=16)
+    assert baseline.terminations.to_dict() == cfg.terminations.to_dict()
     assert original.observations.policy.held_asset_in_fixed_asset_frame is not None
     assert original.observations.perception.scene_point_cloud.params["flatten"]
     assert cfg.observations.policy.held_asset_in_fixed_asset_frame is None
