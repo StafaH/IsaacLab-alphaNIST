@@ -97,3 +97,109 @@ def test_terminal_credit_precedes_controller_resampling(monkeypatch):
     assert extras["log"]["Mix/teacher_rollout_episodes"] == 0
     assert "Mix/teacher_rollout_success_rate" not in extras["log"]
     assert log["Mix/teacher_cumulative_episodes"] == 2
+
+
+def _recovery_algorithm(**kwargs):
+    from rsl_rl.models import MLPModel
+    from rsl_rl.storage import RolloutStorage
+    from tensordict import TensorDict
+
+    from isaaclab_tasks.contrib.nist.config.agents.recovery_distillation import RecoveryDistillation
+
+    obs = TensorDict({"state": torch.randn(4, 3)}, batch_size=[4])
+    groups = {"student": ["state"], "teacher": ["state"]}
+    student = MLPModel(
+        obs,
+        groups,
+        "student",
+        2,
+        hidden_dims=[8],
+        distribution_cfg={"class_name": "GaussianDistribution", "init_std": 0.1, "std_type": "scalar"},
+    )
+    teacher = MLPModel(obs, groups, "teacher", 2, hidden_dims=[8])
+    storage = RolloutStorage("distillation", 4, 4, obs, [2])
+    algorithm = RecoveryDistillation(student, teacher, storage, num_learning_epochs=2, gradient_length=2, **kwargs)
+    progress = SimpleNamespace(xy_distance=torch.zeros(4), z_distance=torch.zeros(4), euler_xy_diff=torch.zeros(4))
+
+    class Progress:
+        def __init__(self):
+            self.__dict__.update(progress.__dict__)
+
+        def __call__(self, *args, **kwargs):
+            pass
+
+    algorithm._env = SimpleNamespace(
+        event_manager=SimpleNamespace(
+            get_term_cfg=lambda name: SimpleNamespace(func=SimpleNamespace(sampled_cells=torch.arange(4)))
+        ),
+        termination_manager=SimpleNamespace(get_term_cfg=lambda name: SimpleNamespace(func=Progress(), params={})),
+    )
+    return algorithm, obs
+
+
+def test_recovery_segments_reset_and_assisted_credit():
+    algorithm, obs = _recovery_algorithm(recovery_student_steps=1, recovery_teacher_steps=2)
+    observed = []
+    for step in range(4):
+        algorithm.act(obs)
+        observed.append(algorithm._teacher_episode_mask.tolist())
+        dones = torch.tensor([step == 1, False, False, step == 3])
+        extras = {"successes": dones.clone()}
+        algorithm.process_env_step(obs, torch.zeros(4), dones, extras)
+    assert observed == [[False] * 4, [True] * 4, [False, True, True, True], [True, False, False, False]]
+    assert extras["log"]["Mix/assisted_cumulative_successes"] == 2
+    assert not any("student_cumulative_success" in k or "teacher_cumulative_success" in k for k in extras["log"])
+
+
+def test_replay_labels_capacity_balance_and_roundtrip(tmp_path):
+    from tensordict import TensorDict
+
+    from isaaclab_tasks.contrib.nist.config.agents.recovery_distillation import _StratifiedReplay
+
+    replay = _StratifiedReplay(3)
+    for value in range(5):
+        data = TensorDict(
+            {
+                "state": torch.full((12, 1), float(value)),
+                "_target": torch.full((12, 1), float(value + 10)),
+                "image": torch.ones(12, 2, 2, 2),
+            },
+            batch_size=[12],
+        )
+        strata = torch.tensor([[0, 0, 0]] * 10 + [[1, 0, 0]] * 2)
+        replay.add(data, strata, 12)
+    assert len(replay) == 6
+    assert replay.buckets[(0, 0, 0)]["image"].dtype == torch.float16
+    torch.manual_seed(18)
+    # Distinct source markers let the sample distribution be checked independently.
+    replay.buckets[(0, 0, 0)]["image"].zero_()
+    sample = replay.sample(1000, "cpu")
+    assert torch.equal(sample["_target"], sample["state"] + 10)
+    assert 0.4 < sample["image"].mean() < 0.6
+    assert sample["state"].min() >= 3
+    algorithm, _ = _recovery_algorithm(replay_fraction=0.5, replay_capacity_per_stratum=3)
+    algorithm.replay = replay
+    algorithm.save_replay(tmp_path / "replay.pt")
+    resumed, _ = _recovery_algorithm(replay_fraction=0.5, replay_capacity_per_stratum=3)
+    resumed.load_replay(tmp_path / "replay.pt")
+    assert len(resumed.replay) == len(replay)
+    for key in replay.buckets:
+        assert torch.equal(resumed.replay.buckets[key]["_target"], replay.buckets[key]["_target"])
+
+
+def test_replay_preserves_update_budget_and_changes_weights(monkeypatch):
+    algorithm, obs = _recovery_algorithm(replay_fraction=0.5)
+    before = [p.clone() for p in algorithm.student.parameters()]
+    updates = []
+    step = algorithm.optimizer.step
+    monkeypatch.setattr(algorithm.optimizer, "step", lambda: (updates.append(1), step())[-1])
+    for _ in range(4):
+        algorithm.act(obs)
+        algorithm.process_env_step(obs, torch.zeros(4), torch.zeros(4), {"successes": torch.zeros(4)})
+    targets = algorithm.storage.privileged_actions.clone()
+    metrics = algorithm.update()
+    assert len(updates) == 4  # 4 rollout steps * 2 epochs / gradient length 2
+    assert torch.equal(targets, algorithm.storage.privileged_actions)
+    assert any(not torch.equal(a, b) for a, b in zip(before, algorithm.student.parameters()))
+    assert metrics["replay_samples"] > 0 and metrics["pre_update_early_mse"] >= 0
+    assert algorithm.storage.step == 0

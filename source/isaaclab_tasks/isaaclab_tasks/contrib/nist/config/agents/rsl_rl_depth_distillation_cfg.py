@@ -69,6 +69,16 @@ class FactoryDepthMixedDistillationRunnerCfg(FactoryDepthDistillationRunnerCfg):
             "isaaclab_tasks.contrib.nist.config.agents.mixed_rollout_distillation:MixedRolloutDistillation"
         )
         teacher_rollout_prob: float = 0.5
+        recovery_student_steps: int = 8
+        """Student segment length for the experimental RecoveryDistillation algorithm."""
+        recovery_teacher_steps: int = 0
+        """Teacher recovery length; zero preserves whole-episode mixing."""
+        replay_fraction: float = 0.0
+        """Fraction of existing minibatch samples replaced by balanced replay."""
+        replay_capacity_per_stratum: int = 128
+        """Maximum retained observations per controller/reset-cell/stage group."""
+        replay_insert_per_rollout: int = 256
+        """Approximate maximum new replay observations per rollout."""
         teacher_rollout_prob_final: float | None = None
         """Optional final episode probability; None keeps a constant mixture."""
         teacher_rollout_decay_start: int = 5000

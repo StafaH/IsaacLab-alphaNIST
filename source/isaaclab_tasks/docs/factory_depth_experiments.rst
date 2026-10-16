@@ -74,3 +74,40 @@ when no episode completed. Outcomes are attributed before controller resampling.
 A timeout and success may coincide and are counted independently. These counters
 are per process; combined environment success metrics still mix both controllers.
 Use student-only evaluation on held-out starts to compare policy performance.
+
+Recovery and balanced replay (experimental)
+-------------------------------------------
+
+Override ``agent.algorithm.class_name`` with
+``isaaclab_tasks.contrib.nist.config.agents.recovery_distillation:RecoveryDistillation``
+using the mixed-distillation entry point. Defaults preserve whole-episode
+collection and disable replay. This algorithm supports feedforward students only.
+
+* ``recovery_teacher_steps=64`` alternates 8 student-controlled steps (configured
+  by ``recovery_student_steps``) with 64 deterministic teacher recovery steps.
+  Each reset starts a student segment. This replaces episode-level controller
+  selection. ``Mix/assisted_*`` outcomes must not be interpreted as student-only
+  success; use independent deterministic evaluation. The nominal teacher fraction
+  is 64/72, but episode termination changes the realized fraction.
+* ``replay_fraction=0.5`` replaces half of each existing minibatch with replay,
+  without adding optimizer updates. Replay sampling chooses controller, reset cell
+  (phase and asset), and stage uniformly among available groups at each level.
+  Stages are the first 16 steps, near assembly (XY < 0.03 m, |Z| < 0.06 m,
+  tilt < 15 degrees), and other motion. These are sampling proxies, not success
+  definitions. Privileged geometry never enters student observations.
+* Replay stores up to ``replay_capacity_per_stratum=128`` recent observations per
+  group on CPU, inserting approximately ``replay_insert_per_rollout=256`` samples
+  per rollout. Depth/validity images are stored in float16; proprioception and
+  teacher labels retain their original precision. Four 128-square, two-channel
+  images across 72 full strata occupy approximately 2.4 GB, plus other fields.
+* ``save_replay(path)`` and ``load_replay(path)`` persist replay separately at
+  training-block boundaries. Model checkpoints alone do not contain replay;
+  resuming them without that sidecar starts an empty buffer. A sidecar must come
+  from the same experiment, observation schema, and teacher.
+
+``Loss/pre_update_mse`` and its ``early``, ``later``, ``teacher``, and ``student``
+variants measure action error during collection, before fitting that rollout.
+``Loss/replay_samples`` and ``Loss/replay_strata`` expose buffer occupancy.
+Report fixed held-out teacher-observation error and deterministic closed-loop
+success by reset phase and asset alongside these training metrics. Epoch count
+and training loss alone do not measure recovery competence.
