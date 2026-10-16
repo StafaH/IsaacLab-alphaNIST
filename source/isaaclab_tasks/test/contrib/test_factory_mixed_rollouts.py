@@ -7,10 +7,58 @@
 
 from types import SimpleNamespace
 
+import pytest
 import torch
 from rsl_rl.algorithms import Distillation
 
 from isaaclab_tasks.contrib.nist.config.agents.mixed_rollout_distillation import MixedRolloutDistillation
+
+
+def test_teacher_curriculum_boundaries_pause_and_resume(monkeypatch):
+    monkeypatch.setattr(Distillation, "__init__", lambda self, *args, **kwargs: None)
+    monkeypatch.setattr(Distillation, "update", lambda self: {"behavior": 1.0})
+    monkeypatch.setattr(Distillation, "save", lambda self: {})
+    monkeypatch.setattr(Distillation, "load", lambda self, data, cfg, strict: cfg is None)
+    algorithm = MixedRolloutDistillation(teacher_rollout_prob=0.95, teacher_rollout_prob_final=0.5)
+    for updates, expected in ((0, 0.95), (5000, 0.95), (20000, 0.725), (35000, 0.5), (50000, 0.5)):
+        algorithm.load({"iter": updates - 1})
+        assert algorithm.teacher_rollout_prob == pytest.approx(expected)
+    algorithm.load({"iter": 19999})
+    algorithm.teacher_rollout_schedule_paused = True
+    mask = torch.tensor([True, False])
+    algorithm._teacher_episode_mask = mask.clone()
+    algorithm.update()
+    assert algorithm.teacher_rollout_prob == pytest.approx(0.725)
+    assert torch.equal(algorithm._teacher_episode_mask, mask)
+    checkpoint = {**algorithm.save(), "iter": 29999}
+    resumed = MixedRolloutDistillation(teacher_rollout_prob=0.95, teacher_rollout_prob_final=0.5)
+    resumed.load(checkpoint)
+    assert resumed.teacher_rollout_schedule_updates == 20000
+    assert resumed.teacher_rollout_schedule_paused
+    resumed.teacher_rollout_schedule_paused = False
+    resumed.update()
+    assert resumed.teacher_rollout_prob < 0.725
+    resumed.load({"iter": 0}, {"iteration": False})
+    assert resumed.teacher_rollout_schedule_updates == 20001
+    constant = MixedRolloutDistillation(teacher_rollout_prob=0.95)
+    constant.load({"iter": 99999})
+    constant.update()
+    assert constant.teacher_rollout_prob == 0.95
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"teacher_rollout_prob_final": 1.1},
+        {"teacher_rollout_prob_final": -0.1},
+        {"teacher_rollout_prob_final": 0.96},
+        {"teacher_rollout_decay_start": -1},
+        {"teacher_rollout_decay_end": 5000},
+    ],
+)
+def test_invalid_teacher_curriculum(kwargs):
+    with pytest.raises(ValueError):
+        MixedRolloutDistillation(teacher_rollout_prob=0.95, **kwargs)
 
 
 def test_terminal_credit_precedes_controller_resampling(monkeypatch):

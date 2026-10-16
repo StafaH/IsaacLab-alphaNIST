@@ -69,5 +69,11 @@ class FactoryDepthMixedDistillationRunnerCfg(FactoryDepthDistillationRunnerCfg):
             "isaaclab_tasks.contrib.nist.config.agents.mixed_rollout_distillation:MixedRolloutDistillation"
         )
         teacher_rollout_prob: float = 0.5
+        teacher_rollout_prob_final: float | None = None
+        """Optional final episode probability; None keeps a constant mixture."""
+        teacher_rollout_decay_start: int = 5000
+        """Completed updates before the cosine decay starts."""
+        teacher_rollout_decay_end: int = 35000
+        """Completed schedule updates at which the final probability is reached."""
 
     algorithm: MixedAlgorithmCfg = MixedAlgorithmCfg(num_learning_epochs=2, learning_rate=1.0e-4, gradient_length=8)

@@ -7,6 +7,8 @@
 
 from __future__ import annotations
 
+import math
+
 import torch
 from rsl_rl.algorithms import Distillation
 from tensordict import TensorDict
@@ -15,14 +17,73 @@ from tensordict import TensorDict
 class MixedRolloutDistillation(Distillation):
     """Collect student labels on both student-driven and teacher-driven episodes."""
 
-    def __init__(self, *args, teacher_rollout_prob: float = 0.0, **kwargs) -> None:
+    def __init__(
+        self,
+        *args,
+        teacher_rollout_prob: float = 0.0,
+        teacher_rollout_prob_final: float | None = None,
+        teacher_rollout_decay_start: int = 5000,
+        teacher_rollout_decay_end: int = 35000,
+        **kwargs,
+    ) -> None:
         if not 0.0 <= teacher_rollout_prob <= 1.0:
             raise ValueError("teacher_rollout_prob must be in [0, 1].")
+        if teacher_rollout_prob_final is not None and not 0.0 <= teacher_rollout_prob_final <= teacher_rollout_prob:
+            raise ValueError("teacher_rollout_prob_final must be between zero and teacher_rollout_prob.")
+        if not 0 <= teacher_rollout_decay_start < teacher_rollout_decay_end:
+            raise ValueError("Teacher rollout decay requires 0 <= start < end.")
         super().__init__(*args, **kwargs)
         self.teacher_rollout_prob = teacher_rollout_prob
+        self._teacher_rollout_prob_initial = teacher_rollout_prob
+        self.teacher_rollout_prob_final = teacher_rollout_prob_final
+        self.teacher_rollout_decay_start = teacher_rollout_decay_start
+        self.teacher_rollout_decay_end = teacher_rollout_decay_end
+        self.teacher_rollout_schedule_updates = 0
+        self.teacher_rollout_schedule_paused = False
         self._teacher_episode_mask: torch.Tensor | None = None
         self._episode_outcomes: torch.Tensor | None = None
         self._rollout_outcomes: torch.Tensor | None = None
+
+    def _update_teacher_probability(self) -> None:
+        if self.teacher_rollout_prob_final is None:
+            return
+        progress = (self.teacher_rollout_schedule_updates - self.teacher_rollout_decay_start) / (
+            self.teacher_rollout_decay_end - self.teacher_rollout_decay_start
+        )
+        weight = 0.5 * (1.0 + math.cos(math.pi * min(1.0, max(0.0, progress))))
+        self.teacher_rollout_prob = self.teacher_rollout_prob_final + weight * (
+            self._teacher_rollout_prob_initial - self.teacher_rollout_prob_final
+        )
+
+    def update(self) -> dict:
+        """Advance the cosine schedule after an update; ongoing episodes keep their controller."""
+        probability = self.teacher_rollout_prob
+        losses = super().update()
+        if not self.teacher_rollout_schedule_paused:
+            self.teacher_rollout_schedule_updates += 1
+        self._update_teacher_probability()
+        losses["teacher_episode_probability"] = probability
+        losses["teacher_schedule_paused"] = float(self.teacher_rollout_schedule_paused)
+        return losses
+
+    def save(self) -> dict:
+        """Save curriculum progress alongside the model and optimizer state."""
+        checkpoint = super().save()
+        checkpoint["teacher_rollout_schedule"] = {
+            "updates": self.teacher_rollout_schedule_updates,
+            "paused": self.teacher_rollout_schedule_paused,
+        }
+        return checkpoint
+
+    def load(self, loaded_dict: dict, load_cfg: dict | None = None, strict: bool = True) -> bool:
+        """Restore the schedule only when resuming iterations, including legacy checkpoints."""
+        resume = super().load(loaded_dict, load_cfg, strict)
+        if resume:
+            state = loaded_dict.get("teacher_rollout_schedule", {})
+            self.teacher_rollout_schedule_updates = int(state.get("updates", int(loaded_dict["iter"]) + 1))
+            self.teacher_rollout_schedule_paused = bool(state.get("paused", False))
+            self._update_teacher_probability()
+        return resume
 
     def act(self, obs: TensorDict) -> torch.Tensor:
         """Use one rollout source per episode while retaining the teacher target."""

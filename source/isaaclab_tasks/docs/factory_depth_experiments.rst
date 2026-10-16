@@ -37,6 +37,27 @@ three-phase mixture also expose ``rsl_rl_mixed_distillation_cfg_entry_point``
 for experimental teacher/student episode collection (25% teacher by default).
 Evaluate student-only success separately from its mixed rollout metrics.
 
+Teacher episode curriculum
+--------------------------
+
+Mixed distillation optionally accepts ``agent.algorithm.teacher_rollout_prob_final``.
+The default ``None`` preserves a constant mixture. When set, the probability
+decays with a cosine from ``teacher_rollout_prob`` to the final value between
+``teacher_rollout_decay_start`` and ``teacher_rollout_decay_end`` completed
+learning updates (defaults 5,000 and 35,000). Controller choices for ongoing
+episodes are retained; only new episodes use the updated probability.
+
+The checkpoint stores the schedule's update count and pause flag under
+``teacher_rollout_schedule``. An evaluation coordinator can set
+``teacher_rollout_schedule_paused`` on the algorithm, or ``paused`` in that
+checkpoint entry, to hold the probability while training continues. The
+algorithm itself does not run evaluations or detect regressions. Resuming a
+legacy checkpoint initializes schedule progress from its completed iteration;
+loading weights without iteration state does not restore the schedule.
+``Loss/teacher_episode_probability`` logs the requested episode fraction and
+``Loss/teacher_schedule_paused`` records whether decay is paused. Continue to
+use ``Mix/teacher_rollout_fraction`` for the realized transition fraction.
+
 Mixed rollout metrics
 ---------------------
 
