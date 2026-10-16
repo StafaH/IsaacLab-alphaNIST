@@ -31,9 +31,14 @@ with spatial-softmax encoders and a privileged critic. The depth insertion tasks
 sample only ``grasped_near_goal`` starts. Use
 ``IsaacContrib-Factory-Variant-Depth-Insertion-Franka`` for two wrist cameras or
 ``IsaacContrib-Factory-Variant-Depth-ThirdPerson-Insertion-Franka`` to add the
-provisional external camera.
+provisional external camera. The two-wrist task also offers
+``rsl_rl_mixed_distillation_cfg_entry_point`` for teacher-driven rollout episodes.
+Use ``IsaacContrib-Factory-Variant-Depth-ThirdPerson-Reach-Insertion-Franka`` to
+combine ``start_pick``, ``start_random``, and ``grasped_near_goal`` starts.
 ``IsaacContrib-Factory-Variant-Depth-ThreePhase-Franka`` samples
 ``grasped_near_goal``, ``start_near_assembled``, and ``start_assembled``.
+Use the ``Depth-Reach`` tasks to distill pickup and random starts with equal
+sampling across both reset modes and the four 12/16 mm rod and peg variants.
 Use ``IsaacContrib-Factory-Variant-Depth-Uniform-Franka`` for uniform sampling
 across the full two-camera reset bank.
 
@@ -206,3 +211,57 @@ gym.register(
         "rsl_rl_cfg_entry_point": f"{agents.__name__}.rsl_rl_ppo_cfg:FactoryVariantPPORunnerCfg",
     },
 )
+
+# Controlled Factory distillation continuation experiments.
+for _suffix, _environment, _runner in (
+    (
+        "ThirdPerson-Reach-Insertion-Mixture",
+        "FactoryDepthReachInsertionMixtureEnvCfg",
+        "FactoryDepthThirdPersonDistillationRunnerCfg",
+    ),
+    (
+        "ThirdPerson-Reach-Grasp-Insertion-Mixture",
+        "FactoryDepthReachGraspInsertionMixtureEnvCfg",
+        "FactoryDepthThirdPersonDistillationRunnerCfg",
+    ),
+    ("FourCamera-Reach", "FactoryDepthFourCameraReachEnvCfg", "FactoryDepthFourCameraDistillationRunnerCfg"),
+    (
+        "FourCamera-Reach-Insertion-Mixture",
+        "FactoryDepthFourCameraReachInsertionMixtureEnvCfg",
+        "FactoryDepthFourCameraDistillationRunnerCfg",
+    ),
+):
+    _experiment_module = "isaaclab_tasks.contrib.nist.factory_depth_experiments_cfg"
+    gym.register(
+        id=f"IsaacContrib-Factory-Variant-Depth-{_suffix}-Franka",
+        entry_point="isaaclab.envs:ManagerBasedRLEnv",
+        disable_env_checker=True,
+        kwargs={
+            "env_cfg_entry_point": f"{_experiment_module}:{_environment}",
+            "rsl_rl_distillation_cfg_entry_point": f"{_experiment_module}:{_runner}",
+        },
+    )
+
+gym.register(
+    id="IsaacContrib-Factory-Variant-Depth-Wrist-Reach-Insertion-Mixture-Franka",
+    entry_point="isaaclab.envs:ManagerBasedRLEnv",
+    disable_env_checker=True,
+    kwargs={
+        "env_cfg_entry_point": (
+            "isaaclab_tasks.contrib.nist.factory_depth_experiments_cfg:FactoryDepthWristReachInsertionMixtureEnvCfg"
+        ),
+        "rsl_rl_distillation_cfg_entry_point": (
+            f"{agents.__name__}.rsl_rl_depth_distillation_cfg:FactoryDepthMixedDistillationRunnerCfg"
+        ),
+    },
+)
+
+for _suffix, _mixed_runner in (
+    ("ThirdPerson-Reach", "FactoryDepthThirdPersonMixedDistillationRunnerCfg"),
+    ("ThirdPerson-Reach-Insertion-Mixture", "FactoryDepthThirdPersonMixedDistillationRunnerCfg"),
+    ("ThirdPerson-Reach-Grasp-Insertion-Mixture", "FactoryDepthThirdPersonMixedDistillationRunnerCfg"),
+    ("FourCamera-Reach-Insertion-Mixture", "FactoryDepthFourCameraMixedDistillationRunnerCfg"),
+):
+    gym.spec(f"IsaacContrib-Factory-Variant-Depth-{_suffix}-Franka").kwargs[
+        "rsl_rl_mixed_distillation_cfg_entry_point"
+    ] = f"isaaclab_tasks.contrib.nist.factory_depth_experiments_cfg:{_mixed_runner}"
