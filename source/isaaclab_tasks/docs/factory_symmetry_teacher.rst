@@ -166,6 +166,63 @@ height with either face downward; M4 retained approximately 3--4 mm after 30 s.
 These checks did not establish full insertion from above, exact flip symmetry, or interchangeability
 at fixed thread phase. Do not discard thread phase based on the exterior hexagon.
 
+A subsequent flip audit evaluated visual and collision meshes separately,
+searched the six exterior-compatible flip axes, and refined the best angle and
+center against surface distance. Held-out collision-surface samples retained
+95th-percentile thread-region errors of approximately 0.20/0.10/0.10/0.13 mm
+for M4/M8/M12/M16. These are approximate candidate flips, not established exact
+symmetries of the authored assets. Combining visual and collision surfaces in
+one distance query can underestimate this mismatch.
+
+Paired contact probes compared unchanged, duplicate, and candidate-flipped
+states over six yaw phases per nut. Both faces advanced under the same world
+wrench controller. M16 retained a median 0.224 mm final-height difference after
+10 s, compared with 0.046 mm between unchanged duplicates. M4 and M12 also
+showed appreciable duplicate-run variability, so their driven results do not
+isolate flip effects. Approximate flip invariance remains a learning ablation,
+not a validated default. No explicit thread-phase feature is required merely to
+retain information: the existing identity-only relative rotation and collision
+cloud preserve it. A future flip-aware task must also update the authored
+bottom-face alignment and upright-orientation success checks; changing observations
+alone would leave conflicting task semantics.
+
 The IndustReal geometry screening independently found candidate rod/peg
 symmetries, but their centers and insertion offsets differ from NIST assets.
 Their metadata and success behavior remain unchanged pending physical checks.
+
+Experimental face-independent nut success
+----------------------------------------
+
+The symmetry teacher and its matched baseline expose an optional nut seating
+detector through ``env.terminations.progress_context.params``:
+
+* ``nut_seating_target=None`` preserves existing nut success behavior (default).
+* ``nut_seating_target=bolt_head`` measures the face toward the bolt head against
+  the physical head plane, at 4/8/12/10 mm in the M4/M8/M12/M16 bolt frames.
+* ``nut_seating_target=legacy_depth`` preserves the upright physical placement
+  implied by the old assembled offsets, while accepting either face. These
+  offsets describe partial threading, not contact with the bolt head.
+
+Both enabled modes ignore yaw, use the absolute dot product of the nut and bolt
+axes for tilt, and measure lateral distance at the selected face center. Default
+tolerances are 0.5 mm laterally, 0.025 rad in tilt, and an axial interval from
+-0.5 mm to the existing ``success_threshold`` (+1 mm by default). Success is
+immediate when all conditions hold for one control step, matching the existing
+tasks. Success reward and termination use the same geometric conditions. Other asset success behavior is
+unchanged. Observation symmetry, reset sampling, and dense path rewards are not
+modified by this detector.
+
+Nut face heights were measured from the collision meshes. In particular, the
+M16 collision bottom is at 12.656 mm, while its old authored bottom keypoint is
+at 10 mm. The legacy-depth mode compensates for this discrepancy rather than
+silently changing the upright target. Face-center checks do not establish that
+internal threads are collision-free; the detector rejects axial overtravel but
+is not a mesh-intersection test.
+
+Physical bolt-head seating remains experimental. Scripted trials from above
+the bolt reached stable submillimeter gaps for several M8/M12 starts. After
+270 simulated seconds, all six tested M4 face/yaw combinations reached stable
+0.47--0.49 mm gaps. Engaged M16 trials stopped at approximately 1.34--1.42 mm;
+the detector correctly rejected these under the 1 mm threshold. Some starts
+lost engagement and fell away. Do not interpret passing analytic pose tests as
+validation of all physical starts.

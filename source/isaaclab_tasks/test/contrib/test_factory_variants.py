@@ -1685,3 +1685,74 @@ def test_factory_symmetry_success_support_is_independent_of_flip(monkeypatch) ->
     monkeypatch.setattr(symmetry_mdp, "factory_symmetry", metadata)
     test_factory_symmetry_insertion_reward_and_termination("usba", np.pi, False, 0.0, 0.0, True)
     test_factory_symmetry_insertion_reward_and_termination("usba", np.pi / 2, False, 0.0, 0.0, False)
+
+
+@pytest.mark.parametrize("size", [4, 8, 12, 16])
+@pytest.mark.parametrize("target", ["bolt_head", "legacy_depth"])
+def test_factory_nut_seating_faces_bounds_and_immediate_success(size, target) -> None:
+    from isaaclab_tasks.contrib.nist.factory_symmetry_env_cfg import FactorySymmetryEnvCfg
+    from isaaclab_tasks.contrib.nist.mdp.rewards import success_reward
+    from isaaclab_tasks.contrib.nist.mdp.symmetry import symmetry_progress_context
+    from isaaclab_tasks.contrib.nist.mdp.terminations import success_termination
+
+    # Independently measured face planes and existing task alignment offsets [m].
+    lower, upper, head, old_bottom, old_target = {
+        4: (0.004810, 0.008017, 0.004, 0.0048, 0.01318),
+        8: (0.009338, 0.015842, 0.008, 0.0093, 0.018),
+        12: (0.012987, 0.023012, 0.012, 0.013, 0.0218),
+        16: (0.012656, 0.025656, 0.010, 0.010, 0.022),
+    }[size]
+    plane = head if target == "bolt_head" else old_target + lower - old_bottom
+    position = torch.tensor([[0.0, 0.0, plane - lower + 0.0002], [0.0, 0.0, plane + upper + 0.0002]])
+    quat = math_utils.quat_from_euler_xyz(torch.tensor([0.0, np.pi]), torch.zeros(2), torch.tensor([0.73, 2.19]))
+    held = _MeshAsset(torch.full((2,), ASSEMBLY_VARIANT_NAMES.index(f"nut_thread_m{size}")))
+    held.data = SimpleNamespace(
+        root_pos_w=wp.from_torch(position, dtype=wp.vec3), root_quat_w=wp.from_torch(quat, dtype=wp.quat)
+    )
+    fixed = SimpleNamespace(
+        data=SimpleNamespace(
+            root_pos_w=wp.zeros(2, dtype=wp.vec3, device="cpu"),
+            root_quat_w=wp.from_torch(torch.tensor([[0.0, 0.0, 0.0, 1.0]]).repeat(2, 1), dtype=wp.quat),
+        )
+    )
+    context = SimpleNamespace(
+        apply=lambda key, asset: (
+            (position + math_utils.quat_apply(quat, torch.tensor([[0.0, 0.0, old_bottom]]).repeat(2, 1)), quat)
+            if key == "held_align"
+            else (
+                torch.tensor([[0.0, 0.0, old_target]]).repeat(2, 1),
+                torch.tensor([[0.0, 0.0, 0.0, 1.0]]).repeat(2, 1),
+            )
+        )
+    )
+    env = SimpleNamespace(
+        scene={"held_asset": held, "fixed_asset": fixed},
+        num_envs=2,
+        device="cpu",
+        step_dt=0.02,
+        extras={},
+        event_manager=SimpleNamespace(get_term_cfg=lambda _: SimpleNamespace(func=context)),
+    )
+    cfg = FactorySymmetryEnvCfg().terminations.progress_context
+    cfg.params.update(nut_seating_target=target)
+    progress = symmetry_progress_context(cfg, env)
+    env.termination_manager = SimpleNamespace(get_term_cfg=lambda _: SimpleNamespace(func=progress))
+
+    def tick():
+        progress(env, **cfg.params)
+        torch.testing.assert_close(success_reward(env).bool(), success_termination(env))
+        torch.testing.assert_close(env.extras["successes"], progress.is_success)
+        return progress.is_success.clone()
+
+    assert tick().all()
+    # Invalid geometry clears success immediately; returning to the target restores it.
+    for delta, dx, tilt in [(0.002, 0.0, 0.0), (-0.002, 0.0, 0.0), (0.0, 0.002, 0.0), (0.0, 0.0, 0.1)]:
+        saved_pos, saved_quat = position.clone(), quat.clone()
+        position[:, 2] += delta
+        position[:, 0] += dx
+        if tilt:
+            quat[:] = math_utils.quat_from_euler_xyz(torch.tensor([tilt, np.pi + tilt]), torch.zeros(2), torch.zeros(2))
+        assert not tick().any()
+        position.copy_(saved_pos)
+        quat.copy_(saved_quat)
+        assert tick().all()

@@ -15,6 +15,26 @@ from dataclasses import dataclass
 import torch
 
 
+def nut_seating_errors(position: torch.Tensor, rotation: torch.Tensor, face_heights: torch.Tensor) -> torch.Tensor:
+    """Measure nut seating without selecting an authored face or yaw.
+
+    Args:
+        position: Nut root in the bolt seating frame [m], shape (N, 3).
+        rotation: Nut rotation in the bolt seating frame, shape (N, 3, 3).
+        face_heights: Local lower/upper face-center heights [m], shape (N, 2).
+
+    Returns:
+        Lateral face-center distance [m], signed axial seating gap [m], and
+        unsigned axis tilt [rad], shape (N, 3). Negative gap means overtravel.
+        This measures face centers, not mesh intersection or thread engagement.
+    """
+    axis = rotation[..., :, 2]
+    height = torch.where(axis[:, 2] >= 0, face_heights[:, 0], face_heights[:, 1])
+    face = position + height[:, None] * axis
+    tilt = torch.acos(axis[:, 2].abs().clamp(max=1.0))
+    return torch.stack((face[:, :2].norm(dim=-1), face[:, 2], tilt), dim=-1)
+
+
 @dataclass(frozen=True)
 class FactorySymmetry:
     """Held-object symmetry metadata; center is in local coordinates [m]."""

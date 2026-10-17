@@ -50,7 +50,13 @@ class FactorySymmetryBaselineEnvCfg(FactoryVariantEnvCfg):
     def __post_init__(self) -> None:
         super().__post_init__()
         self.terminations.progress_context.func = symmetry_progress_context
-        self.terminations.progress_context.params.update(position_tolerance=0.0025, orientation_tolerance=0.025)
+        self.terminations.progress_context.params.update(
+            position_tolerance=0.0025,
+            orientation_tolerance=0.025,
+            nut_seating_target=None,
+            nut_position_tolerance=0.0005,
+            nut_penetration_tolerance=0.0005,
+        )
 
 
 @configclass
