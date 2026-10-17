@@ -22,16 +22,37 @@ class FactorySymmetry:
     center: tuple[float, float, float] = (0.0, 0.0, 0.0)
     axial_order: int = 1
     reversible: bool = False
+    insertion_success: bool = False
+    """Whether the rod/peg insertion error contract has been validated for this asset."""
 
 
-def factory_symmetry(name: str, rod_axial_samples: int = 8) -> FactorySymmetry:
-    """Get nominal NIST symmetries; rods approximate continuous axial symmetry."""
+def factory_symmetry(name: str, rod_axial_samples: int = 8, *, gear_symmetry: bool = False) -> FactorySymmetry:
+    """Get nominal NIST symmetries; rods approximate continuous axial symmetry.
+
+    Args:
+        name: Assembly variant name.
+        rod_axial_samples: Number of rotations used to discretize a rod's axial symmetry.
+        gear_symmetry: Include NIST gear tooth-period rotations in observations.
+    """
     if not isinstance(rod_axial_samples, int) or rod_axial_samples < 1:
         raise ValueError("rod_axial_samples must be positive.")
     if name in {f"rod_insert_{size}mm" for size in (4, 8, 12, 16)}:
-        return FactorySymmetry((0.0, 0.0, 0.025), rod_axial_samples, True)
+        return FactorySymmetry((0.0, 0.0, 0.025), rod_axial_samples, reversible=True, insertion_success=True)
     if name in {f"peg_insert_{size}mm" for size in (4, 8, 12, 16)}:
-        return FactorySymmetry((0.0, 0.0, 0.025), 4 if name == "peg_insert_4mm" else 2, True)
+        return FactorySymmetry(
+            (0.0, 0.0, 0.025), 4 if name == "peg_insert_4mm" else 2, reversible=True, insertion_success=True
+        )
+    if gear_symmetry:
+        gears = {
+            "gear_mesh_small": (0.05075, 20),
+            "gear_mesh_medium": (0.02025, 40),
+            "gear_mesh_large": (-0.03025, 60),
+        }
+        if name in gears:
+            shaft_x, order = gears[name]
+            # The variant scene tests shaft seating without neighboring gears.
+            # Preserve its yaw-independent success contract, and never flip hubs.
+            return FactorySymmetry((shaft_x, 0.0, 0.0175), order)
     return FactorySymmetry()
 
 
@@ -65,6 +86,29 @@ def symmetry_complete_points(points: torch.Tensor, spec: FactorySymmetry) -> tor
     center = points.new_tensor(spec.center)
     seeds = points[: len(points) // count] - center
     return (torch.einsum("gij,nj->gni", rotations, seeds) + center).reshape_as(points)
+
+
+def symmetry_complete_points_masked(points: torch.Tensor, spec: FactorySymmetry) -> tuple[torch.Tensor, torch.Tensor]:
+    """Return complete point orbits [m] and a validity mask within an N-point budget.
+
+    Output shapes are (N, 3) and (N,). Unused slots are zero padded. At least one
+    full orbit must fit. Padding must be excluded from downstream pooling.
+
+    Args:
+        points: Seed candidates in authored object coordinates [m], shape (N, 3).
+        spec: Local center and finite symmetry group.
+
+    Returns:
+        Padded orbit coordinates [m] and their boolean validity mask.
+    """
+    order = len(symmetry_rotations(spec, points.device))
+    valid_count = len(points) // order * order
+    if valid_count == 0:
+        raise ValueError(f"Point budget must fit at least one {order}-point symmetry orbit.")
+    output = torch.zeros_like(points)
+    output[:valid_count] = symmetry_complete_points(points[:valid_count], spec)
+    mask = torch.arange(len(points), device=points.device) < valid_count
+    return output, mask
 
 
 def symmetry_pose_candidates(

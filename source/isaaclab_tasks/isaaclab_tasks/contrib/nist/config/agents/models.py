@@ -97,23 +97,37 @@ class PointSetEncoder(nn.Module):
 
     Coordinates stay in the robot base frame [m]. No per-slot normalization,
     independent centering, or learned alignment is applied.
+    An optional fourth channel marks valid points; empty groups pool to zero.
     """
 
     def __init__(
         self, input_shape: tuple[int, ...], output_dim: int = 128, point_counts: tuple[int, int, int] = (256, 256, 256)
     ) -> None:
         super().__init__()
-        if len(point_counts) != 3 or tuple(input_shape) != (sum(point_counts), 3) or min(point_counts) < 1:
-            raise ValueError("PointSetEncoder expects (sum(point_counts), 3) and positive counts.")
+        if (
+            len(point_counts) != 3
+            or len(input_shape) != 2
+            or input_shape[0] != sum(point_counts)
+            or input_shape[1] not in (3, 4)
+            or min(point_counts) < 1
+        ):
+            raise ValueError("PointSetEncoder expects (sum(point_counts), 3 or 4) and positive counts.")
         self.output_dim = output_dim
         self.point_counts = point_counts
         self.points = nn.Sequential(nn.Linear(3, 32), nn.ELU(), nn.Linear(32, 64), nn.ELU())
         self.projection = nn.Linear(3 * 64, output_dim)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        features = self.points(x)
+        if x.shape[-1] == 3:
+            features = self.points(x)
+            groups = features.split(self.point_counts, dim=-2)
+            return self.projection(torch.cat([group.amax(dim=-2) for group in groups], dim=-1))
+        mask = x[..., 3:4] > 0
+        features = self.points(torch.where(mask, x[..., :3], 0.0)).masked_fill(~mask, -torch.inf)
         groups = features.split(self.point_counts, dim=-2)
-        return self.projection(torch.cat([group.amax(dim=-2) for group in groups], dim=-1))
+        masks = mask.split(self.point_counts, dim=-2)
+        pooled = [torch.where(valid.any(dim=-2), group.amax(dim=-2), 0.0) for group, valid in zip(groups, masks)]
+        return self.projection(torch.cat(pooled, dim=-1))
 
 
 class SymmetryPoseEncoder(nn.Module):

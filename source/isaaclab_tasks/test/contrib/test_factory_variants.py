@@ -1587,3 +1587,101 @@ def test_factory_symmetry_insertion_reward_and_termination(name, yaw, flipped, z
     assert float(success_reward(env)) == float(expected)
     assert bool(env.extras["successes"]) == expected
     assert FactoryVariantEnvCfg().terminations.progress_context.func is variant_progress_context
+
+
+@pytest.mark.parametrize("order", [20, 40, 60])
+def test_factory_symmetry_masked_point_orbits(order: int) -> None:
+    from isaaclab_tasks.contrib.nist.config.agents.models import PointSetEncoder
+    from isaaclab_tasks.contrib.nist.symmetry import (
+        FactorySymmetry,
+        symmetry_complete_points_masked,
+        symmetry_rotations,
+    )
+
+    torch.manual_seed(19)
+    spec = FactorySymmetry(center=(0.02, 0.0, 0.015), axial_order=order)
+    points, mask = symmetry_complete_points_masked(torch.randn(256, 3), spec)
+    assert int(mask.sum()) == 240
+    center = points.new_tensor(spec.center)
+    rotated = (points - center) @ symmetry_rotations(spec)[1].T + center
+    valid = points[mask]
+    assert torch.cdist(valid, rotated[mask], compute_mode="donot_use_mm_for_euclid_dist").amin(-1).max() < 2e-6
+    encoder = PointSetEncoder((768, 4), 8)
+    cloud = torch.cat((points, mask[:, None]), -1).repeat(3, 1)[None]
+    expected = encoder(cloud)
+    changed = cloud.clone()
+    changed[..., :3] = torch.where(changed[..., 3:] > 0, changed[..., :3], 1e6)
+    changed = torch.cat([group[:, torch.randperm(256)] for group in changed.split(256, dim=1)], dim=1)
+    torch.testing.assert_close(encoder(changed), expected)
+    encoder(cloud).square().sum().backward()
+    assert all(p.grad is not None and torch.isfinite(p.grad).all() for p in encoder.parameters())
+    with pytest.raises(ValueError, match="at least"):
+        symmetry_complete_points_masked(torch.zeros(order - 1, 3), spec)
+
+
+def test_factory_symmetry_masked_points_preserve_legacy_and_empty_groups() -> None:
+    from isaaclab_tasks.contrib.nist.config.agents.models import PointSetEncoder
+    from isaaclab_tasks.contrib.nist.symmetry import (
+        factory_symmetry,
+        symmetry_complete_points,
+        symmetry_complete_points_masked,
+    )
+
+    seeds = torch.randn(256, 3)
+    spec = factory_symmetry("rod_insert_12mm")
+    points, mask = symmetry_complete_points_masked(seeds, spec)
+    torch.testing.assert_close(points, symmetry_complete_points(seeds, spec))
+    assert mask.all()
+    legacy = PointSetEncoder((768, 3), 8)
+    masked = PointSetEncoder((768, 4), 8)
+    masked.load_state_dict(legacy.state_dict())
+    cloud = points.repeat(3, 1)[None]
+    torch.testing.assert_close(legacy(cloud), masked(torch.cat((cloud, torch.ones_like(cloud[..., :1])), -1)))
+    empty = torch.zeros(1, 768, 4)
+    assert torch.isfinite(masked(empty)).all()
+
+
+@pytest.mark.parametrize(
+    "size,order,shaft_x", [("small", 20, 0.05075), ("medium", 40, 0.02025), ("large", 60, -0.03025)]
+)
+def test_factory_symmetry_gears_are_opt_in_rotation_only(size: str, order: int, shaft_x: float) -> None:
+    from isaaclab_tasks.contrib.nist.config.agents.models import SymmetryPoseEncoder
+    from isaaclab_tasks.contrib.nist.factory_symmetry_env_cfg import FactorySymmetryEnvCfg
+    from isaaclab_tasks.contrib.nist.symmetry import factory_symmetry, symmetry_pose_candidates, symmetry_rotations
+
+    name = f"gear_mesh_{size}"
+    assert factory_symmetry(name).axial_order == 1
+    spec = factory_symmetry(name, gear_symmetry=True)
+    assert spec.axial_order == order
+    assert not spec.reversible
+    assert not spec.insertion_success  # Shaft seating has no tooth-phase requirement.
+    assert spec.center[0] == shaft_x
+    cfg = FactorySymmetryEnvCfg(gear_symmetry=True)
+    assert cfg.observations.perception.scene_point_cloud.params["include_validity"]
+    assert cfg.observations.perception.scene_point_cloud.params["gear_symmetry"]
+    assert cfg.observations.alignment.pose.params["gear_symmetry"]
+    rotations = symmetry_rotations(spec)
+    center = torch.tensor([spec.center])
+    mask = torch.ones(1, order)
+    position = torch.zeros(1, 3)
+    original = symmetry_pose_candidates(position, torch.eye(3)[None], center, rotations[None], mask)
+    rotation = rotations[1:2]
+    position = center - (rotation @ center[..., None]).squeeze(-1)
+    changed = symmetry_pose_candidates(position, rotation, center, rotations[None], mask)
+    encoder = SymmetryPoseEncoder((order, 10), 8)
+    torch.testing.assert_close(encoder(original), encoder(changed), atol=1e-6, rtol=1e-5)
+
+
+def test_factory_symmetry_success_support_is_independent_of_flip(monkeypatch) -> None:
+    import isaaclab_tasks.contrib.nist.mdp.symmetry as symmetry_mdp
+    from isaaclab_tasks.contrib.nist.symmetry import FactorySymmetry, factory_symmetry
+
+    # A validated rotation-only contract must use full yaw error, unlike legacy USB-A.
+    def metadata(name, rod_axial_samples=8):
+        if name == "usba":
+            return FactorySymmetry(axial_order=2, insertion_success=True)
+        return factory_symmetry(name, rod_axial_samples)
+
+    monkeypatch.setattr(symmetry_mdp, "factory_symmetry", metadata)
+    test_factory_symmetry_insertion_reward_and_termination("usba", np.pi, False, 0.0, 0.0, True)
+    test_factory_symmetry_insertion_reward_and_termination("usba", np.pi / 2, False, 0.0, 0.0, False)

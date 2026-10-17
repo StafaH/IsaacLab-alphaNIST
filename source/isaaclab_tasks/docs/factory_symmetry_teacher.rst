@@ -46,14 +46,16 @@ right-multiplies relative rotations by precisely the same group.
 * NIST rods: K axial rotations and their end-for-end counterparts, 2K candidates.
 * NIST peg 4: four axial orientations with end reversal, eight candidates.
 * NIST pegs 8/12/16: two axial orientations with end reversal, four candidates.
-* Other assets, including IndustReal variants: identity only. Their authored
+* With gear symmetry disabled, other assets (including IndustReal variants) use
+  identity only. Their authored
   origin is retained until centered geometry and symmetries are explicitly
   validated. No symmetry is inferred from an asset's name or silhouette.
 
 Set ``FactorySymmetryEnvCfg(rod_axial_samples=16)`` to configure both observation
 branches together. The default is K=8. Each held cloud retains 256 points:
 16 seeds times 16 group elements at K=8, or eight seeds times 32 elements at K=16.
-The point budget must be divisible by every active group order. Never truncate
+Without validity masks, the point budget must be divisible by every active group
+order. Never truncate
 or individually subsample completed orbits. Fixed and robot clouds are unchanged.
 The preparation happens once, before rollout; subsequent steps only transform
 points as in the original scene-cloud implementation.
@@ -110,3 +112,60 @@ assets. All three describe one candidate, selected by the minimum maximum
 normalized error. Thus a successful candidate always wins, without mixing an
 endpoint's depth with the opposite endpoint's orientation. Candidate selection
 only affects task metrics, never the observation history or object frame.
+
+Experimental gear observations and masked point sets
+---------------------------------------------------
+
+``env.gear_symmetry=True`` opts into NIST gear observation symmetry: 20, 40,
+and 60 axial rotations for small, medium, and large gears respectively. Their
+authored shaft centers are used; top/bottom flips are not included. Both the
+point-cloud and relative-pose branches use the same group. This changes the
+observation shapes and requires a new checkpoint. The default remains disabled.
+
+The current variant scene contains the held gear and the gear base, without
+neighboring gears. Physical probes found that half-tooth rotations also seat
+on the shaft. Consequently, gear success retains the existing shaft-seating
+test; this option does not introduce a tooth-phase alignment requirement.
+``FactorySymmetry.insertion_success`` separately identifies assets validated
+for the rod/peg insertion-error contract, independently of ``reversible``.
+
+With gears enabled, the cloud adds a fourth validity channel. The point encoder
+ignores invalid points before its shared MLP and max pooling; empty groups pool
+to zero. Validity is updated from the selected held variant each observation.
+The original three-coordinate interface and encoder weights remain supported.
+``symmetry_complete_points_masked`` retains complete orbits, pads the unused
+budget, and returns a boolean mask. The strict ``symmetry_complete_points``
+API still rejects non-divisible budgets.
+
+At 256 held points, each gear has 240 valid points: 12, 6, or 4 independent seeds.
+A surface-coverage screening over 30 sampling seeds found this insufficient for
+the medium/large gears. For a gear experiment, use 1,920 held points with matching
+actor and critic encoder counts::
+
+    env.gear_symmetry=True
+    env.observations.perception.scene_point_cloud.params.held_num_points=1920
+    agent.actor.encoder_cfg.perception.point_counts=[256,1920,256]
+    agent.critic.encoder_cfg.perception.point_counts=[256,1920,256]
+
+This gives 96/48/32 gear seeds and 2,432 total points per observation. Relative to
+the default 768 XYZ points, pointwise encoder work scales with approximately
+3.17 times as many points, and XYZ-plus-mask observation storage is 4.22 times
+larger. These ratios exclude the other policy inputs and network layers. Check
+memory at the intended PPO minibatch size before scaling training. Improved
+surface coverage is not evidence of improved policy learning.
+
+Nuts and other asset families
+----------------------------
+
+Nuts remain identity-only. Passive and controlled-rotation probes of the four
+NIST nut sizes supported thread contact with either face downward, but showed
+yaw-dependent and face-dependent engagement heights. Short driven motions
+followed the configured pitch in both orientations. A longer controlled probe
+from engaged starts brought M8/M12/M16 within 0.5 mm of the reference seating
+height with either face downward; M4 retained approximately 3--4 mm after 30 s.
+These checks did not establish full insertion from above, exact flip symmetry, or interchangeability
+at fixed thread phase. Do not discard thread phase based on the exterior hexagon.
+
+The IndustReal geometry screening independently found candidate rod/peg
+symmetries, but their centers and insertion offsets differ from NIST assets.
+Their metadata and success behavior remain unchanged pending physical checks.

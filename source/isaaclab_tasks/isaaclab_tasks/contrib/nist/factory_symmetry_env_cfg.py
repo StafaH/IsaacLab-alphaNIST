@@ -59,8 +59,12 @@ class FactorySymmetryEnvCfg(FactorySymmetryBaselineEnvCfg):
 
     observations: FactorySymmetryObservationsCfg = FactorySymmetryObservationsCfg()
     rod_axial_samples: int = 8
+    gear_symmetry: bool = False
 
     def __post_init__(self) -> None:
         super().__post_init__()
         self.observations.alignment.pose.params["rod_axial_samples"] = self.rod_axial_samples
         self.observations.perception.scene_point_cloud.params["held_symmetry_axial_samples"] = self.rod_axial_samples
+        if self.gear_symmetry:
+            self.observations.alignment.pose.params["gear_symmetry"] = True
+            self.observations.perception.scene_point_cloud.params.update(gear_symmetry=True, include_validity=True)

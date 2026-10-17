@@ -16,7 +16,7 @@ from isaaclab.managers import ManagerTermBase, SceneEntityCfg
 from isaaclab.sim.utils import resolve_matching_prims_from_source
 
 from ..assembly_variants import ASSEMBLY_VARIANT_NAMES
-from ..symmetry import factory_symmetry, symmetry_complete_points
+from ..symmetry import factory_symmetry, symmetry_complete_points, symmetry_complete_points_masked
 from ..utils.pose_offset import Offset
 from .assembly_variants import assembly_variant_context
 
@@ -224,14 +224,28 @@ class scene_point_cloud_b(ManagerTermBase):
 
         fixed_points = _sample_variant_points(env, fixed_asset, point_counts[0])
         held_points = _sample_variant_points(env, held_asset, point_counts[1])
+        self._held_point_mask = torch.ones(held_points.shape[:2], dtype=torch.bool, device=held_points.device)
         axial_samples = cfg.params.get("held_symmetry_axial_samples")
+        gear_symmetry = cfg.params.get("gear_symmetry", False)
         if axial_samples is not None:
-            held_points = torch.stack(
-                [
-                    symmetry_complete_points(points, factory_symmetry(name, axial_samples))
+            if cfg.params.get("include_validity", False):
+                clouds = [
+                    symmetry_complete_points_masked(
+                        points, factory_symmetry(name, axial_samples, gear_symmetry=gear_symmetry)
+                    )
                     for name, points in zip(ASSEMBLY_VARIANT_NAMES, held_points, strict=True)
                 ]
-            )
+                held_points = torch.stack([cloud for cloud, _ in clouds])
+                self._held_point_mask = torch.stack([mask for _, mask in clouds])
+            else:
+                held_points = torch.stack(
+                    [
+                        symmetry_complete_points(
+                            points, factory_symmetry(name, axial_samples, gear_symmetry=gear_symmetry)
+                        )
+                        for name, points in zip(ASSEMBLY_VARIANT_NAMES, held_points, strict=True)
+                    ]
+                )
         robot_points, robot_body_ids = _sample_articulation_points(env, robot_asset, robot_asset_cfg, point_counts[2])
         self._kernel_inputs = (
             wp.from_torch(fixed_points, dtype=wp.vec3f),
@@ -249,6 +263,12 @@ class scene_point_cloud_b(ManagerTermBase):
         output = wp.empty((env.num_envs, sum(point_counts)), dtype=wp.vec3f, device=env.device)
         self._kernel_outputs = (output,)
         output_torch = wp.to_torch(output)
+        self._point_coordinates = output_torch
+        self._held_variant_ids = held_asset.mesh_variant_ids.torch
+        self._validity_output = None
+        if cfg.params.get("include_validity", False):
+            self._validity_output = torch.ones((*output_torch.shape[:-1], 4), device=output_torch.device)
+            output_torch = self._validity_output
         self._output_torch = output_torch.flatten(1) if cfg.params.get("flatten", True) else output_torch
 
     def __call__(
@@ -262,12 +282,17 @@ class scene_point_cloud_b(ManagerTermBase):
         robot_num_points: int = 256,
         flatten: bool = True,
         held_symmetry_axial_samples: int | None = None,
+        include_validity: bool = False,
+        gear_symmetry: bool = False,
     ) -> torch.Tensor:
         """Return surface points [m], with fixed, held, then robot groups.
 
         ``held_symmetry_axial_samples`` opts into finite-group held sampling at
         initialization. None preserves original sampling; rods use 2K elements.
         The selected encoder must ignore order within each group.
+        ``include_validity`` appends a fourth validity channel and allows padded
+        complete orbits when a symmetry order does not divide the point budget.
+        ``gear_symmetry`` includes nominal NIST gear tooth-period rotations.
         """
         wp.launch(
             _scene_point_cloud_in_root_frame,
@@ -276,6 +301,11 @@ class scene_point_cloud_b(ManagerTermBase):
             outputs=self._kernel_outputs,
             device=self.device,
         )
+        if self._validity_output is not None:
+            self._validity_output[..., :3] = self._point_coordinates
+            self._validity_output[:, fixed_num_points : fixed_num_points + held_num_points, 3] = self._held_point_mask[
+                self._held_variant_ids.long()
+            ]
         return self._output_torch
 
 
