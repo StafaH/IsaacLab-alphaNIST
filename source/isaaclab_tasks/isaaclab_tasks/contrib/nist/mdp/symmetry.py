@@ -39,7 +39,10 @@ class symmetry_relative_pose(target_asset_pose_in_root_asset_frame):
         super().__init__(cfg, env)
         specs = [
             factory_symmetry(
-                name, cfg.params.get("rod_axial_samples", 8), gear_symmetry=cfg.params.get("gear_symmetry", False)
+                name,
+                cfg.params.get("rod_axial_samples", 8),
+                gear_symmetry=cfg.params.get("gear_symmetry", False),
+                nut_symmetry=cfg.params.get("nut_symmetry"),
             )
             for name in ASSEMBLY_VARIANT_NAMES
         ]
@@ -62,6 +65,7 @@ class symmetry_relative_pose(target_asset_pose_in_root_asset_frame):
         root_asset_offset: Offset | str = "fixed_tip",
         rod_axial_samples: int = 8,
         gear_symmetry: bool = False,
+        nut_symmetry: str | None = None,
     ) -> torch.Tensor:
         """Return center [m], 6D rotation, validity candidates, shape (N, G, 10)."""
         raw = super().__call__(env, target_asset_cfg, root_asset_cfg, target_asset_offset, root_asset_offset)

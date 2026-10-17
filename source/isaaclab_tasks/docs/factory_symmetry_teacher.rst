@@ -226,3 +226,33 @@ the bolt reached stable submillimeter gaps for several M8/M12 starts. After
 the detector correctly rejected these under the 1 mm threshold. Some starts
 lost engagement and fell away. Do not interpret passing analytic pose tests as
 validation of all physical starts.
+
+Nut observation ablation
+-----------------------
+
+``env.nut_symmetry=identity`` uses a centered, face-sensitive nut pose and the
+ordinary sampled collision cloud. ``env.nut_symmetry=flip`` uses the same center
+and encoders, with two pose candidates and complete two-point orbits. Both modes
+retain axial thread phase: no sixfold yaw pooling is applied. None (the default)
+preserves the previous nut observation origin and sampling. The optional flip is
+an approximation of the authored geometry and requires a new checkpoint.
+
+The candidate transform is a transverse half-turn followed by an axial rotation
+of 120/300/120/60 degrees for M4/M8/M12/M16, about each collision midplane.
+These angles are the rounded exterior-compatible candidates from the mesh audit,
+not additional equivalent yaw angles. ``FactorySymmetry.flip_yaw`` stores this
+axial component in radians; its default of zero preserves rod/peg behavior.
+
+``reset_variant_held_asset_on_fixed_asset(nut_face_flip=True)`` applies the same
+candidate transform after sampling the nut's assembly pose. Other assets and the
+default reset path are unchanged. Flipping a pose does not guarantee contact
+validity: reset-bank generation must still apply collision and IK acceptance.
+For balanced experiments, use separate reset labels for the two faces and
+uniform joint-cell sampling across face and nut size, sharing one bank between
+the observation variants. Use an upright gripper solve when grasping flipped
+nuts so the arm is not asked to approach from below the workspace.
+
+The existing Factory reward contains terminal success and action/torque/failure
+penalties, with no dense insertion-path reward. A matched observation comparison
+can retain these rewards and use ``nut_seating_target=legacy_depth`` in both arms
+of the experiment; adding dense shaping would be a separate change.

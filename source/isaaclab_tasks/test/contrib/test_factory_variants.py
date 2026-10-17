@@ -1756,3 +1756,87 @@ def test_factory_nut_seating_faces_bounds_and_immediate_success(size, target) ->
         position.copy_(saved_pos)
         quat.copy_(saved_quat)
         assert tick().all()
+
+
+@pytest.mark.parametrize("size", [4, 8, 12, 16])
+def test_factory_nut_observation_flip_preserves_phase_and_legacy(size: int) -> None:
+    from isaaclab_tasks.contrib.nist.config.agents.models import PointSetEncoder, SymmetryPoseEncoder
+    from isaaclab_tasks.contrib.nist.symmetry import (
+        factory_symmetry,
+        symmetry_complete_points,
+        symmetry_pose_candidates,
+        symmetry_rotations,
+    )
+
+    name = f"nut_thread_m{size}"
+    legacy = factory_symmetry(name)
+    identity = factory_symmetry(name, nut_symmetry="identity")
+    flipped = factory_symmetry(name, nut_symmetry="flip")
+    assert legacy.center == (0.0, 0.0, 0.0) and not legacy.reversible
+    assert identity.center == flipped.center
+    assert not identity.reversible and flipped.reversible
+    assert not flipped.insertion_success
+    group = symmetry_rotations(flipped)
+    assert len(group) == 2
+    torch.testing.assert_close(group[1] @ group[1], torch.eye(3))
+    assert torch.linalg.det(group[1]) > 0.99999
+    center = torch.tensor(flipped.center)
+    position = center - (group @ center)
+    candidates = symmetry_pose_candidates(
+        position, group, center.expand(2, -1), group.expand(2, -1, -1, -1), torch.ones(2, 2)
+    )
+    encoder = SymmetryPoseEncoder((2, 10), 8)
+    torch.testing.assert_close(encoder(candidates)[0], encoder(candidates)[1], atol=1e-6, rtol=1e-5)
+    points = symmetry_complete_points(torch.randn(256, 3) * 0.01, flipped)
+    moved = (points - center) @ group[1].T + center
+    cloud = torch.stack([points, moved]).repeat(1, 3, 1)
+    point_encoder = PointSetEncoder((768, 3), 8)
+    torch.testing.assert_close(point_encoder(cloud)[0], point_encoder(cloud)[1], atol=1e-6, rtol=1e-5)
+    # Face pooling must not erase arbitrary thread yaw as sixfold pooling would.
+    yaw = math_utils.matrix_from_quat(
+        math_utils.quat_from_euler_xyz(torch.zeros(1), torch.zeros(1), torch.tensor([np.pi / 3]))
+    )
+    assert not torch.isclose(yaw[:, None], group[None], atol=1e-5).all(dim=-1).all(dim=-1).any()
+
+
+def test_factory_nut_reset_flip_preserves_center_and_other_assets() -> None:
+    from isaaclab_tasks.contrib.nist.symmetry import factory_symmetry
+
+    context, fixed, held = _variant_context()
+    n = len(ASSEMBLY_VARIANTS)
+    fixed.data = SimpleNamespace(
+        root_pos_w=wp.zeros(n, dtype=wp.vec3, device="cpu"),
+        root_quat_w=wp.from_torch(torch.tensor([[0.0, 0.0, 0.0, 1.0]]).repeat(n, 1), dtype=wp.quat),
+    )
+    held.data = SimpleNamespace(default_root_state=wp.zeros((n, 13), dtype=float, device="cpu"))
+    outputs = []
+    held.write_root_pose_to_sim = lambda pose, env_ids: outputs.append(pose.clone())
+    held.write_root_com_velocity_to_sim = lambda vel, env_ids: None
+    env = SimpleNamespace(
+        device="cpu",
+        scene={"held_asset": held, "fixed_asset": fixed},
+        event_manager=SimpleNamespace(get_term_cfg=lambda _: SimpleNamespace(func=context)),
+    )
+    for flip in (False, True):
+        torch.manual_seed(59)
+        factory_events.reset_variant_held_asset_on_fixed_asset(
+            env,
+            torch.arange(n),
+            (0.7, 0.7),
+            SceneEntityCfg("fixed_asset"),
+            SceneEntityCfg("held_asset"),
+            nut_face_flip=flip,
+        )
+    normal, flipped = outputs
+    for i, name in enumerate(ASSEMBLY_VARIANT_NAMES):
+        if not name.startswith("nut_thread_"):
+            torch.testing.assert_close(normal[i], flipped[i])
+            continue
+        center = torch.tensor(factory_symmetry(name, nut_symmetry="flip").center)[None]
+        before = normal[i : i + 1, :3] + math_utils.quat_apply(normal[i : i + 1, 3:], center)
+        after = flipped[i : i + 1, :3] + math_utils.quat_apply(flipped[i : i + 1, 3:], center)
+        torch.testing.assert_close(before, after)
+        axis = torch.tensor([[0.0, 0.0, 1.0]])
+        torch.testing.assert_close(
+            math_utils.quat_apply(normal[i : i + 1, 3:], axis), -math_utils.quat_apply(flipped[i : i + 1, 3:], axis)
+        )

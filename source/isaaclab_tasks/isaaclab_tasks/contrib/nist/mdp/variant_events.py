@@ -20,6 +20,8 @@ from isaaclab.utils import math as math_utils
 
 from ..assembly_profile import UniformPoseNoise
 from ..assembly_profile_cfg import UniformPoseNoiseCfg
+from ..assembly_variants import ASSEMBLY_VARIANT_NAMES
+from ..symmetry import factory_symmetry, symmetry_rotations
 from ..utils import reset_state
 from .assembly_variants import assembly_variant_context
 
@@ -114,6 +116,7 @@ def reset_variant_held_asset_on_fixed_asset(
     pose_noise: UniformPoseNoiseCfg | None = None,
     debug_term: bool = False,
     variant_context: str = "assembly_variants",
+    nut_face_flip: bool = False,
 ):
     """Seat the held asset somewhere along the assembly path of the fixed asset.
 
@@ -124,6 +127,8 @@ def reset_variant_held_asset_on_fixed_asset(
     Args:
         assembly_fraction_range: ``(lo, hi)`` fraction range to sample. Values above ``1`` continue
             past the entry along the same direction.
+        nut_face_flip: Apply the experimental approximate nut flip about its
+            center after sampling the assembly pose. Other assets are unchanged.
         fixed_asset_cfg: The asset the path is measured against.
         held_asset_cfg: The asset being placed.
         pose_noise: Extra uniform pose noise on top of the sampled path pose, in the fixed asset
@@ -158,6 +163,19 @@ def reset_variant_held_asset_on_fixed_asset(
             fixed_root_pos_w[env_ids], fixed_root_quat_w[env_ids], pos_offset, quat_offset
         )
         pose = torch.cat(variants.subtract("held_align", pos, quat, env_ids), dim=1)
+        if nut_face_flip:
+            ids = variants.variant_ids[env_ids]
+            for index, name in enumerate(ASSEMBLY_VARIANT_NAMES):
+                if not name.startswith("nut_thread_"):
+                    continue
+                mask = ids == index
+                spec = factory_symmetry(name, nut_symmetry="flip")
+                flip = math_utils.quat_from_matrix(symmetry_rotations(spec, env.device)[1:])
+                old_quat = pose[mask, 3:]
+                center = pose.new_tensor(spec.center).expand(old_quat.shape[0], -1)
+                new_quat = math_utils.quat_mul(old_quat, flip.expand_as(old_quat))
+                pose[mask, :3] += math_utils.quat_apply(old_quat, center) - math_utils.quat_apply(new_quat, center)
+                pose[mask, 3:] = new_quat
         vel = wp.to_torch(held_asset.data.default_root_state)[env_ids, 7:]
         held_asset.write_root_pose_to_sim(pose, env_ids=env_ids)
         held_asset.write_root_com_velocity_to_sim(vel, env_ids=env_ids)

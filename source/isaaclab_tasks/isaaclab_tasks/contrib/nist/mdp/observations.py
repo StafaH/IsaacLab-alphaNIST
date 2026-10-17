@@ -231,7 +231,13 @@ class scene_point_cloud_b(ManagerTermBase):
             if cfg.params.get("include_validity", False):
                 clouds = [
                     symmetry_complete_points_masked(
-                        points, factory_symmetry(name, axial_samples, gear_symmetry=gear_symmetry)
+                        points,
+                        factory_symmetry(
+                            name,
+                            axial_samples,
+                            gear_symmetry=gear_symmetry,
+                            nut_symmetry=cfg.params.get("nut_symmetry"),
+                        ),
                     )
                     for name, points in zip(ASSEMBLY_VARIANT_NAMES, held_points, strict=True)
                 ]
@@ -241,7 +247,13 @@ class scene_point_cloud_b(ManagerTermBase):
                 held_points = torch.stack(
                     [
                         symmetry_complete_points(
-                            points, factory_symmetry(name, axial_samples, gear_symmetry=gear_symmetry)
+                            points,
+                            factory_symmetry(
+                                name,
+                                axial_samples,
+                                gear_symmetry=gear_symmetry,
+                                nut_symmetry=cfg.params.get("nut_symmetry"),
+                            ),
                         )
                         for name, points in zip(ASSEMBLY_VARIANT_NAMES, held_points, strict=True)
                     ]
@@ -284,6 +296,7 @@ class scene_point_cloud_b(ManagerTermBase):
         held_symmetry_axial_samples: int | None = None,
         include_validity: bool = False,
         gear_symmetry: bool = False,
+        nut_symmetry: str | None = None,
     ) -> torch.Tensor:
         """Return surface points [m], with fixed, held, then robot groups.
 
@@ -293,6 +306,7 @@ class scene_point_cloud_b(ManagerTermBase):
         ``include_validity`` appends a fourth validity channel and allows padded
         complete orbits when a symmetry order does not divide the point budget.
         ``gear_symmetry`` includes nominal NIST gear tooth-period rotations.
+        ``nut_symmetry`` selects centered identity or approximate flip nut inputs.
         """
         wp.launch(
             _scene_point_cloud_in_root_frame,

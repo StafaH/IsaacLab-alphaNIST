@@ -44,18 +44,37 @@ class FactorySymmetry:
     reversible: bool = False
     insertion_success: bool = False
     """Whether the rod/peg insertion error contract has been validated for this asset."""
+    flip_yaw: float = 0.0
+    """Axial rotation composed with the transverse flip [rad]."""
 
 
-def factory_symmetry(name: str, rod_axial_samples: int = 8, *, gear_symmetry: bool = False) -> FactorySymmetry:
+def factory_symmetry(
+    name: str, rod_axial_samples: int = 8, *, gear_symmetry: bool = False, nut_symmetry: str | None = None
+) -> FactorySymmetry:
     """Get nominal NIST symmetries; rods approximate continuous axial symmetry.
 
     Args:
         name: Assembly variant name.
         rod_axial_samples: Number of rotations used to discretize a rod's axial symmetry.
         gear_symmetry: Include NIST gear tooth-period rotations in observations.
+        nut_symmetry: None preserves existing inputs; ``identity`` centers nut
+            inputs, while ``flip`` additionally pools over an approximate face flip.
     """
     if not isinstance(rod_axial_samples, int) or rod_axial_samples < 1:
         raise ValueError("rod_axial_samples must be positive.")
+    if nut_symmetry not in (None, "identity", "flip"):
+        raise ValueError("nut_symmetry must be None, 'identity', or 'flip'.")
+    nuts = {
+        "nut_thread_m4": (0.0064135, 120.0),
+        "nut_thread_m8": (0.012590, 300.0),
+        "nut_thread_m12": (0.0179995, 120.0),
+        "nut_thread_m16": (0.019156, 60.0),
+    }
+    if nut_symmetry is not None and name in nuts:
+        center_z, angle = nuts[name]
+        return FactorySymmetry(
+            center=(0.0, 0.0, center_z), reversible=nut_symmetry == "flip", flip_yaw=math.radians(angle)
+        )
     if name in {f"rod_insert_{size}mm" for size in (4, 8, 12, 16)}:
         return FactorySymmetry((0.0, 0.0, 0.025), rod_axial_samples, reversible=True, insertion_success=True)
     if name in {f"peg_insert_{size}mm" for size in (4, 8, 12, 16)}:
@@ -88,7 +107,8 @@ def symmetry_rotations(spec: FactorySymmetry, device: str | torch.device = "cpu"
     rotations[:, 1, 0] = s
     rotations[:, 1, 1] = c
     if spec.reversible:
-        flip = torch.diag(rotations.new_tensor([1.0, -1.0, -1.0]))
+        c, s = math.cos(spec.flip_yaw), math.sin(spec.flip_yaw)
+        flip = rotations.new_tensor([[c, s, 0.0], [s, -c, 0.0], [0.0, 0.0, -1.0]])
         rotations = torch.cat((rotations, rotations @ flip))
     return rotations
 
