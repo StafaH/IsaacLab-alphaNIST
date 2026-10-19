@@ -40,6 +40,7 @@ from isaaclab_tasks.contrib.nist.assembly_variants import (
 from isaaclab_tasks.contrib.nist.config.agents.mixed_rollout_distillation import MixedRolloutDistillation
 from isaaclab_tasks.contrib.nist.config.agents.models import (
     DepthEncoder,
+    DepthHistoryEncoder,
     MLPEncoder,
     SimBaBlock,
     SimBaModel,
@@ -263,6 +264,28 @@ def test_factory_depth_preprocessing_and_encoder() -> None:
     assert encoder(image).shape == (1, 8)
 
 
+@pytest.mark.parametrize("pooling", ["avg", "spatial_softmax"])
+@pytest.mark.parametrize("checkpoint_frames", [False, True])
+def test_factory_depth_history_preserves_order_and_frame_gradients(pooling: str, checkpoint_frames: bool) -> None:
+    """All frames use the same encoder while temporal order remains observable."""
+    torch.manual_seed(42)
+    encoder = DepthHistoryEncoder((3, 16, 16, 2), output_dim=8, pooling=pooling, checkpoint_frames=checkpoint_frames)
+    frames = torch.rand(2, 3, 16, 16, 2, requires_grad=True)
+    actual = encoder(frames)
+    # A batched call to the single-frame encoder is an independent reference for sharing.
+    expected = encoder.fusion(encoder.frame_encoder(frames.flatten(0, 1)).reshape(2, -1))
+    torch.testing.assert_close(actual, expected)
+    assert not torch.allclose(actual, encoder(frames.flip(1)))
+    inputs = (frames, *encoder.parameters())
+    actual_grads = torch.autograd.grad(actual.square().sum(), inputs, retain_graph=True)
+    expected_grads = torch.autograd.grad(expected.square().sum(), inputs)
+    for actual_grad, expected_grad in zip(actual_grads, expected_grads, strict=True):
+        torch.testing.assert_close(actual_grad, expected_grad)
+        assert torch.isfinite(actual_grad).all()
+    assert (actual_grads[0].abs().sum(dim=(0, 2, 3, 4)) > 0).all()
+    assert actual_grads[1].abs().sum() > 0
+
+
 def test_factory_depth_spatial_softmax_preserves_feature_locations() -> None:
     """Spatial softmax returns channel-wise coordinates and supports a depth encoder."""
     features = torch.full((1, 2, 3, 5), -50.0)
@@ -286,17 +309,24 @@ def test_factory_depth_spatial_softmax_loads_across_image_resolutions() -> None:
 
 
 @pytest.mark.parametrize("pooling", ["avg", "spatial_softmax"])
+@pytest.mark.parametrize("history_length", [0, 3])
 @pytest.mark.parametrize(
     "runner_cfg", [FactoryDepthDistillationRunnerCfg, FactoryDepthThirdPersonDistillationRunnerCfg]
 )
-def test_factory_depth_student_exports_all_cameras(runner_cfg: type, pooling: str) -> None:
+def test_factory_depth_student_exports_all_cameras(runner_cfg: type, pooling: str, history_length: int) -> None:
     """Exported student inference preserves both wrist inputs and the optional external input."""
     cfg = runner_cfg()
-    for encoder_cfg in cfg.student.encoder_cfg.values():
-        encoder_cfg.pooling = pooling
+    for group, encoder_cfg in cfg.student.encoder_cfg.items():
+        if history_length:
+            cfg.student.encoder_cfg[group] = SimBaModelCfg.DepthHistoryEncoderCfg(
+                pooling=pooling, checkpoint_frames=True
+            )
+        else:
+            encoder_cfg.pooling = pooling
     groups = cfg.obs_groups["student"]
+    image_shape = (history_length, 16, 16, 2) if history_length else (16, 16, 2)
     obs = TensorDict(
-        {group: torch.zeros(2, 85) if group == "proprio" else torch.zeros(2, 16, 16, 2) for group in groups},
+        {group: torch.zeros(2, 85) if group == "proprio" else torch.zeros(2, *image_shape) for group in groups},
         batch_size=[2],
     )
     model_cfg = cfg.student.to_dict()

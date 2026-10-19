@@ -19,6 +19,7 @@ from rsl_rl.modules import MLP, EmpiricalNormalization, HiddenState
 from rsl_rl.modules.distribution import Distribution
 from rsl_rl.utils import resolve_callable, resolve_nn_activation
 from tensordict import TensorDict
+from torch.utils.checkpoint import checkpoint
 
 from isaaclab.utils.configclass import configclass
 
@@ -57,6 +58,11 @@ class SimBaModelCfg:
         class_name: str = "isaaclab_tasks.contrib.nist.config.agents.models:DepthEncoder"
         output_dim: int = 128
         pooling: Literal["avg", "spatial_softmax"] = "avg"
+
+    @configclass
+    class DepthHistoryEncoderCfg(DepthEncoderCfg):
+        class_name: str = "isaaclab_tasks.contrib.nist.config.agents.models:DepthHistoryEncoder"
+        checkpoint_frames: bool = False
 
     class_name: str = "isaaclab_tasks.contrib.nist.config.agents.models:SimBaModel"
     hidden_dim: int = MISSING
@@ -234,6 +240,44 @@ class DepthEncoder(nn.Module):
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         return self.cnn(x.permute(0, 3, 1, 2).contiguous())
+
+
+class DepthHistoryEncoder(nn.Module):
+    """Encode oldest-to-newest depth frames with shared weights and ordered feature fusion.
+
+    Inputs have shape ``(N, T, H, W, 2)`` with normalized depth and validity channels.
+    History is supplied by the observation manager; this module has no persistent state.
+    """
+
+    def __init__(
+        self,
+        input_shape: tuple[int, ...],
+        output_dim: int = 128,
+        pooling: Literal["avg", "spatial_softmax"] = "avg",
+        checkpoint_frames: bool = False,
+    ) -> None:
+        super().__init__()
+        if len(input_shape) != 4 or input_shape[0] < 1 or input_shape[-1] != 2:
+            raise ValueError(f"DepthHistoryEncoder expects [T, H, W, 2], received {input_shape}.")
+        self.output_dim = output_dim
+        self.checkpoint_frames = checkpoint_frames
+        self.frame_encoder = DepthEncoder(input_shape[1:], output_dim, pooling)
+        self.fusion = nn.Sequential(nn.Linear(input_shape[0] * output_dim, output_dim), nn.ELU())
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        """Fuse ordered frame features, propagating gradients through every frame."""
+        # Encode one time slice at a time to bound transient convolution workspace.
+        features = []
+        for frame in x.unbind(dim=1):
+            if not torch.jit.is_scripting() and self.checkpoint_frames and torch.is_grad_enabled():
+                features.append(self._checkpoint_frame(frame))
+            else:
+                features.append(self.frame_encoder(frame))
+        return self.fusion(torch.cat(features, dim=-1))
+
+    @torch.jit.unused
+    def _checkpoint_frame(self, frame: torch.Tensor) -> torch.Tensor:
+        return checkpoint(self.frame_encoder, frame, use_reentrant=False)
 
 
 class SimBaBlock(nn.Module):

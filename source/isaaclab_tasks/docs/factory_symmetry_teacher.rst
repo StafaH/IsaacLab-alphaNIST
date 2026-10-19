@@ -256,3 +256,32 @@ The existing Factory reward contains terminal success and action/torque/failure
 penalties, with no dense insertion-path reward. A matched observation comparison
 can retain these rewards and use ``nut_seating_target=legacy_depth`` in both arms
 of the experiment; adding dense shaping would be a separate change.
+
+Short visual history
+--------------------
+
+``SimBaModelCfg.DepthHistoryEncoderCfg`` optionally encodes a camera group with
+shape ``(T, H, W, 2)``. Set that group's image observation term's
+``history_length=3`` and ``flatten_history_dim=False``, then select this encoder
+for the matching actor group. Repeat for each camera used by the actor.
+The observation manager supplies oldest-to-newest frames and fills history with
+the first new observation after an episode reset. Three consecutive frames span
+0.08 seconds at a 0.04-second control period.
+
+Each camera shares its frame encoder across time. Ordered frame features are
+concatenated and projected back to ``output_dim``; both average pooling and
+spatial softmax are supported. Gradients flow through every frame during PPO
+updates, without caching stale features. Cameras retain separate encoder weights.
+The single-frame encoder and existing task defaults are unchanged. History models
+require new checkpoints and history observations during playback and deployment.
+
+Raw image rollout storage scales linearly with history length; convolution work
+also increases. Validate GPU memory and throughput before scaling environment
+counts. At 512 environments, 32 rollout steps, three 128-by-128 cameras, two
+float32 channels and three frames, raw depth rollout tensors alone use 18 GiB.
+
+Set ``checkpoint_frames=True`` on the history encoder to recompute frame
+activations during backpropagation instead of retaining them. This reduces
+training memory at the cost of extra CNN computation, without changing the
+model's outputs or gradients. Rollout inference and exported inference do not
+use activation checkpointing.
