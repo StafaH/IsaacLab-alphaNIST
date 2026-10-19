@@ -57,6 +57,9 @@ from isaaclab_tasks.contrib.nist.config.agents.rsl_rl_depth_ppo_cfg import (
     FactoryDepthThirdPersonPPORunnerCfg,
 )
 from isaaclab_tasks.contrib.nist.config.agents.rsl_rl_ppo_cfg import FactoryVariantPPORunnerCfg
+from isaaclab_tasks.contrib.nist.config.agents.rsl_rl_shared_decoder_cfg import FactorySharedDecoderPPORunnerCfg
+from isaaclab_tasks.contrib.nist.config.agents.shared_decoder_models import POLICY_BRANCH, STATE_LATENT_TARGET
+from isaaclab_tasks.contrib.nist.config.agents.shared_decoder_ppo import SharedDecoderPPO
 from isaaclab_tasks.contrib.nist.factory_depth_env_cfg import (
     FactoryDepthEnvCfg,
     FactoryDepthInsertionEnvCfg,
@@ -252,6 +255,209 @@ def test_factory_depth_ppo_uses_images_only_for_actor() -> None:
     assert external_cfg.obs_groups["critic"] == cfg.obs_groups["critic"]
     assert set(external_cfg.actor.encoder_cfg) == {"wrist_depth_1", "wrist_depth_2", "third_person_depth"}
     assert external_cfg.actor.distribution_cfg.init_std == cfg.actor.distribution_cfg.init_std
+
+
+def _shared_decoder_algorithm(
+    alignment_coef: float = 0.1, separate_decoder: bool = False
+) -> tuple[SharedDecoderPPO, TensorDict]:
+    torch.manual_seed(42)
+    obs = TensorDict(
+        {
+            "proprio": torch.randn(4, 4),
+            "policy": torch.randn(4, 5),
+            "perception": torch.randn(4, 6),
+            "wrist_depth_1": torch.rand(4, 16, 16, 2),
+            "wrist_depth_2": torch.rand(4, 16, 16, 2),
+        },
+        batch_size=[4],
+    )
+    cfg = FactorySharedDecoderPPORunnerCfg()
+    cfg.actor.latent_dim = 8
+    cfg.actor.hidden_dim = 16
+    cfg.actor.num_blocks = 1
+    if separate_decoder:
+        cfg.actor.class_name = "isaaclab_tasks.contrib.nist.config.agents.shared_decoder_models:SeparateDecoderActor"
+    for model in (cfg.actor.visual_model_cfg, cfg.actor.state_model_cfg, cfg.critic):
+        model.hidden_dim = 16
+        model.num_blocks = 1
+    cfg.actor.state_model_cfg.encoder_cfg = {
+        "perception": SimBaModelCfg.MLPEncoderCfg(hidden_dims=[8], output_dim=8, activation="elu")
+    }
+    cfg.critic.encoder_cfg = cfg.actor.state_model_cfg.encoder_cfg.copy()
+    cfg.num_steps_per_env = 2
+    cfg.algorithm.num_learning_epochs = 1
+    cfg.algorithm.num_mini_batches = 2
+    cfg.algorithm.alignment_coef = alignment_coef
+    cfg.algorithm.schedule_start = 1
+    cfg.algorithm.schedule_end = 3
+    config = cfg.to_dict()
+    config["multi_gpu"] = None
+    algorithm = SharedDecoderPPO.construct_algorithm(obs, SimpleNamespace(num_envs=4, num_actions=2), config, "cpu")
+    algorithm._state_episode_mask = torch.tensor([False, False, True, True])
+    return algorithm, obs
+
+
+def test_factory_shared_decoder_routes_actions_and_preserves_behavior_likelihoods() -> None:
+    """Shuffled PPO batches retain the generating path and frozen rollout targets."""
+    algorithm, obs = _shared_decoder_algorithm()
+    with torch.no_grad():
+        visual_actions = algorithm.actor(obs)
+        state_obs = obs.copy()
+        state_obs[POLICY_BRANCH] = torch.ones(4, 1)
+        state_actions = algorithm.actor(state_obs)
+        mixed_actions = algorithm.actor(algorithm._with_branch(obs))
+    torch.testing.assert_close(
+        mixed_actions,
+        torch.where(algorithm._state_episode_mask.unsqueeze(-1), state_actions, visual_actions),
+    )
+    for _ in range(2):
+        with torch.no_grad():
+            algorithm.act(obs)
+            expected_target = algorithm.actor.state_latent.clone()
+            algorithm.process_env_step(obs, torch.ones(4), torch.zeros(4), {})
+        torch.testing.assert_close(
+            algorithm.storage.observations[STATE_LATENT_TARGET][algorithm.storage.step - 1], expected_target
+        )
+    batch = next(algorithm.storage.mini_batch_generator(1, 1))
+    algorithm.actor(batch.observations, stochastic_output=True)
+    ratio = (algorithm.actor.get_output_log_prob(batch.actions) - batch.old_actions_log_prob.squeeze(-1)).exp()
+    torch.testing.assert_close(ratio, torch.ones_like(ratio))
+    assert not batch.observations[STATE_LATENT_TARGET].requires_grad
+    torch.testing.assert_close(
+        algorithm.storage.observations[POLICY_BRANCH][0, :, 0].bool(), torch.tensor([False, False, True, True])
+    )
+    algorithm.state_rollout_prob_initial = 1.0
+    with torch.no_grad():
+        algorithm.act(obs)
+        # Reuse a fresh storage cursor to check episode assignment at the boundary.
+        algorithm.storage.clear()
+        algorithm.process_env_step(obs, torch.ones(4), torch.tensor([0, 1, 0, 0]), {})
+    torch.testing.assert_close(algorithm._state_episode_mask, torch.tensor([False, True, True, True]))
+
+
+def test_factory_shared_decoder_alignment_updates_only_visual_encoder() -> None:
+    """One-way alignment leaves the state encoder and action decoder without gradients."""
+    algorithm, obs = _shared_decoder_algorithm()
+    algorithm.actor(algorithm._with_branch(obs))
+    target = algorithm.actor.state_latent.detach().clone()
+    loss = (algorithm.actor.visual_latent - target).square().mean()
+    loss.backward()
+    assert any(p.grad is not None and p.grad.abs().sum() > 0 for p in algorithm.actor.visual_encoder.parameters())
+    assert all(p.grad is None for p in algorithm.actor.state_encoder.parameters())
+    assert all(p.grad is None for p in algorithm.actor.mlp.parameters())
+
+
+@pytest.mark.parametrize("separate_decoder", [False, True])
+def test_factory_shared_decoder_visual_export_needs_no_privileged_observations(separate_decoder: bool) -> None:
+    """Deployment and scripted inference consume only proprioception and cameras."""
+    algorithm, obs = _shared_decoder_algorithm(separate_decoder=separate_decoder)
+    actor = algorithm.actor.eval()
+    visual_obs = obs.select("proprio", "wrist_depth_1", "wrist_depth_2")
+    expected = actor(visual_obs)
+    altered = obs.clone()
+    altered["policy"].fill_(100)
+    altered["perception"].fill_(-100)
+    torch.testing.assert_close(actor(altered), expected)
+    exported = torch.jit.script(actor.as_jit())
+    torch.testing.assert_close(exported(*visual_obs.values()), expected)
+    onnx = actor.as_onnx()
+    assert onnx.input_names == ["obs", "wrist_depth_1", "wrist_depth_2"]
+    assert len(onnx.get_dummy_inputs()) == 3
+    assert not any("state_encoder" in key for key in exported.state_dict())
+    assert not any("state_decoder" in key for key in exported.state_dict())
+
+
+@pytest.mark.parametrize("alignment_coef,separate_decoder", [(0.0, False), (0.1, False), (0.1, True)])
+def test_factory_shared_decoder_ppo_update_and_schedule_resume(alignment_coef: float, separate_decoder: bool) -> None:
+    """Both policies and the common decoder learn; resumed schedules retain their phase."""
+    algorithm, obs = _shared_decoder_algorithm(alignment_coef, separate_decoder)
+    modules = (algorithm.actor.visual_encoder, algorithm.actor.state_encoder, algorithm.actor.mlp)
+    if separate_decoder:
+        modules += (algorithm.actor.state_decoder,)
+    before = [[p.detach().clone() for p in module.parameters()] for module in modules]
+    for _ in range(2):
+        with torch.no_grad():
+            algorithm.act(obs)
+            algorithm.process_env_step(obs, torch.tensor([1.0, 3.0, 2.0, 5.0]), torch.zeros(4), {})
+    with torch.no_grad():
+        algorithm.compute_returns(obs)
+    metrics = algorithm.update()
+    assert all(np.isfinite(value) for value in metrics.values())
+    assert metrics["alignment_weight"] == alignment_coef
+    assert metrics["state_rollout_fraction"] == 0.5
+    for module, previous in zip(modules, before, strict=True):
+        assert any(not torch.equal(p, old) for p, old in zip(module.parameters(), previous, strict=True))
+    checkpoint = algorithm.save()
+    restored, _ = _shared_decoder_algorithm(alignment_coef, separate_decoder)
+    assert restored.load(checkpoint)
+    assert restored.schedule_updates == algorithm.schedule_updates == 1
+    restored.schedule_updates = restored.schedule_end
+    assert restored.state_rollout_prob == 0
+    restored._state_episode_mask.zero_()
+    for _ in range(2):
+        with torch.no_grad():
+            restored.act(obs)
+            restored.process_env_step(obs, torch.ones(4), torch.ones(4), {})
+    with torch.no_grad():
+        restored.compute_returns(obs)
+    final_metrics = restored.update()
+    assert final_metrics["alignment_weight"] == final_metrics["state_loss_weight"] == 0
+    assert all(np.isfinite(value) for value in final_metrics.values())
+
+
+def test_factory_shared_decoder_timeout_uses_terminal_value_of_generating_path() -> None:
+    """Timeout bootstrap uses pre-reset observations and the old episode's value head."""
+    algorithm, obs = _shared_decoder_algorithm()
+    terminal = obs.clone()
+    terminal["policy"] += 3
+    with torch.no_grad():
+        algorithm.act(obs)
+        old_values = algorithm.transition.values.clone()
+        final_values = algorithm.critic(algorithm._with_branch(terminal)).squeeze(-1)
+        algorithm.process_env_step(
+            obs,
+            torch.ones(4),
+            torch.ones(4),
+            {"time_outs": torch.tensor([True, False, True, False]), "final_obs": terminal},
+        )
+    expected = torch.ones(4) + algorithm.gamma * final_values * torch.tensor([1, 0, 1, 0])
+    torch.testing.assert_close(algorithm.storage.rewards[0, :, 0], expected)
+    torch.testing.assert_close(algorithm.storage.values[0], old_values)
+
+
+def test_factory_shared_decoder_values_and_advantages_are_policy_specific() -> None:
+    """The value head and advantage moments follow the episode's policy identity."""
+    algorithm, obs = _shared_decoder_algorithm()
+    with torch.no_grad():
+        # A known constant return for each policy makes the routing contract explicit.
+        algorithm.critic.mlp[-1].weight.zero_()
+        algorithm.critic.mlp[-1].bias.copy_(torch.tensor([2.0, 8.0]))
+        values = algorithm.critic(algorithm._with_branch(obs))
+    torch.testing.assert_close(values[:, 0], torch.tensor([2.0, 2.0, 8.0, 8.0]))
+    advantages = torch.tensor([[1.0], [3.0], [100.0], [104.0]])
+    branch = algorithm._state_episode_mask.unsqueeze(-1)
+    actual = algorithm._normalize_advantages(advantages, branch)
+    expected = torch.cat([(group - group.mean()) / group.std() for group in advantages.split(2)])
+    torch.testing.assert_close(actual, expected)
+
+
+def test_factory_separate_decoder_ablation_keeps_policy_gradients_independent() -> None:
+    """State PPO cannot update visual decoder weights in the sharing ablation."""
+    algorithm, obs = _shared_decoder_algorithm(separate_decoder=True)
+    actor = algorithm.actor
+    visual_actions = actor(obs).detach()
+    for state_branch in (True, False):
+        actor.zero_grad(set_to_none=True)
+        algorithm._state_episode_mask.fill_(state_branch)
+        actor(algorithm._with_branch(obs)).square().mean().backward()
+        active = actor.state_decoder if state_branch else actor.mlp
+        inactive = actor.mlp if state_branch else actor.state_decoder
+        assert any(p.grad is not None and p.grad.abs().sum() > 0 for p in active.parameters())
+        assert all(p.grad is None or p.grad.abs().sum() == 0 for p in inactive.parameters())
+    with torch.no_grad():
+        for parameter in actor.state_decoder.parameters():
+            parameter.add_(0.1)
+    torch.testing.assert_close(actor(obs), visual_actions)
 
 
 def test_factory_depth_preprocessing_and_encoder() -> None:

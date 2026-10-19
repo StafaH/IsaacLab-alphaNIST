@@ -542,6 +542,12 @@ existing Factory scene. See :isaaclab-source:`the symmetry teacher guide
 <source/isaaclab_tasks/docs/factory_symmetry_teacher.rst>` for assumptions and
 validation requirements.
 
+The two-wrist ``IsaacContrib-Factory-Variant-Depth-Franka`` task also provides an
+opt-in ``rsl_rl_shared_decoder_cfg_entry_point`` agent for concurrent state and
+visual PPO with a shared action decoder. See :isaaclab-source:`the shared decoder
+guide <source/isaaclab_tasks/docs/factory_shared_decoder_ppo.rst>` for training,
+latent alignment ablations, and visual-only export.
+
 The IndustReal USDs are local files and are excluded from Git. Prepare the 20
 USDs from ``assets/Factory/industreal_ige`` in the donor project with
 :isaaclab-source:`prepare_industreal_assets.py <scripts/tools/prepare_industreal_assets.py>`.

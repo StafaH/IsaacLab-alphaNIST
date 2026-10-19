@@ -106,6 +106,9 @@ gym.register(
     kwargs={
         "env_cfg_entry_point": "isaaclab_tasks.contrib.nist.factory_depth_env_cfg:FactoryDepthEnvCfg",
         "rsl_rl_cfg_entry_point": f"{agents.__name__}.rsl_rl_depth_ppo_cfg:FactoryDepthPPORunnerCfg",
+        "rsl_rl_shared_decoder_cfg_entry_point": (
+            f"{agents.__name__}.rsl_rl_shared_decoder_cfg:FactorySharedDecoderPPORunnerCfg"
+        ),
         "rsl_rl_distillation_cfg_entry_point": (
             f"{agents.__name__}.rsl_rl_depth_distillation_cfg:FactoryDepthDistillationRunnerCfg"
         ),
