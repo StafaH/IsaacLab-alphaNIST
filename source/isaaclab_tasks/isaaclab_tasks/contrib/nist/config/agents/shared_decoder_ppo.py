@@ -35,6 +35,7 @@ class SharedDecoderPPO(PPO):
         schedule_start: int = 5000,
         schedule_end: int = 35000,
         alignment_coef: float = 0.1,
+        alignment_decay: bool = True,
         **kwargs,
     ) -> None:
         """Configure episode mixing and cosine decay to visual-only PPO.
@@ -46,6 +47,7 @@ class SharedDecoderPPO(PPO):
             schedule_start: Completed updates before decay begins.
             schedule_end: Completed updates at which decay finishes.
             alignment_coef: Initial mean squared latent alignment weight.
+            alignment_decay: Whether to decay alignment along with the state rollout schedule.
             **kwargs: Keyword arguments forwarded to RSL-RL PPO.
         """
         if not 0 <= state_rollout_prob_final <= state_rollout_prob <= 1:
@@ -62,6 +64,7 @@ class SharedDecoderPPO(PPO):
         self.schedule_start = schedule_start
         self.schedule_end = schedule_end
         self.alignment_coef = alignment_coef
+        self.alignment_decay = alignment_decay
         self.schedule_updates = 0
         self._state_episode_mask: torch.Tensor | None = None
         self._episode_counts = torch.zeros(2, 3, device=self.device)
@@ -124,7 +127,7 @@ class SharedDecoderPPO(PPO):
     def update(self) -> dict[str, float]:
         """Optimize branch-balanced PPO and optional one-way latent alignment."""
         metrics = torch.zeros(9, device=self.device)
-        alignment_weight = self.alignment_coef * self.schedule_weight
+        alignment_weight = self.alignment_coef * (self.schedule_weight if self.alignment_decay else 1.0)
         state_weight = self.state_rollout_prob / max(self.state_rollout_prob_initial, 1e-8)
         branch_weights = torch.tensor([1.0, state_weight], device=self.device)
         generator = self.storage.mini_batch_generator(self.num_mini_batches, self.num_learning_epochs)

@@ -57,6 +57,11 @@ and final state probabilities equal keeps the rollout mixture constant, while
 alignment still decays. A final state probability of zero is recommended for
 evaluating a fully visual final training phase.
 
+Set ``agent.algorithm.alignment_decay=false`` to keep the alignment coefficient
+fixed throughout training while retaining the state rollout and PPO weight schedules.
+For example, combine it with ``agent.algorithm.alignment_coef=0.1`` for a constant
+0.1 alignment baseline. The default ``alignment_decay=true`` preserves cosine decay.
+
 When ``env.compute_final_obs=true``, timeout bootstrap uses terminal observations
 and the generating path's value head. Otherwise, the existing RSL-RL timeout
 bootstrap convention is retained. RND, symmetry augmentation, and whole-model

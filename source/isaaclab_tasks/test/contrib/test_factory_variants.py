@@ -258,7 +258,7 @@ def test_factory_depth_ppo_uses_images_only_for_actor() -> None:
 
 
 def _shared_decoder_algorithm(
-    alignment_coef: float = 0.1, separate_decoder: bool = False
+    alignment_coef: float = 0.1, separate_decoder: bool = False, alignment_decay: bool = True
 ) -> tuple[SharedDecoderPPO, TensorDict]:
     torch.manual_seed(42)
     obs = TensorDict(
@@ -288,6 +288,7 @@ def _shared_decoder_algorithm(
     cfg.algorithm.num_learning_epochs = 1
     cfg.algorithm.num_mini_batches = 2
     cfg.algorithm.alignment_coef = alignment_coef
+    cfg.algorithm.alignment_decay = alignment_decay
     cfg.algorithm.schedule_start = 1
     cfg.algorithm.schedule_end = 3
     config = cfg.to_dict()
@@ -367,10 +368,15 @@ def test_factory_shared_decoder_visual_export_needs_no_privileged_observations(s
     assert not any("state_decoder" in key for key in exported.state_dict())
 
 
-@pytest.mark.parametrize("alignment_coef,separate_decoder", [(0.0, False), (0.1, False), (0.1, True)])
-def test_factory_shared_decoder_ppo_update_and_schedule_resume(alignment_coef: float, separate_decoder: bool) -> None:
+@pytest.mark.parametrize(
+    "alignment_coef,separate_decoder,alignment_decay",
+    [(0.0, False, True), (0.1, False, True), (0.1, True, True), (0.1, False, False)],
+)
+def test_factory_shared_decoder_ppo_update_and_schedule_resume(
+    alignment_coef: float, separate_decoder: bool, alignment_decay: bool
+) -> None:
     """Both policies and the common decoder learn; resumed schedules retain their phase."""
-    algorithm, obs = _shared_decoder_algorithm(alignment_coef, separate_decoder)
+    algorithm, obs = _shared_decoder_algorithm(alignment_coef, separate_decoder, alignment_decay)
     modules = (algorithm.actor.visual_encoder, algorithm.actor.state_encoder, algorithm.actor.mlp)
     if separate_decoder:
         modules += (algorithm.actor.state_decoder,)
@@ -388,7 +394,7 @@ def test_factory_shared_decoder_ppo_update_and_schedule_resume(alignment_coef: f
     for module, previous in zip(modules, before, strict=True):
         assert any(not torch.equal(p, old) for p, old in zip(module.parameters(), previous, strict=True))
     checkpoint = algorithm.save()
-    restored, _ = _shared_decoder_algorithm(alignment_coef, separate_decoder)
+    restored, _ = _shared_decoder_algorithm(alignment_coef, separate_decoder, alignment_decay)
     assert restored.load(checkpoint)
     assert restored.schedule_updates == algorithm.schedule_updates == 1
     restored.schedule_updates = restored.schedule_end
@@ -401,7 +407,8 @@ def test_factory_shared_decoder_ppo_update_and_schedule_resume(alignment_coef: f
     with torch.no_grad():
         restored.compute_returns(obs)
     final_metrics = restored.update()
-    assert final_metrics["alignment_weight"] == final_metrics["state_loss_weight"] == 0
+    assert final_metrics["alignment_weight"] == (0 if alignment_decay else alignment_coef)
+    assert final_metrics["state_loss_weight"] == 0
     assert all(np.isfinite(value) for value in final_metrics.values())
 
 
