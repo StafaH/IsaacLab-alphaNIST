@@ -103,6 +103,6 @@ class FactorySymmetryPPORunnerCfg(FactoryVariantPPORunnerCfg):
         for model in (self.actor, self.critic):
             model.encoder_normalization = False
             model.encoder_cfg = {
-                "perception": SimBaModelCfg.PointSetEncoderCfg(),
-                "alignment": SimBaModelCfg.SymmetryPoseEncoderCfg(),
+                "perception": SimBaModelCfg.PointSetEncoderCfg(training_chunk_size=512, compile_training=True),
+                "alignment": SimBaModelCfg.SymmetryPoseEncoderCfg(training_chunk_size=2048, compile_training=True),
             }

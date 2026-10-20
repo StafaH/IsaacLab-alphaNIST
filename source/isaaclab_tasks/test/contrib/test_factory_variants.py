@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import copy
 import inspect
 import re
 from pathlib import Path
@@ -1723,8 +1724,62 @@ def test_factory_symmetry_configuration_is_opt_in_and_uses_one_group_order() -> 
     runner = FactorySymmetryPPORunnerCfg()
     assert not runner.actor.encoder_normalization
     assert set(runner.actor.encoder_cfg) == {"perception", "alignment"}
+    for model in (runner.actor, runner.critic):
+        assert model.encoder_cfg["perception"].training_chunk_size == 512
+        assert model.encoder_cfg["alignment"].training_chunk_size == 2048
+        assert all(encoder.compile_training for encoder in model.encoder_cfg.values())
+    for encoder in (SimBaModelCfg.PointSetEncoderCfg(), SimBaModelCfg.SymmetryPoseEncoderCfg()):
+        assert encoder.training_chunk_size is None
+        assert not encoder.compile_training
     with pytest.raises(ValueError, match="divisible"):
         symmetry_complete_points(torch.zeros(255, 3), factory_symmetry("rod_insert_12mm"))
+
+
+@pytest.mark.parametrize("shape", [(12, 3), (12, 4), (5, 16, 10), (5, 32, 10)])
+@pytest.mark.parametrize("device", ["cpu", "cuda"])
+def test_factory_symmetry_training_chunks_preserve_gradients_checkpoints_and_export(shape, device) -> None:
+    """Chunk remainders, masks, and compilation preserve the eager encoder contract."""
+    from isaaclab_tasks.contrib.nist.config.agents.models import PointSetEncoder, SymmetryPoseEncoder
+
+    if device == "cuda" and not torch.cuda.is_available():
+        pytest.skip("CUDA is required to exercise the compiled training path.")
+    torch.manual_seed(14)
+    kwargs = {"point_counts": (4, 4, 4)} if len(shape) == 2 else {}
+    encoder_class = PointSetEncoder if len(shape) == 2 else SymmetryPoseEncoder
+    eager = encoder_class(shape, output_dim=8, **kwargs).to(device)
+    training = encoder_class(shape, output_dim=8, training_chunk_size=3, compile_training=True, **kwargs).to(device)
+    training.load_state_dict(eager.state_dict(), strict=True)
+    inputs = torch.randn(7, *shape, device=device)
+    if shape[-1] in (4, 10):
+        inputs[..., -1] = torch.randint(0, 2, inputs[..., -1].shape, device=device)
+        inputs[0, ..., -1] = 0  # Empty roles/history must remain finite.
+    eager_inputs = inputs.clone().requires_grad_()
+    training_inputs = inputs.clone().requires_grad_()
+    expected = eager(eager_inputs)
+    actual = training(training_inputs)
+    torch.testing.assert_close(actual, expected, atol=3e-5, rtol=1e-4)
+    expected.square().mean().backward()
+    actual.square().mean().backward()
+    torch.testing.assert_close(training_inputs.grad, eager_inputs.grad, atol=3e-5, rtol=1e-4)
+    for original, optimized in zip(eager.parameters(), training.parameters(), strict=True):
+        torch.testing.assert_close(optimized.grad, original.grad, atol=3e-5, rtol=1e-4)
+
+    # A warmed compiled callable must not become a parameter or leak into export.
+    assert training.state_dict().keys() == eager.state_dict().keys()
+    eager.load_state_dict(training.state_dict(), strict=True)
+    with torch.no_grad():
+        torch.testing.assert_close(training(inputs), eager(inputs))
+        exported = torch.jit.script(copy.deepcopy(training).eval())
+        torch.testing.assert_close(exported(inputs), eager(inputs))
+
+
+@pytest.mark.parametrize("chunk_size,compile_training", [(0, False), (-1, False), (None, True)])
+def test_factory_symmetry_training_rejects_invalid_execution_settings(chunk_size, compile_training) -> None:
+    from isaaclab_tasks.contrib.nist.config.agents.models import PointSetEncoder, SymmetryPoseEncoder
+
+    for encoder_class, shape in ((PointSetEncoder, (768, 3)), (SymmetryPoseEncoder, (5, 32, 10))):
+        with pytest.raises(ValueError, match="training_chunk_size"):
+            encoder_class(shape, training_chunk_size=chunk_size, compile_training=compile_training)
 
 
 def test_factory_symmetry_teacher_preserves_actions_under_group_transform() -> None:

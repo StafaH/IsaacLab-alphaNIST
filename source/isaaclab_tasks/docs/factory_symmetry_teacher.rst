@@ -1,5 +1,5 @@
 Experimental symmetry-aware Factory teacher inputs
-=================================================
+==================================================
 
 This opt-in teacher experiment uses ``FactorySymmetryEnvCfg`` and
 ``FactorySymmetryPPORunnerCfg``. It requires a new teacher checkpoint. Existing
@@ -35,8 +35,48 @@ For the current Franka, default shapes including batch size N are ``(N, 115)``,
 have their own encoders. Encoder-input normalization must remain disabled;
 normalization of the passthrough robot-state group remains enabled.
 
+Compiled encoder training
+-------------------------
+
+``FactorySymmetryPPORunnerCfg`` enables ``torch.compile`` for CUDA training of
+both actor and critic encoders. The saved encoder configuration records
+``compile_training=True`` and ``training_chunk_size=512`` for ``perception`` or
+``2048`` for ``alignment``. A chunk is a slice of the PPO minibatch along its
+observation dimension; it retains every point, pose candidate, and history step
+within each observation. Activation checkpointing recomputes each chunk during
+backpropagation to limit activation memory. Compilation does not introduce
+mixed precision; the standard teacher continues to train in FP32.
+
+Compilation is lazy: the first gradient-enabled CUDA forward compiles the chunk
+function. Allow for startup time and provide the C/C++ compiler required by
+PyTorch's Inductor backend on each training host. New minibatch shapes can
+trigger further compilation. For distributed launches, prepare the runtime and
+warm the compiler cache before measuring steady-state throughput. See the
+`PyTorch compiler caching guidance
+<https://docs.pytorch.org/tutorials/recipes/torch_compile_caching_tutorial.html>`_.
+
+Rollout collection under ``torch.no_grad()``, evaluation, and exported inference
+use the eager encoder path. CPU training uses eager checkpointed chunks without
+invoking the compiler. Parameter names, optimizer parameters, and checkpoint
+weight keys are unchanged, so existing symmetry-teacher checkpoints can be loaded.
+These settings do not change the observation or action contract.
+
+To compare eager and compiled training with identical chunk sizes, disable the
+four compile flags in the training CLI overrides::
+
+    agent.actor.encoder_cfg.perception.compile_training=False
+    agent.actor.encoder_cfg.alignment.compile_training=False
+    agent.critic.encoder_cfg.perception.compile_training=False
+    agent.critic.encoder_cfg.alignment.compile_training=False
+
+Set ``training_chunk_size=null`` as well to restore the original unchunked
+execution. Generic ``PointSetEncoderCfg`` and ``SymmetryPoseEncoderCfg`` retain
+``compile_training=False`` and ``training_chunk_size=None`` defaults; other
+Factory runners keep their existing execution settings. BF16 remains outside
+this configuration.
+
 One symmetry definition for both branches
-----------------------------------------
+-----------------------------------------
 
 ``factory_symmetry`` supplies the held-object center and local finite rotation
 set. Rotations act about that center, not the authored root at an endpoint.
@@ -114,7 +154,7 @@ endpoint's depth with the opposite endpoint's orientation. Candidate selection
 only affects task metrics, never the observation history or object frame.
 
 Experimental gear observations and masked point sets
----------------------------------------------------
+----------------------------------------------------
 
 ``env.gear_symmetry=True`` opts into NIST gear observation symmetry: 20, 40,
 and 60 axial rotations for small, medium, and large gears respectively. Their
@@ -155,7 +195,7 @@ memory at the intended PPO minibatch size before scaling training. Improved
 surface coverage is not evidence of improved policy learning.
 
 Nuts and other asset families
-----------------------------
+-----------------------------
 
 Nuts remain identity-only. Passive and controlled-rotation probes of the four
 NIST nut sizes supported thread contact with either face downward, but showed
@@ -191,7 +231,7 @@ symmetries, but their centers and insertion offsets differ from NIST assets.
 Their metadata and success behavior remain unchanged pending physical checks.
 
 Experimental face-independent nut success
-----------------------------------------
+-----------------------------------------
 
 The symmetry teacher and its matched baseline expose an optional nut seating
 detector through ``env.terminations.progress_context.params``:
@@ -228,7 +268,7 @@ lost engagement and fell away. Do not interpret passing analytic pose tests as
 validation of all physical starts.
 
 Nut observation ablation
------------------------
+------------------------
 
 ``env.nut_symmetry=identity`` uses a centered, face-sensitive nut pose and the
 ordinary sampled collision cloud. ``env.nut_symmetry=flip`` uses the same center
