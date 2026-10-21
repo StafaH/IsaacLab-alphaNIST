@@ -111,3 +111,38 @@ variants measure action error during collection, before fitting that rollout.
 Report fixed held-out teacher-observation error and deterministic closed-loop
 success by reset phase and asset alongside these training metrics. Epoch count
 and training loss alone do not measure recovery competence.
+
+Joint-action mixture distillation (experimental)
+------------------------------------------------
+
+The opt-in ``MixtureSimBaModel`` and ``MixtureDistillation`` classes in
+``config.agents.mixture_distillation`` support a ``JointGaussianMixture`` output
+head. Configure these three classes together in a distillation runner; existing
+runners retain their Gaussian head and MSE objective. The student emits one
+weight and a whole action vector per component (three components by default).
+The likelihood standard deviation is fixed at 1.0 in normalized action units.
+Training minimizes twice the joint negative log likelihood per action dimension;
+a one-component unit-variance head therefore has the same gradient as MSE.
+
+Rollouts select the highest-weight component, retain its index for eight control
+steps, and recompute that component's commands at every step. Finished environments
+release their commitment. Component indices are learned and need not have a fixed
+physical interpretation. The dwell reduces frequent switching but does not
+establish consistency of an entire trajectory. Exploration noise remains a
+separate 0.1 standard deviation; rollout actions are not samples from the fitted
+mixture density. Deterministic evaluation uses the selected component mean.
+
+``Loss/behavior`` reports stateless selected-component MSE, while
+``Loss/mixture_nll``, ``Loss/mixture_mode_entropy`` and
+``Loss/mixture_max_weight`` diagnose the density fit and component utilization.
+``Loss/mixture_rollout_switch_rate`` excludes episode boundaries, and
+``Loss/mixture_rollout_mode_{i}`` reports actual component occupancy.
+Likelihood values are not directly comparable to a Gaussian student's MSE.
+Evaluate closed-loop success and mode switching on held-out starts.
+
+Checkpoints retain the usual student/teacher/optimizer entries, but the mixture
+student requires its matching architecture on load. Runtime commitment is reset
+when loading. Python playback under ``torch.inference_mode()`` supports this state; reset
+the policy with episode dones. JIT/ONNX export and PPO mixture
+KL are not implemented. Visual history can independently use the existing
+``DepthHistoryEncoder`` with observation-manager history and shared frame weights.

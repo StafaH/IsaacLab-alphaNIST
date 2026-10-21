@@ -2138,3 +2138,116 @@ def test_factory_nut_reset_flip_preserves_center_and_other_assets() -> None:
         torch.testing.assert_close(
             math_utils.quat_apply(normal[i : i + 1, 3:], axis), -math_utils.quat_apply(flipped[i : i + 1, 3:], axis)
         )
+
+
+def test_joint_action_mixture_matches_reference_likelihood_and_gradient() -> None:
+    """Fit one joint distribution, with a one-mode unit-variance MSE limit."""
+    from torch.distributions import Categorical, Independent, MixtureSameFamily, Normal
+
+    from isaaclab_tasks.contrib.nist.config.agents.mixture_distillation import JointGaussianMixture
+
+    torch.manual_seed(5)
+    raw = torch.randn(6, 3 * 9, requires_grad=True)
+    target = torch.randn(6, 8)
+    mixture = JointGaussianMixture(8, num_modes=3)
+    mixture.update(raw)
+    reference = MixtureSameFamily(
+        Categorical(logits=raw[:, :3]), Independent(Normal(raw[:, 3:].reshape(6, 3, 8), 1.0), 1)
+    )
+    actual = mixture.log_prob(target)
+    torch.testing.assert_close(actual, reference.log_prob(target))
+    torch.testing.assert_close(
+        torch.autograd.grad(actual.sum(), raw, retain_graph=True)[0],
+        torch.autograd.grad(reference.log_prob(target).sum(), raw)[0],
+    )
+    single = JointGaussianMixture(8, num_modes=1)
+    single.update(raw[:, :9])
+    nll = -2 * single.log_prob(target).mean() / 8
+    mse = (raw[:, 1:9] - target).square().mean()
+    torch.testing.assert_close(torch.autograd.grad(nll, raw, retain_graph=True)[0], torch.autograd.grad(mse, raw)[0])
+
+
+def test_joint_action_mixture_preserves_modes_and_resets_finished_environments() -> None:
+    """Do not average opposing actions, switch every step, or retain finished-episode modes."""
+    from isaaclab_tasks.contrib.nist.config.agents.mixture_distillation import JointGaussianMixture
+
+    mixture = JointGaussianMixture(2, num_modes=2, rollout_std=0, mode_hold_steps=3)
+    # Two coordinated vectors: their expectation would be zero.
+    left = torch.tensor([[2.0, 0.0, -1.0, -2.0, 1.0, 2.0]]).repeat(2, 1)
+    right = left.clone()
+    right[:, :2] = right[:, :2].flip(-1)
+    with torch.no_grad():
+        mixture.update(left)
+        torch.testing.assert_close(mixture.control_output(), torch.tensor([[-1.0, -2.0]]).repeat(2, 1))
+        mixture.reset(torch.tensor([True, False]))
+        mixture.update(right)
+        result = mixture.control_output()
+        torch.testing.assert_close(result, torch.tensor([[1.0, 2.0], [-1.0, -2.0]]))
+        mixture.control_output()
+        mixture.update(right)
+        result = mixture.control_output()
+        torch.testing.assert_close(result, torch.tensor([[1.0, 2.0], [1.0, 2.0]]))
+    state = mixture._remaining.clone()
+    mixture.deterministic_output(left.requires_grad_())
+    assert torch.equal(state, mixture._remaining)
+
+
+def test_mixture_distillation_updates_modes_and_preserves_checkpoint_contract() -> None:
+    """Exercise the real storage/optimizer loop, frozen teacher, and rollout-state restoration."""
+    from rsl_rl.storage import RolloutStorage
+
+    from isaaclab_tasks.contrib.nist.config.agents.mixture_distillation import (
+        MixtureDistillation,
+        MixtureSimBaModel,
+    )
+
+    torch.manual_seed(9)
+    obs = TensorDict({"state": torch.randn(4, 3)}, batch_size=[4])
+    groups = {"student": ["state"], "teacher": ["state"]}
+    student = MixtureSimBaModel(
+        obs,
+        groups,
+        "student",
+        2,
+        hidden_dim=16,
+        num_blocks=1,
+        distribution_cfg={
+            "class_name": "isaaclab_tasks.contrib.nist.config.agents.mixture_distillation:JointGaussianMixture",
+            "num_modes": 2,
+            "mode_hold_steps": 8,
+        },
+    )
+    teacher = SimBaModel(obs, groups, "teacher", 2, hidden_dim=16, num_blocks=1)
+    storage = RolloutStorage("distillation", 4, 4, obs, [2], "cpu")
+    algorithm = MixtureDistillation(student, teacher, storage, num_learning_epochs=2, gradient_length=2)
+    before_student = {k: v.clone() for k, v in student.state_dict().items()}
+    before_teacher = {k: v.clone() for k, v in teacher.state_dict().items()}
+    with torch.no_grad():
+        for _ in range(4):
+            algorithm.act(obs)
+            algorithm.process_env_step(obs, torch.zeros(4), torch.zeros(4, dtype=torch.bool), {})
+    mode = student.distribution._active_mode.clone()
+    remaining = student.distribution._remaining.clone()
+    metrics = algorithm.update()
+    assert all(torch.isfinite(torch.tensor(v)) for v in metrics.values())
+    assert "mixture_nll" in metrics and "behavior" in metrics
+    assert torch.equal(mode, student.distribution._active_mode)
+    assert torch.equal(remaining, student.distribution._remaining)
+    assert any(not torch.equal(before_student[k], v) for k, v in student.state_dict().items())
+    assert all(torch.equal(before_teacher[k], v) for k, v in teacher.state_dict().items())
+    checkpoint = algorithm.save()
+    restored = MixtureSimBaModel(
+        obs,
+        groups,
+        "student",
+        2,
+        hidden_dim=16,
+        num_blocks=1,
+        distribution_cfg={
+            "class_name": "isaaclab_tasks.contrib.nist.config.agents.mixture_distillation:JointGaussianMixture",
+            "num_modes": 2,
+            "mode_hold_steps": 8,
+        },
+    )
+    restored.load_state_dict(checkpoint["student_state_dict"], strict=True)
+    assert restored.distribution._active_mode is None
