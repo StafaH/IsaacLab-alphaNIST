@@ -107,7 +107,8 @@ def test_submission_rejects_calibration_from_another_curriculum():
 
 def test_research_curriculum_changes_existing_sampler_without_replacing_task():
     from alpha_nist_tools.train import configure_curriculum
-    from isaaceye.tasks.alpha_nist.config import FactoryFoveatedOracleEnvCfg
+
+    from isaaclab_tasks.contrib.nist.foveated.config import FactoryFoveatedOracleEnvCfg
 
     cfg = FactoryFoveatedOracleEnvCfg()
     sampler = cfg.events.reset_strategies.params["sampling"]

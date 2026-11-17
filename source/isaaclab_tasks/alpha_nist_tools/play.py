@@ -15,7 +15,6 @@ import time
 from pathlib import Path
 
 import gymnasium as gym
-import isaaceye.tasks.alpha_nist  # noqa: F401
 import numpy as np
 import torch
 from PIL import Image, ImageDraw
@@ -28,6 +27,7 @@ from isaaclab.utils.math import combine_frame_transforms, quat_apply
 from isaaclab_rl.rsl_rl import RslRlVecEnvWrapper
 
 import isaaclab_tasks  # noqa: F401
+import isaaclab_tasks.contrib.nist.foveated  # noqa: F401
 from isaaclab_tasks.contrib.nist.config.agents.rsl_rl_ppo_cfg import FactoryVariantPPORunnerCfg
 from isaaclab_tasks.contrib.nist.mdp.assembly_variants import assembly_variant_context
 from isaaclab_tasks.utils import load_cfg_from_registry, resolve_presets
@@ -60,10 +60,6 @@ def main() -> None:
     parser.add_argument(
         "--reset_every", type=int, default=0, help="Force full resets to check camera and recurrent state."
     )
-    parser.add_argument(
-        "--render_mode",
-        choices=("rgb", "simple_shading_constant_diffuse", "simple_shading_diffuse_mdl", "simple_shading_full_mdl"),
-    )
     add_launcher_args(parser)
     args = parser.parse_args()
     if args.traceback_timeout:
@@ -88,13 +84,6 @@ def main() -> None:
     cfg.scene.num_envs = args.num_envs
     cfg.sim.device = args.device or "cuda:0"
     cfg.seed = 42
-    if args.render_mode and not args.state_only:
-        from isaaclab_ov.renderers import OVRTXRendererCfg
-
-        cfg.scene.eye.renderer_cfg = OVRTXRendererCfg(
-            class_type="isaaceye.tasks.alpha_nist.rendering:NistVariantOVRTXRenderer"
-        )
-        cfg.scene.eye.data_types = [args.render_mode]
     if args.dino_checkpoint:
         reference = Path(args.dino_checkpoint).expanduser()
         cfg.observations.vision.tokens.params["reference"] = (
@@ -110,7 +99,7 @@ def main() -> None:
         groups = ["policy", "perception"]
         state_key = "actor_state_dict"
     else:
-        from isaaceye.tasks.alpha_nist.agents import (
+        from isaaclab_tasks.contrib.nist.foveated.agents import (
             FactoryFoveatedOracleDaggerRunnerCfg,
             FactoryFoveatedPPORunnerCfg,
             FoveatedRecurrentModelCfg,
@@ -142,7 +131,7 @@ def main() -> None:
                     model.reset()
                     resets += env.num_envs
                 if not args.state_only and step in (0, args.steps - 1):
-                    from isaaceye.tasks.alpha_nist.observations import (
+                    from isaaclab_tasks.contrib.nist.foveated.observations import (
                         fixation_position_w,
                         grasp_fixation_context,
                     )
@@ -227,7 +216,7 @@ def main() -> None:
                             )
                             raise RuntimeError(f"Wrist camera no longer matches its rigid hand mount: {error} m")
                     if not args.state_only:
-                        from isaaceye.tasks.alpha_nist.observations import grasp_fixation_context
+                        from isaaclab_tasks.contrib.nist.foveated.observations import grasp_fixation_context
 
                         gate = grasp_fixation_context(raw_env.unwrapped)
                         fixation_trace.append(

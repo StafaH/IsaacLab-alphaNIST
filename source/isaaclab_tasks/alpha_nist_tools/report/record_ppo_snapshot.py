@@ -21,14 +21,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import gymnasium as gym
-import isaaceye.tasks.alpha_nist  # noqa: F401
 import newton
 import numpy as np
 import torch
 import warp as wp
-from isaaceye.tasks.alpha_nist.agents import FactoryFoveatedOraclePPORunnerCfg
-from isaaceye.tasks.alpha_nist.models import FoveatedRecurrentModel
-from isaaceye.tasks.alpha_nist.observations import fixation_position_w, grasp_fixation_context
 from PIL import Image, ImageDraw, ImageFont
 from scipy.spatial.transform import Rotation
 
@@ -38,6 +34,10 @@ from isaaclab.utils.io import load_yaml
 from isaaclab_rl.rsl_rl import RslRlVecEnvWrapper
 
 import isaaclab_tasks  # noqa: F401
+import isaaclab_tasks.contrib.nist.foveated  # noqa: F401
+from isaaclab_tasks.contrib.nist.foveated.agents import FactoryFoveatedOraclePPORunnerCfg
+from isaaclab_tasks.contrib.nist.foveated.models import FoveatedRecurrentModel
+from isaaclab_tasks.contrib.nist.foveated.observations import fixation_position_w, grasp_fixation_context
 from isaaclab_tasks.utils import load_cfg_from_registry, resolve_presets
 
 from alpha_nist_tools.report.saved_config import load_saved_field
