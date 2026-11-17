@@ -943,10 +943,14 @@ def test_accumulator_soft_balances_and_removes_precollection_terms(monkeypatch) 
     assert not accumulator.precollecting_phase
 
 
-def test_accumulator_reports_adaptive_cell_probabilities() -> None:
+@pytest.mark.parametrize("empty_margin", [False, True])
+def test_accumulator_reports_adaptive_cell_probabilities(empty_margin: bool) -> None:
     """Report the effective curriculum distribution instead of flattening every grid cell."""
     accumulator = variant_reset_accumulator.__new__(variant_reset_accumulator)
     accumulator.state_cell_indices = torch.arange(6).repeat_interleave(4)
+    if empty_margin:
+        accumulator.state_cell_indices %= 3
+        accumulator.state_cell_indices[accumulator.state_cell_indices == 2] = 0
     weights = torch.tensor([20.0, 1.0, 1.0, 1.0] * 6)
     weights[4:8] = 1.0
     probabilities = weights / weights.sum()
@@ -1005,8 +1009,10 @@ def test_accumulator_reports_adaptive_cell_probabilities() -> None:
     torch.testing.assert_close(actual, expected)
     torch.testing.assert_close(sampled["probabilities"][0] / sampled["probabilities"][1], torch.tensor(20.0))
     assert not torch.allclose(actual, torch.full_like(actual, 1.0 / 6))
-    torch.testing.assert_close(actual.sum(dim=1), torch.full((2,), 1.0 / 2), atol=2e-4, rtol=0.0)
-    torch.testing.assert_close(actual.sum(dim=0), torch.full((3,), 1.0 / 3))
+    expected_rows = torch.tensor([1.0, 0.0]) if empty_margin else torch.full((2,), 1.0 / 2)
+    expected_columns = torch.tensor([0.5, 0.5, 0.0]) if empty_margin else torch.full((3,), 1.0 / 3)
+    torch.testing.assert_close(actual.sum(dim=1), expected_rows, atol=2e-4, rtol=0.0)
+    torch.testing.assert_close(actual.sum(dim=0), expected_columns)
 
 
 def test_accumulator_success_grid_pools_outcomes_by_label_and_asset() -> None:

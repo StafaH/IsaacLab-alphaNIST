@@ -950,3 +950,67 @@ def test_rsl_rl_checkpoint_preserves_selected_optimizer_state(
         assert not destination.alg.optimizer.state
     else:
         torch.testing.assert_close(destination_state["optimizer_state_dict"], source_state["optimizer_state_dict"])
+
+
+@pytest.mark.kitless
+def test_rsl_wandb_writer_with_installed_sdk(tmp_path, monkeypatch) -> None:
+    """The training entrypoint initializes W&B and retains TensorBoard and file logging."""
+    from dataclasses import dataclass
+
+    import wandb
+    from rsl_rl.utils.logger import Logger
+    from tensorboard.backend.event_processing.event_accumulator import EventAccumulator
+
+    from isaaclab_rl.entrypoints.backends.train_rsl_rl import _HeatmapLogger, _runner_config
+    from isaaclab_rl.rsl_rl import RslRlOnPolicyRunnerCfg, RslRlPpoAlgorithmCfg
+
+    @dataclass
+    class EnvCfg:
+        seed: int = 42
+
+    monkeypatch.setenv("WANDB_MODE", "offline")
+    monkeypatch.setenv("WANDB_DIR", str(tmp_path))
+    agent_cfg = RslRlOnPolicyRunnerCfg(
+        logger="wandb", wandb_project="isaaclab-test", num_steps_per_env=1, algorithm=RslRlPpoAlgorithmCfg()
+    )
+    logger = Logger(str(tmp_path / "training"), _runner_config(agent_cfg), EnvCfg(), 1, False, 1, 0, "cpu")
+    logger.git_status_repos = []
+    logger = _HeatmapLogger(logger, types.SimpleNamespace(unwrapped=types.SimpleNamespace(extras={})))
+    try:
+        logger.init_logging_writer()
+        assert agent_cfg.logger == "wandb"
+        assert wandb.run.config["env_cfg"]["seed"] == 42
+        assert wandb.run.config["train_cfg"]["wandb_project"] == "isaaclab-test"
+        resumed_train_cfg = dict(wandb.run.config["train_cfg"])
+        resumed_train_cfg["max_iterations"] = 480000
+        logger.writer.store_config(EnvCfg(seed=43), resumed_train_cfg)
+        assert wandb.run.config["train_cfg"]["max_iterations"] == 480000
+        assert wandb.run.config["env_cfg"]["seed"] == 43
+        logger.rewbuffer.append(1.0)
+        logger.lenbuffer.append(1)
+        logger.log(
+            it=3,
+            start_it=3,
+            total_it=4,
+            collect_time=10.0,
+            learn_time=0.5,
+            loss_dict={"behavior": 0.5},
+            learning_rate=1e-4,
+            action_std=torch.tensor([0.1]),
+            rnd_weight=None,
+        )
+        logger.writer.flush()
+        events = EventAccumulator(str(tmp_path / "training")).Reload()
+        # Sending elapsed seconds as steps would advance W&B past subsequent iterations.
+        assert "Train/mean_reward/time" not in events.Tags()["scalars"]
+        scalar = events.Scalars("Loss/behavior")[0]
+        assert (scalar.step, scalar.value) == (3, 0.5)
+        checkpoint = tmp_path / "model_3.pt"
+        torch.save({"iteration": 3}, checkpoint)
+        logger.writer.save_model(str(checkpoint), 3)
+        assert (tmp_path / "wandb/latest-run/files/model_3.pt").is_file()
+    finally:
+        if logger.writer is not None:
+            logger.writer.close()
+        logger.stop_logging_writer()
+        wandb.finish()
