@@ -163,3 +163,7 @@ If you use Isaac Lab in your research, please cite the technical report:
 
 Isaac Lab development initiated from the [Orbit](https://isaac-orbit.github.io/) framework.
 We gratefully acknowledge the authors of Orbit for their foundational contributions.
+
+## AlphaNIST research
+
+See the [foveated AlphaNIST research guide](docs/alphanist.md) for the team workspace, dependency installation and training recipes.
