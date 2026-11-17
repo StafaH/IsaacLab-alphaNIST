@@ -1,7 +1,7 @@
 Alpha NIST fixed-duration PPO replay refresh
 
 Run with the pinned AlphaNIST Python environment; do not re-sync its dependencies.
-Use the foveated_alpha_nist package containing this recorder and viewer.
+Use IsaacLab's isaaclab_tasks package containing this recorder and viewer.
 
 1. Download and pin the newest uploaded PPO checkpoint:
 python -m alpha_nist_tools.report.download_checkpoint \
