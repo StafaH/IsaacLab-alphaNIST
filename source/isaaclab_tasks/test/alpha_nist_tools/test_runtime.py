@@ -116,3 +116,31 @@ def test_research_curriculum_changes_existing_sampler_without_replacing_task():
     assert sampler.eps == 0.25
     with pytest.raises(ValueError, match="finite"):
         configure_curriculum(cfg, float("nan"), 0.25)
+
+
+@pytest.mark.parametrize("recorded,requested", [(None, "resume-sha"), ("teacher-a", "teacher-b"), ("resume-sha", None)])
+def test_submission_rejects_calibration_from_another_initialization(recorded, requested):
+    calibration = dict(
+        recipe="ppo",
+        bundle_id="test",
+        num_envs_per_gpu=16,
+        target_bytes=45_000_000_000,
+        validation=dict(success=True, peak_bytes=10_000_000_000, checkpoint_sha256=recorded),
+    )
+    with pytest.raises(ValueError, match="initialization checkpoint"):
+        validate_calibration(
+            calibration,
+            task=DEFAULT_TASK,
+            recipe="ppo",
+            bundle_id="test",
+            num_envs=16,
+            checkpoint_sha256=requested,
+        )
+    validate_calibration(
+        calibration,
+        task=DEFAULT_TASK,
+        recipe="ppo",
+        bundle_id="test",
+        num_envs=16,
+        checkpoint_sha256=recorded,
+    )

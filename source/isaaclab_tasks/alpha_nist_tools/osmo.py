@@ -125,6 +125,13 @@ def main():
                 bundle_id=manifest["bundle_id"],
                 num_envs=args.envs_per_gpu,
                 curriculum={"kappa": args.sgs_kappa, "eps": args.sgs_eps},
+                checkpoint_sha256=(
+                    manifest["sha256"]["resume.pt"]
+                    if args.resume
+                    else manifest["sha256"]["model_27000.pt"]
+                    if args.recipe == "bc"
+                    else None
+                ),
             )
         except ValueError as exc:
             parser.error(str(exc))

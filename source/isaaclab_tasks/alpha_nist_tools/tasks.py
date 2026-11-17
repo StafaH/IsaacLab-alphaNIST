@@ -20,10 +20,12 @@ def validate_recipe(task, recipe):
         raise ValueError("Uniform camera baselines currently support PPO only")
 
 
-def validate_calibration(calibration, *, task, recipe, bundle_id, num_envs, curriculum=None):
+def validate_calibration(calibration, *, task, recipe, bundle_id, num_envs, curriculum=None, checkpoint_sha256=None):
     """Reject reuse of a memory calibration for another sensor setup or source tree."""
     if calibration["validation"].get("episode_steps_override") is not None:
         raise ValueError("Forced-episode stress probes cannot select a training environment count")
+    if calibration["validation"].get("checkpoint_sha256") != checkpoint_sha256:
+        raise ValueError("Calibration must match the initialization checkpoint")
     if curriculum is not None and calibration.get("curriculum") != curriculum:
         raise ValueError("Calibration must match the SGS curriculum")
     if (
