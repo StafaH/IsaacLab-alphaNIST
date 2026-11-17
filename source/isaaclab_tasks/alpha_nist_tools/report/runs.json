@@ -1,0 +1,38 @@
+{
+  "article_id": "2026-10-26-alpha-nist-foveated-dagger",
+  "confirmed_at_utc": "2026-10-27T07:24:20+00:00",
+  "runs": [
+    {
+      "label": "BC / DAgger + learned gaze",
+      "key": "bc",
+      "path": "nvidia/fovi-alpha-nist/nist-oracle-bc32-matched-8gpu-2",
+      "workflow": "nist-oracle-bc32-matched-8gpu-2",
+      "gpus": 8,
+      "envs_per_gpu": 1280,
+      "rollout_steps": 32,
+      "budget_iterations": 15000,
+      "bptt_steps": 32,
+      "epochs": 5,
+      "minibatches": 4,
+      "gaze_mode": "learned_oracle",
+      "vision_observer": "LearnedGazeDinoTokens",
+      "initialization": "fresh_student",
+      "supersedes_workflow": "nist-grasp-gated-warp128-bf16-step1-8gpu-1"
+    },
+    {
+      "label": "PPO + learned gaze",
+      "key": "ppo",
+      "path": "nvidia/fovi-alpha-nist/nist-oracle-gaze-ppo32-recovery-8gpu-1",
+      "workflow": "nist-oracle-gaze-ppo32-recovery-8gpu-1",
+      "gpus": 8,
+      "envs_per_gpu": 1280,
+      "rollout_steps": 32,
+      "budget_iterations": 15000,
+      "parent_workflow": "nist-grasp-gated-ppo32-warp128-bf16-8gpu-1",
+      "resume_iteration": 601,
+      "gaze_mode": "learned_oracle",
+      "vision_observer": "LearnedGazeDinoTokens"
+    }
+  ],
+  "matched_bc_confirmed_at_utc": "2026-10-27T23:55:53.778704+00:00"
+}

@@ -1,0 +1,47 @@
+Alpha NIST fixed-duration PPO replay refresh
+
+Run with the pinned AlphaNIST Python environment; do not re-sync its dependencies.
+Use the foveated_alpha_nist package containing this recorder and viewer.
+
+1. Download and pin the newest uploaded PPO checkpoint:
+python -m alpha_nist_tools.report.download_checkpoint \
+  --run nvidia/fovi-alpha-nist/nist-oracle-gaze-ppo32-recovery-8gpu-1 \
+  --output logs/NEW/checkpoint
+
+2. Capture the original frozen reset bank. Substitute the downloaded iteration:
+python -m alpha_nist_tools.report.record_ppo_snapshot \
+  --checkpoint logs/NEW/checkpoint/model_ITER.pt \
+  --dino_checkpoint /path/to/validated/bundle/dino \
+  --reset_bank /path/to/original/reset-bank.pt \
+  --run_id nist-oracle-gaze-ppo32-recovery-8gpu-1 \
+  --output logs/NEW/capture --format browser --episode_mode fixed \
+  --all_tasks --trials 3 --exclude_reset start_pick --num_envs 360 \
+  --steps 350 --device cuda:0 --visualizer none
+
+This is evaluation only. All training terms still execute and are logged before
+reset masking. Only timeouts and solver-invalid state reset the environment.
+The recurrent state stays intact through virtual training terminations.
+The same trajectory supplies the original first-termination score and the
+extended success / sustained-success / final-success metrics. These are per-start
+scores, not throughput under repeated resets. The success predicate is unchanged.
+
+3. Validate in Chrome with Playwright installed for Node:
+node scripts/check_browser_replay.cjs logs/NEW/capture/browser \
+  logs/NEW/validation --grid --termination
+
+4. Create a new local immutable report revision (does not commit or push):
+python -m alpha_nist_tools.report.publish_browser_replay \
+  --capture logs/NEW/capture --validation logs/NEW/validation/validation.json \
+  --site /path/to/fovi-dex-research-notes \
+  --output logs/NEW/publication --publish
+
+The report preserves current PPO/BC telemetry and adds only PPO replay examples.
+The traces.json.gz archive contains per-step flags, geometry errors, joint speeds
+and limits, filtered assembly forces, grasp state and gaze error. evaluation.json
+contains acquisition hashes, initial-state identities and per-case summaries.
+Recompute reset-comparison.json without simulation:
+python -m alpha_nist_tools.report.termination_audit logs/NEW/capture \
+  --output logs/NEW/recomputed-comparison.json
+This verifies the compressed trace checksum and refuses to overwrite an existing result.
+The browser uses local geometry, poses, exact recorded retinal rays and masks;
+it defaults to a 2K source cubemap and the recorded 128px output. No server needed.

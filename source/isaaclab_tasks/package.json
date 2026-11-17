@@ -1,0 +1,10 @@
+{
+  "private": true,
+  "scripts": {
+    "build:replay": "esbuild alpha_nist_tools/browser_replay_assets/app.src.js --bundle --minify --format=iife --outfile=alpha_nist_tools/browser_replay_assets/app.js"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.12",
+    "three": "0.183.2"
+  }
+}

@@ -109,9 +109,6 @@ Environment counts are per GPU and divisible by four. Use a reset bank large eno
 to cover every reset-label/assembly cell. Regenerate memory calibrations for this
 simulator stack; old environment-count recommendations do not establish safe capacity.
 
-Research setup, calibration, Osmo, camera tuning, browser replay and report tools
-are integrated by the following research-tools PR in this stack.
-
 ## Optional gripper timing and joint diagnostics
 
 The standard Factory tasks accept gripper commands every policy step. Select
@@ -159,3 +156,113 @@ To change the sampling interval, use, for example,
 or repeat the most recent event sample at its own cadence. Higher sampling rates
 increase reduction and logging costs. Existing reset, reward, success, and assembly
 settings are unaffected by these options.
+
+## Research development and reproducible runtimes
+
+Research code lives in `source/isaaclab_tasks/alpha_nist_tools` and its tests in
+`source/isaaclab_tasks/test/alpha_nist_tools`. Install the research extra for these
+commands; it includes the `alphanist` extra and the preview/report dependencies:
+
+```bash
+uv sync --extra alphanist-research
+uv run --no-sync python -m alpha_nist_tools.checkout --workspace ..
+```
+
+Keep this IsaacLab checkout in the new workspace next to the dependency checkouts.
+`checkout` uses `alpha_nist_tools/revisions.json` and refuses to alter existing
+checkouts at different revisions. The primary IsaacLab revision is the clean,
+committed checkout used when building the bundle; it is recorded in the resulting
+manifest. There is no separate research-tool checkout or runtime package.
+
+The research launcher makes the softened SGS curriculum explicit: `kappa=0.25`,
+`eps=0.25`. These defaults apply to research training, calibration and Osmo; override
+both flags to run a different experiment. The resolved sampler settings are saved
+in the native training configuration, and calibration records include them.
+
+```bash
+uv run --no-sync python -m alpha_nist_tools.train \
+  --sgs-kappa 0.25 --sgs-eps 0.25 \
+  --num_envs 16 --max_iterations 2 --visualizer none --logger tensorboard \
+  env.observations.vision.tokens.params.reference="$ALPHANIST_DINO"
+```
+
+All task, teacher, DAgger, resume and distributed options from the preceding section
+also work with `alpha_nist_tools.train`. Native task launchers retain their upstream
+defaults; use the research launcher to select the softened curriculum.
+
+Commit source changes before packaging. The builder verifies the asset bundle,
+exports this checkout's locked Python requirements, and archives the current
+IsaacLab and recorded external dependency sources. Bootstrap builds/installs
+Newton, MuJoCo Warp, RSL-RL and IsaacEye from those source archives. Only assets,
+weights, the bootstrap binary and the verified Fovi wheel are retained from the
+historical bundle; historical simulator wheels and requirements are discarded.
+
+```bash
+uv run --no-sync python -m alpha_nist_tools.prepare \
+  --runtime-bundle artifacts/legacy-runtime --output ../bundles/alphanist-team
+# Add --checkpoint /absolute/path/model.pt to include resume.pt.
+uv run --no-sync python -m alpha_nist_tools.bootstrap \
+  --bundle ../bundles/alphanist-team --runtime ../runtimes/alphanist-team
+```
+
+Bootstrap verifies every input checksum and writes `runtime.json` with source
+revisions, bundle identity and the merged asset root. Runtime directories must be
+new. Run calibration with that runtime's Python and an allocated GPU UUID:
+
+```bash
+../runtimes/alphanist-team/.venv/bin/python -m alpha_nist_tools.calibrate \
+  --bundle ../bundles/alphanist-team --recipe ppo --gpu-uuid "$GPU_UUID" \
+  --output ../calibration/team-ppo
+```
+
+For BC, use `--recipe bc --checkpoint "$ALPHANIST_TEACHER"`. Calibrate each task,
+recipe, initialization and curriculum independently. Selection requires a sustained
+64-update run with normal episode lengths and distributed memory headroom. For a
+bounded diagnostic, add `--counts 16 --probe-iterations 64`; this produces
+measurements, not an approved environment-count selection. `--episode-steps` is a
+reset-stress diagnostic only and cannot approve production counts.
+
+Generate a reviewable Osmo spec using `selection.json` from this exact bundle:
+
+```bash
+uv run --no-sync python -m alpha_nist_tools.osmo \
+  --bundle ../bundles/alphanist-team --recipe ppo --name alphanist-team-ppo \
+  --storage-url "$BUNDLE_STORAGE_URL" --spec ../jobs/team-ppo.yaml \
+  --calibration ../calibration/team-ppo/selection.json \
+  --nodes 2 --gpus-per-node 4 --envs-per-gpu "$ENVS_PER_GPU"
+```
+
+The selected environment count, task, recipe, checkpoint and SGS settings must
+match the calibration. Add `--submit` to upload and launch. Use `--nodes 8` and
+`--gpus-per-node 4` for the current 32-GPU topology, after calibration on its GPUs.
+Resume requires a bundle prepared with `--checkpoint` and launch `--resume`.
+
+## Playback, camera tuning and browser reports
+
+```bash
+uv run --no-sync python -m alpha_nist_tools.play \
+  --checkpoint "$POLICY_CHECKPOINT" --dino_checkpoint "$ALPHANIST_DINO" \
+  --num_envs 4 --steps 100 --reset_every 25 --visualizer none \
+  --output ../replays/team-smoke
+uv run --no-sync python -m alpha_nist_tools.tune \
+  --num_envs 4 --output ../camera-tuning/team
+# Add --uniform for uniform cameras, or --smoke for bounded preview captures.
+```
+
+Playback restores saved model dimensions, resets recurrent state and saves retinal
+snapshots. Uniform policies require the corresponding explicit `--task` selector.
+The Viser tuner uses native Newton geometry and camera output, including the active
+assembly variant; save its camera pose for subsequent captures.
+
+`python -m alpha_nist_tools.report.record_ppo_snapshot --help` documents frozen
+reset-bank recording, termination auditing and browser replay export. It accepts
+`--checkpoint`, `--dino_checkpoint`, `--reset_bank`, `--run_id`, `--output`, and
+`--task`. Browser assets and report templates ship with `isaaclab_tasks`.
+For browser UI checks, run `npm ci` in `source/isaaclab_tasks`; its `build:replay`
+script rebuilds the bundled viewer. The `scripts/check_*.cjs` utilities inspect a
+generated capture with Playwright installed in the development environment. Run research unit checks with:
+
+```bash
+uv run --extra alphanist-research --extra test python -m pytest \
+  source/isaaclab_tasks/test/alpha_nist_tools -q
+```

@@ -1,0 +1,28 @@
+AlphaNIST report acquisition
+
+Run python -m alpha_nist_tools.report.refresh_results --site PATH --output PATH
+from the pinned runtime. The site is the fovi-dex-research-notes checkout.
+Without --publish, acquire fresh telemetry and build a standalone preview.
+--publish appends a dated section and creates an immutable local revision.
+It does not push, deploy or modify running training.
+
+The adjacent runs.json selects explicit BC/PPO run IDs and recipe provenance.
+W&B scan_history is bounded by the captured summary; actual uploaded history
+coverage and heatmap iteration are recorded separately. Missing data stays missing.
+Existing W&B and Osmo credentials are required; no credentials are stored here.
+
+--capture PATH/capture.json.gz rebuilds from a frozen capture and adjacent media.
+--playback PATH appends validated PPO videos acquired with record_ppo_snapshot.
+The checkpoint cutoff cannot be newer than the captured telemetry. The recorder
+uses the original frozen gear/reset bank, retains failures, and checks dimensions
+and selected slots. Video format, complete episode frame counts, source, reset-bank
+and media checksums are validated before publication. Historical sections remain
+unchanged. The recorder also supports standalone browser replay.
+
+--once-key NAME makes an explicitly scheduled publication idempotent. This repo
+does not install or enable a timer. Schedule the module through your scheduler
+with an explicit site, output directory and selected Python environment.
+
+Gaze/goal_target_fraction measures confirmed-grasp occupancy, not gaze accuracy.
+Gaze/target_error_deg and Gaze/within_1deg assess camera learning separately.
+Training curriculum heatmaps are not held-out policy evaluations.

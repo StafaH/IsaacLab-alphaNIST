@@ -111,6 +111,10 @@ dependencies = [
 
 # Shared IsaacEye perception code remains in fovi-dex; AlphaNIST tasks live here.
 alphanist = ["isaaceye[learning]", "fovi[models]==2.5.0"]
+alphanist-research = [
+    "isaaclab-dev[alphanist]", "viser==1.0.30", "PyYAML", "wandb", "matplotlib", "numpy<2.5",
+    "Pillow", "psutil", "nvidia-ml-py", "beautifulsoup4",
+]
 
 tetrahedralization = ["pytetwild[all]>=0.3.0,<0.4"]
 
@@ -407,7 +411,10 @@ explicit = true
 # unsafe-best-match resolves NVIDIA deps with versions mismatched across
 # pypi.nvidia.com and PyPI; prerelease=allow covers prerelease-only packages.
 [tool.uv]
-conflicts = [[{ extra = "alphanist" }, { extra = "isaacsim" }]]
+conflicts = [
+    [{ extra = "alphanist" }, { extra = "isaacsim" }],
+    [{ extra = "alphanist-research" }, { extra = "isaacsim" }],
+]
 index-strategy = "unsafe-best-match"
 prerelease = "allow"
 # Platforms Isaac Lab supports (docs/source/isaaclab/installation.rst and the

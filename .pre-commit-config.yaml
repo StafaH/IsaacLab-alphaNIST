@@ -16,6 +16,8 @@ repos:
     rev: v6.0.0
     hooks:
       - id: trailing-whitespace
+        # Generated Three.js bundle contains verbatim GLSL sources.
+        exclude: ^source/isaaclab_tasks/alpha_nist_tools/browser_replay_assets/app\.js$
       - id: check-symlinks
       - id: destroyed-symlinks
       - id: check-added-large-files
@@ -41,7 +43,7 @@ repos:
       - id: codespell
         additional_dependencies:
         - tomli
-        exclude: "CONTRIBUTORS.md|docs/source/setup/walkthrough/concepts_env_design.rst"
+        exclude: "CONTRIBUTORS.md|docs/source/setup/walkthrough/concepts_env_design.rst|^source/isaaclab_tasks/(package-lock\\.json|alpha_nist_tools/browser_replay_assets/app\\.js)$"
   # FIXME: Figure out why this is getting stuck under VPN.
   # - repo: https://github.com/RobertCraigie/pyright-python
   #   rev: v1.1.315
