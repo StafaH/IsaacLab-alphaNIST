@@ -1,7 +1,9 @@
 # Foveated AlphaNIST research
 
-This repository is the primary AlphaNIST research workspace. IsaacEye's perception,
-policies and task adapters remain in **fovi-dex**; Newton and MuJoCo Warp remain
+This repository is the primary AlphaNIST research workspace. IsaacEye's reusable sensors,
+fixation helpers and DINO/fusion code remain in **fovi-dex**. AlphaNIST task
+configs, policies and backend adapters live in
+`source/isaaclab_tasks/isaaclab_tasks/contrib/nist/foveated`. Newton and MuJoCo Warp remain
 separate dependencies. The `alphanist` extra installs IsaacEye from that repository's
 standalone `source/isaaceye` package, without installing the unrelated Dex task stack.
 
@@ -16,9 +18,17 @@ uv sync --extra alphanist --extra wandb
 The `alphanist` and `isaacsim` extras cannot be combined: the native DINO recipe
 and the optional Kit runtime require incompatible dependency versions.
 
-The source pins in `pyproject.toml` and `uv.lock` select the reviewed stack. While
-its MRs are under review, the IsaacEye source pin refers to the backend-port branch
-commit; advance it to the accepted upstream revision after human merge.
+The source pins in `pyproject.toml` and `uv.lock` select the reviewed stack.
+IsaacEye is pinned to the migration that removes its AlphaNIST package and task
+entrypoint. IsaacLab owns the existing `IsaacEye-AlphaNIST-*` task IDs; there is
+one registration owner and no task-name migration is required. Other fovi-dex tasks
+retain their implementations, shared dependencies and runtime setup. Advance the
+IsaacEye pin to the accepted upstream revision after human merge.
+
+The task-specific native renderer and recurrent PPO/DAgger adapters live here,
+so fovi-dex does not need a second IsaacLab compatibility path. The validated
+AlphaNIST runtime is native Warp; historical AlphaNIST OVRTX preview/export adapters
+are not part of this migration. Other tasks' RTX/OVRTX implementations stay in fovi-dex.
 
 Provide an Isaac Sim asset root through `ISAACSIM_ASSET_ROOT`, and a local DINOv3
 bundle through `ALPHANIST_DINO`. Retain the original state teacher as
@@ -40,23 +50,23 @@ packaging tools described below retain its verified assets and Fovi wheel.
 
 ## Train, resume and compare
 
-The module launcher explicitly registers IsaacEye tasks before resolving CLI
+The module launcher registers the local AlphaNIST tasks before resolving CLI
 configuration. The default task is `IsaacEye-AlphaNIST-Foveated-Franka`.
 
 ```bash
 # PPO learns motor actions from rewards and gaze from oracle supervision.
-uv run --extra alphanist python -m isaaceye.tasks.alpha_nist.train \
+uv run --extra alphanist python -m isaaclab_tasks.contrib.nist.foveated.train \
   --num_envs 16 --max_iterations 2 --visualizer none --logger tensorboard \
   env.observations.vision.tokens.params.reference="$ALPHANIST_DINO"
 
 # BC/DAgger learns motor actions from a frozen privileged teacher.
-uv run --extra alphanist python -m isaaceye.tasks.alpha_nist.train \
+uv run --extra alphanist python -m isaaclab_tasks.contrib.nist.foveated.train \
   --agent rsl_rl_dagger_cfg_entry_point --checkpoint "$ALPHANIST_TEACHER" \
   --num_envs 16 --max_iterations 2 --visualizer none --logger tensorboard \
   env.observations.vision.tokens.params.reference="$ALPHANIST_DINO"
 
 # Fresh privileged teacher in the same compact scene; no camera/DINO observations.
-uv run --extra alphanist python -m isaaceye.tasks.alpha_nist.train \
+uv run --extra alphanist python -m isaaclab_tasks.contrib.nist.foveated.train \
   --task IsaacEye-AlphaNIST-StateTeacher-Franka \
   --num_envs 16 --max_iterations 2 --visualizer none --logger tensorboard
 ```
@@ -74,7 +84,7 @@ For distributed training, replace the Python module invocation with:
 
 ```bash
 uv run --extra alphanist python -m torch.distributed.run \
-  --standalone --nproc_per_node=2 -m isaaceye.tasks.alpha_nist.train \
+  --standalone --nproc_per_node=2 -m isaaclab_tasks.contrib.nist.foveated.train \
   --distributed --num_envs 16 --max_iterations 2 --visualizer none --logger tensorboard \
   env.observations.vision.tokens.params.reference="$ALPHANIST_DINO"
 ```

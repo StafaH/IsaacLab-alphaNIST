@@ -2038,7 +2038,7 @@ ui = [
 [[package]]
 name = "isaaceye"
 version = "0.1.0"
-source = { git = "ssh://git@gitlab-master.nvidia.com:12051/isaac-foveated-perception/fovi-dex.git?subdirectory=source%2Fisaaceye&rev=3f0f320c3deb5641792ddce75d220942f15ea3bd#3f0f320c3deb5641792ddce75d220942f15ea3bd" }
+source = { git = "ssh://git@gitlab-master.nvidia.com:12051/isaac-foveated-perception/fovi-dex.git?subdirectory=source%2Fisaaceye&rev=51217f3e8b333fec5b375fc151252832c0e3aea4#51217f3e8b333fec5b375fc151252832c0e3aea4" }
 dependencies = [
     { name = "fovi", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux') or (platform_machine == 'AMD64' and sys_platform == 'win32')" },
     { name = "isaaclab", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux') or (platform_machine == 'AMD64' and sys_platform == 'win32')" },
@@ -2340,7 +2340,7 @@ requires-dist = [
     { name = "imgui-bundle", specifier = ">=1.92.5" },
     { name = "ipywidgets", marker = "extra == 'mimic'", specifier = ">=8.1.5" },
     { name = "isaaccapture", extras = ["retargeters", "ui", "cloudxr"], marker = "sys_platform == 'linux' and extra == 'teleop'", specifier = "==1.7.68a1" },
-    { name = "isaaceye", extras = ["learning"], marker = "extra == 'alphanist'", git = "ssh://git@gitlab-master.nvidia.com:12051/isaac-foveated-perception/fovi-dex.git?subdirectory=source%2Fisaaceye&rev=3f0f320c3deb5641792ddce75d220942f15ea3bd" },
+    { name = "isaaceye", extras = ["learning"], marker = "extra == 'alphanist'", git = "ssh://git@gitlab-master.nvidia.com:12051/isaac-foveated-perception/fovi-dex.git?subdirectory=source%2Fisaaceye&rev=51217f3e8b333fec5b375fc151252832c0e3aea4" },
     { name = "isaaclab", editable = "source/isaaclab" },
     { name = "isaaclab-assets", editable = "source/isaaclab_assets" },
     { name = "isaaclab-contrib", editable = "source/isaaclab_contrib" },
