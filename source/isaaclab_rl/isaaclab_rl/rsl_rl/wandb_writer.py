@@ -17,7 +17,7 @@ from torch.utils.tensorboard import SummaryWriter
 
 
 class RslRlWandbLogWriter(WandbLogWriter):
-    """Retain RSL-RL's logging contract without the removed W&B ``start_method`` setting."""
+    """Retain RSL-RL's logging contract without the deprecated W&B ``start_method`` setting."""
 
     def __init__(self, log_dir: str, project_name: str) -> None:
         """Initialize TensorBoard and W&B using the SDK's default service startup."""
