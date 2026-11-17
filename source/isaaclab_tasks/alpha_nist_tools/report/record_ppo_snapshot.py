@@ -40,6 +40,7 @@ from isaaclab_rl.rsl_rl import RslRlVecEnvWrapper
 import isaaclab_tasks  # noqa: F401
 from isaaclab_tasks.utils import load_cfg_from_registry, resolve_presets
 
+from alpha_nist_tools.report.saved_config import load_saved_field
 from alpha_nist_tools.report.termination_audit import TerminationAudit, finite_json, summarize
 from alpha_nist_tools.tasks import DEFAULT_TASK, TASKS
 
@@ -228,12 +229,13 @@ def main():  # noqa: C901 - Linear capture protocol preserves initialization/cle
     cfg.observations.vision.tokens.params["reference"] = str(args.dino_checkpoint.resolve())
 
     saved = load_yaml(str(args.checkpoint.parent / "params/agent.yaml"))
-    saved_env = load_yaml(str(args.checkpoint.parent / "params/env.yaml"))
     camera_names = tuple(cfg.observations.vision.tokens.params.get("camera_names", ("eye",)))
     # Replay the trained calibration exactly; refuse silent drift in camera defaults.
     for name in camera_names:
         camera_cfg = getattr(cfg.scene, name)
-        logged = saved_env["scene"][name]
+        logged = (
+            load_saved_field(args.checkpoint.parent / "params/env.yaml", "scene", name) if task != DEFAULT_TASK else {}
+        )
         keys = ("offset", "camera_calibration", "width", "height") if task != DEFAULT_TASK else ()
         current = camera_cfg.to_dict()
         for key in keys:

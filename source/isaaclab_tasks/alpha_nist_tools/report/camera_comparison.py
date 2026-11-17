@@ -27,6 +27,7 @@ from isaaclab.utils.io import load_yaml
 
 from alpha_nist_tools.browser_replay import ASSETS
 from alpha_nist_tools.report.publish_browser_replay import digest, validate_capture
+from alpha_nist_tools.report.saved_config import load_saved_field
 
 
 def read_packet(path: Path) -> dict[str, np.ndarray]:
@@ -123,11 +124,11 @@ def build(spec_path: Path, output: Path) -> None:
         if acquisition["sha256"] != evaluation["checkpoint_sha256"]:
             raise ValueError("Acquisition does not describe the captured checkpoint")
         agent = load_yaml(str(capture / "agent.yaml"))
-        env_cfg = load_yaml(str(checkpoint.parent / "params/env.yaml"))
+        train_envs = load_saved_field(checkpoint.parent / "params/env.yaml", "scene", "num_envs")
         world_size = agent.get("multi_gpu", {}).get("world_size", 1)
         description = (
             f"{item['label']} · checkpoint {evaluation['checkpoint_iteration']:,} · "
-            f"{env_cfg['scene']['num_envs']:,} training envs/GPU · {world_size} GPUs · "
+            f"{train_envs:,} training envs/GPU · {world_size} GPUs · "
             f"captured {evaluation['captured_at_utc'][:19]} UTC. Unequal training progress."
         )
         manifest["scene_file"] = f"replay-{key}-scene.js"
@@ -161,7 +162,7 @@ def build(spec_path: Path, output: Path) -> None:
                 cameras=evaluation.get("cameras", {"eye": evaluation["camera"]}),
                 gaze_mode=evaluation["gaze_mode"],
                 comparison=evaluation["reset_comparison"],
-                train_envs_per_gpu=env_cfg["scene"]["num_envs"],
+                train_envs_per_gpu=train_envs,
                 world_size=world_size,
                 rollout_steps=agent["num_steps_per_env"],
                 actor=agent["actor"],

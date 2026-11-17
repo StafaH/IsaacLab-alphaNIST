@@ -112,3 +112,15 @@ class RefreshTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_saved_environment_fields_ignore_unrelated_numpy_objects(tmp_path):
+    from alpha_nist_tools.report.saved_config import load_saved_field
+
+    path = tmp_path / "env.yaml"
+    path.write_text(
+        "scene:\n  num_envs: 16\n  offset: !!python/tuple [1, 2, 3]\n"
+        "  asset: !!python/object/apply:numpy._core.multiarray.scalar []\n"
+    )
+    assert load_saved_field(path, "scene", "num_envs") == 16
+    assert load_saved_field(path, "scene", "offset") == (1, 2, 3)
