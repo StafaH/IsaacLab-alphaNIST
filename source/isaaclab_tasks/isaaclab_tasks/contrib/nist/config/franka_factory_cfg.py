@@ -62,4 +62,18 @@ class FrankaActionsCfg:
     )
 
 
+@configclass
+class FrankaRateLimitedActionsCfg(FrankaActionsCfg):
+    """Keep the standard arm action and accept gripper commands at 1 Hz."""
+
+    gripper_action = mdp.RateLimitedBinaryJointPositionActionCfg(
+        asset_name="robot",
+        joint_names=["panda_finger.*"],
+        open_command_expr={"panda_finger_.*": 0.04},
+        close_command_expr={"panda_finger_.*": 0.0},
+        control_hz=1.0,
+    )
+
+
 RobotActionsCfg.default = FrankaActionsCfg()
+RobotActionsCfg.rate_limited_gripper = FrankaRateLimitedActionsCfg()

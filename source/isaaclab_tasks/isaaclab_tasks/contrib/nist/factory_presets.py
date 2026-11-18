@@ -63,6 +63,8 @@ class RobotActionsCfg(PresetCfg):
     """
 
     default: object = MISSING  # type: ignore[assignment]
+    rate_limited_gripper: object = MISSING
+    """Robot actions with configurable gripper command timing, selected explicitly."""
 
 
 @configclass

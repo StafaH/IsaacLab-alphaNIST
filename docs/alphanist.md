@@ -111,3 +111,25 @@ simulator stack; old environment-count recommendations do not establish safe cap
 
 Research setup, calibration, Osmo, camera tuning, browser replay and report tools
 are integrated by the following research-tools PR in this stack.
+
+## Optional gripper timing
+
+The standard Factory tasks accept gripper commands every policy step. Select
+`rate_limited_gripper` to keep the standard arm action and accept gripper commands
+at 1 Hz instead:
+
+```bash
+uv run isaaclab train --task IsaacContrib-Factory-Variant-Franka --rl_library rsl_rl \
+  presets=rate_limited_gripper --visualizer none
+```
+
+Change the rate with `env.actions.gripper_action.control_hz=2.0`. In Python, set
+`control_hz=float("inf")` to accept every policy step, or omit the preset to retain
+the original binary gripper action. Each environment accepts its first command
+immediately after reset; intervening commands are ignored until its next decision
+opportunity. Noninteger periods alternate between neighboring policy-step counts.
+The action's `controller_state` returns the accepted open flag and normalized
+cooldown as an `(N, 2)` tensor; zero cooldown means the next command can be accepted.
+The flag describes accepted commands rather than measured finger positions. This
+preset does not add policy observations or change the policy distribution/rewards;
+policies intended for a slow gripper should account for its controller state.
