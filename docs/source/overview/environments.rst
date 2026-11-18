@@ -238,6 +238,9 @@ for the lift-cube environment:
     |                         |                              |                                                                             | ``diffik_abs``, ``joint_pos``,          |
     |                         |                              |                                                                             | ``newton_ik``                           |
     +-------------------------+------------------------------+-----------------------------------------------------------------------------+-----------------------------------------+
+    | |reach-franka|          | |reach-franka-precise-link|  | Reach a tool pose within 2.5 mm / 1 degree and settle for 0.2 s             | **physics=** ``isaacsim_physx``,        |
+    |                         |                              |                                                                             | ``newton_mjwarp``                       |
+    +-------------------------+------------------------------+-----------------------------------------------------------------------------+-----------------------------------------+
     | |reach-ur10|            | |reach-ur10-link|            | Move the end-effector to a sampled target pose with the UR10 robot          | **physics=** ``isaacsim_physx``,        |
     |                         |                              |                                                                             | ``newton_mjwarp``, ``ovphysx``          |
     +-------------------------+------------------------------+-----------------------------------------------------------------------------+-----------------------------------------+
@@ -418,6 +421,63 @@ for the lift-cube environment:
     | |g1_assemble_trocar|    | |g1_assemble_trocar-link|    | Assemble trocar with a Unitree G1 humanoid robot with Dex3 hands            |                                         |
     +-------------------------+------------------------------+-----------------------------------------------------------------------------+-----------------------------------------+
 
+Precise Franka reaching
+~~~~~~~~~~~~~~~~~~~~~~~
+
+``Isaac-Reach-Franka-Precise`` uses seven joint-position actions and tracks a tool
+frame translated 0.107 m along ``panda_hand`` local Z, with the hand's orientation.
+Commands, pose-error and velocity observations, rewards, success checks, metrics,
+and markers all use this frame. Success requires position error below 0.0025 m,
+orientation error below 1 degree, linear speed below 0.02 m/s, and angular speed
+below 0.1 rad/s continuously for 0.2 s (six control steps at 30 Hz). Any violation
+restarts the hold. An episode holds one goal and times out after 12 s.
+To reproduce the former 5 mm / 2 degree criterion, set
+``env.commands.ee_pose.position_success_threshold=0.005`` and
+``env.commands.ee_pose.orientation_success_threshold=0.03490658503988659`` [rad].
+
+Goals use the standard Reach sampling box in the robot root frame. Resets sample
+independent additive offsets in [-0.15, 0.15] rad for all seven arm joints, sampling
+within the intersection with joint limits rather than clipping samples. Arm joint
+velocities reset to zero; the fingers retain their default open pose. Gravity stays
+enabled. Joint-position observation noise is reduced to +/-0.001 rad and joint-velocity
+noise to +/-0.005 rad/s. Tool error and velocity observations have no added noise.
+Arm joint stiffnesses are [600, 600, 600, 600, 250, 150, 50] N m/rad and damping
+coefficients are [50, 50, 50, 50, 30, 25, 15] N m s/rad, in joint-number order.
+The RSL-RL actor and critic each use hidden layers [256, 128, 64].
+
+Broad position and orientation error penalties retain weights -0.2 and -0.1.
+Fine position and orientation rewards use ``1 - tanh(error / scale)``, with scales
+0.01 m and 0.05 rad and weights 1.0 and 0.5. A near-goal settling reward has weight
+0.5, and successful held termination has weight 300.0. The reward manager multiplies
+all contributions by the control interval, so the terminal contribution is 10.0 at
+30 Hz unless success coincides with timeout. The action-magnitude penalty is disabled;
+action-change and arm joint-velocity penalties stay at -0.0001 without a curriculum.
+
+The additional tool observations change the policy input shape; train a new policy
+rather than loading a standard Reach checkpoint. RSL-RL logs use
+``logs/rsl_rl/reach_franka_precise``. For example:
+
+.. code-block:: bash
+
+   uv run isaaclab train --rl_library rsl_rl --task Isaac-Reach-Franka-Precise \
+       physics=newton_mjwarp --run_name precise_newton
+   uv run --extra isaacsim isaaclab train --rl_library rsl_rl \
+       --task Isaac-Reach-Franka-Precise physics=isaacsim_physx --run_name precise_physx
+
+The action space is fixed to joint-position control; no controller preset is needed.
+For continuing-goal training, set ``env.terminations.success.params.terminate=false``.
+The success bonus is paid only for the first completed hold in an episode, and
+episode success remains recorded even if the robot subsequently leaves tolerance.
+An optional 0.1 m-scale position approach reward can be enabled with
+``env.rewards.coarse_position.weight=1.0``; it is disabled by default.
+The analogous 0.5 rad-scale orientation approach reward is available through
+``env.rewards.coarse_orientation.weight=0.5`` and is also disabled by default.
+To delay fine-position pressure until the tool is nearly aligned, set
+``env.rewards.fine_position.params.orientation_gate_std=0.1``. This optional
+gate multiplies the tracking reward by ``exp(-(orientation_error / 0.1)**2)``;
+it does not change the success tolerances.
+The original ``Isaac-Reach-Franka`` task retains its existing behavior.
+
 .. |reach-franka| image:: ../_static/tasks/manipulation/franka_reach.jpg
 .. |reach-ur10| image:: ../_static/tasks/manipulation/ur10_reach.jpg
 .. |deploy-reach-ur10e| image:: ../_static/tasks/manipulation/ur10e_reach.jpg
@@ -448,6 +508,7 @@ for the lift-cube environment:
 .. |cabi_openarm_uni| image:: ../_static/tasks/manipulation/openarm_uni_open_drawer.jpg
 .. |g1_assemble_trocar| image:: ../_static/tasks/manipulation/g1_assemble_trocar.jpg
 
+.. |reach-franka-precise-link| replace:: :isaaclab-source:`Isaac-Reach-Franka-Precise <source/isaaclab_tasks/isaaclab_tasks/core/reach/config/franka/franka_reach_precise_env_cfg.py>`
 .. |reach-franka-link| replace:: :isaaclab-source:`Isaac-Reach-Franka <source/isaaclab_tasks/isaaclab_tasks/core/reach/config/franka/franka_reach_env_cfg.py>`
 .. |reach-ur10-link| replace:: :isaaclab-source:`Isaac-Reach-UR10 <source/isaaclab_tasks/isaaclab_tasks/core/reach/config/ur_10/joint_pos_env_cfg.py>`
 .. |deploy-reach-ur10e-link| replace:: :isaaclab-source:`IsaacContrib-Deploy-Reach-UR10e <source/isaaclab_tasks/isaaclab_tasks/contrib/deploy/reach/config/ur_10e/joint_pos_env_cfg.py>`
@@ -1371,6 +1432,10 @@ including disabling runtime perturbations used for training.
       - **rsl_rl** (PPO)
       - | **physics=** ``isaacsim_physx``, ``newton_mjwarp``, ``ovphysx``
           | **presets=** ``diffik_abs``
+    * - Isaac-Reach-Franka-Precise
+      - Manager Based
+      - **rsl_rl** (PPO)
+      - **physics=** ``isaacsim_physx``, ``newton_mjwarp``
     * - Isaac-Reach-UR10
       - Manager Based
       - **rl_games** (PPO), **rsl_rl** (PPO), **skrl** (PPO)

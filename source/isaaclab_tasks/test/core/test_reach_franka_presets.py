@@ -12,6 +12,7 @@ from gymnasium.envs.registration import registry
 import isaaclab.envs.mdp as mdp
 from isaaclab.actuators import IdealPDActuatorCfg
 from isaaclab.controllers.differential_ik import DifferentialIKController
+from isaaclab.managers import SceneEntityCfg
 
 import isaaclab_tasks  # noqa: F401
 from isaaclab_tasks.utils.hydra import resolve_presets
@@ -320,3 +321,230 @@ def test_reach_newton_ik_rejects_physx():
 
     with pytest.raises(ValueError, match="requires a Newton physics preset"):
         cfg.validate()
+
+
+@pytest.mark.parametrize("backend", ["newton_mjwarp", "isaacsim_physx"])
+def test_precise_reach_uses_joint_control_and_tool_frame(backend):
+    cfg = _load_reach_env_cfg("Isaac-Reach-Franka-Precise", backend)
+    cfg.validate()
+
+    assert cfg.sim.physics.to_dict() == _load_env_cfg(backend).sim.physics.to_dict()
+    assert isinstance(cfg.actions.arm_action, mdp.JointPositionActionCfg)
+    assert cfg.commands.ee_pose.tcp_offset == (0.0, 0.0, 0.107)
+    assert cfg.commands.ee_pose.position_success_threshold == pytest.approx(0.0025)
+    assert cfg.commands.ee_pose.orientation_success_threshold == pytest.approx(torch.pi / 180.0)
+    assert min(cfg.commands.ee_pose.resampling_time_range) > cfg.episode_length_s + cfg.sim.dt * cfg.decimation
+    assert cfg.rewards.action_magnitude.weight == 0.0
+    assert cfg.rewards.fine_position.params["orientation_gate_std"] is None
+    assert cfg.curriculum.action_rate is None
+    assert cfg.observations.policy.tcp_error is not None
+    assert cfg.observations.policy.tcp_velocity is not None
+    assert cfg.events.reset_gripper_joints.params["position_range"] == (0.0, 0.0)
+    arm = cfg.scene.robot.actuators["panda_arm"]
+    names = [f"panda_joint{index}" for index in range(1, 8)]
+    assert [arm.stiffness[name] for name in names] == [600, 600, 600, 600, 250, 150, 50]
+    assert [arm.damping[name] for name in names] == [50, 50, 50, 50, 30, 25, 15]
+
+
+def test_precise_reach_rejects_unvalidated_ovphysx():
+    cfg = _load_reach_env_cfg("Isaac-Reach-Franka-Precise", "newton_mjwarp")
+    cfg.sim.physics = _load_env_cfg("ovphysx").sim.physics
+    with pytest.raises(ValueError, match="requires Isaac Sim PhysX or Newton MJWarp"):
+        cfg.validate()
+
+
+def _precise_command(num_envs=2):
+    from isaaclab_tasks.core.reach.precise_mdp import PrecisePoseCommand, PrecisePoseCommandCfg
+
+    cfg = PrecisePoseCommandCfg(
+        asset_name="robot",
+        body_name="panda_hand",
+        debug_vis=False,
+        resampling_time_range=(12.0, 12.0),
+        ranges=mdp.UniformPoseCommandCfg.Ranges(
+            pos_x=(0.35, 0.65), pos_y=(-0.2, 0.2), pos_z=(0.15, 0.5), roll=(0.0, 0.0), pitch=(0.0, 0.0), yaw=(0.0, 0.0)
+        ),
+    )
+    pose = torch.zeros(num_envs, 1, 7)
+    pose[:, :, 6] = 1.0
+    velocity = torch.zeros(num_envs, 1, 6)
+    root_quaternion = torch.zeros(num_envs, 4)
+    root_quaternion[:, 3] = 1.0
+    robot = SimpleNamespace(
+        find_bodies=lambda name: ([0], [name]),
+        data=SimpleNamespace(
+            body_link_pose_w=SimpleNamespace(torch=pose),
+            body_link_vel_w=SimpleNamespace(torch=velocity),
+            root_pos_w=SimpleNamespace(torch=torch.zeros(num_envs, 3)),
+            root_quat_w=SimpleNamespace(torch=root_quaternion),
+        ),
+    )
+    env = SimpleNamespace(
+        scene={"robot": robot},
+        num_envs=num_envs,
+        device="cpu",
+        step_dt=1.0 / 30.0,
+        common_step_counter=0,
+        extras={},
+        sim=SimpleNamespace(vis_marker_registry=SimpleNamespace(clear_debug_vis_callback=lambda command: None)),
+    )
+    command = PrecisePoseCommand(cfg, env)
+    command.pose_command_b[:, 2] = cfg.tcp_offset[2]
+    command.pose_command_b[:, 3:] = root_quaternion
+    return command, env
+
+
+def test_precise_success_requires_an_uninterrupted_slow_hold():
+    command, env = _precise_command()
+    for step in range(1, 6):
+        env.common_step_counter = step
+        assert not command.compute_success().any()
+        command._update_metrics()
+        assert not command.compute_success().any()
+        assert not command._succeeded.any()
+
+    env.common_step_counter = 6
+    command.robot.data.body_link_vel_w.torch[1, 0, 0] = 0.03
+    assert torch.equal(command.compute_success(), torch.tensor([True, False]))
+    assert command.metrics["hold_time"][0] == pytest.approx(0.2)
+    command.robot.data.body_link_vel_w.torch.zero_()
+    for step in range(7, 12):
+        env.common_step_counter = step
+        assert not command.compute_success()[1]
+    env.common_step_counter = 12
+    assert command.compute_success().all()
+    command.reset(torch.tensor([0]))
+    assert env.extras["successes"].all()
+
+
+@pytest.mark.parametrize("failure", ["position", "orientation", "angular_speed"])
+def test_precise_success_rejects_each_pose_and_speed_violation(failure):
+    command, env = _precise_command(1)
+    if failure == "position":
+        command.pose_command_b[:, 0] = 0.005
+    elif failure == "orientation":
+        command.pose_command_b[:, 3] = torch.sin(torch.tensor(0.05))
+        command.pose_command_b[:, 6] = torch.cos(torch.tensor(0.05))
+    else:
+        command.robot.data.body_link_vel_w.torch[:, :, 5] = 0.11
+    for step in range(1, 8):
+        env.common_step_counter = step
+        assert not command.compute_success().any()
+    assert not command._succeeded.any()
+
+
+def test_precise_tcp_geometry_includes_rotated_offset_and_angular_velocity():
+    command, _ = _precise_command(1)
+    half_angle = torch.tensor(torch.pi / 4.0)
+    command.robot.data.body_link_pose_w.torch[0, 0, 3:] = torch.tensor(
+        [0.0, torch.sin(half_angle), 0.0, torch.cos(half_angle)]
+    )
+    command.robot.data.body_link_vel_w.torch[0, 0, 5] = 2.0
+    position, _, linear_velocity, _ = command.tcp_state_w()
+    assert torch.allclose(position[0], torch.tensor([0.107, 0.0, 0.0]), atol=1.0e-7)
+    assert torch.allclose(linear_velocity[0], torch.tensor([0.0, 0.214, 0.0]), atol=1.0e-7)
+
+
+def test_precise_resampling_clears_only_selected_hold_counters():
+    command, env = _precise_command()
+    for step in range(1, 6):
+        env.common_step_counter = step
+        command.compute_success()
+    command.reset(torch.tensor([0]))
+    command.pose_command_b[0] = command.pose_command_b[1]
+    env.common_step_counter = 6
+    assert torch.equal(command.compute_success(), torch.tensor([False, True]))
+
+
+def test_precise_success_can_continue_without_repeating_the_bonus():
+    from isaaclab_tasks.core.reach.precise_mdp import precise_first_success, precise_success
+
+    command, env = _precise_command(1)
+    env.command_manager = SimpleNamespace(get_term=lambda name: command)
+    env.termination_manager = SimpleNamespace(time_outs=torch.zeros(1, dtype=torch.bool))
+    for step in range(1, 8):
+        env.common_step_counter = step
+        assert not precise_success(env, "ee_pose", terminate=False).any()
+        assert precise_first_success(env, "ee_pose").item() == float(step == 6)
+    assert env.extras["successes"].all()
+    command.pose_command_b[:, 0] = 0.1
+    env.common_step_counter = 8
+    precise_success(env, "ee_pose", terminate=False)
+    assert env.extras["successes"].all()
+    command.pose_command_b[:, 0] = 0.0
+    for step in range(9, 15):
+        env.common_step_counter = step
+        precise_success(env, "ee_pose", terminate=False)
+        assert precise_first_success(env, "ee_pose").item() == 0.0
+
+
+def test_precise_rewards_and_observations_measure_the_same_tool_error():
+    from isaaclab_tasks.core.reach.precise_mdp import precise_pose_tracking, precise_settling, precise_tcp_error
+
+    command, env = _precise_command()
+    env.command_manager = SimpleNamespace(get_term=lambda name: command)
+    command.pose_command_b[:, 0] = torch.tensor([0.002, 0.02])
+    errors = precise_tcp_error(env, "ee_pose")
+    assert torch.allclose(errors[:, 0], torch.tensor([0.002, 0.02]))
+    tracking = precise_pose_tracking(env, "ee_pose", std=0.01)
+    assert 0.0 < tracking[1] < tracking[0] < 1.0
+    settled = precise_settling(env, "ee_pose")
+    command.robot.data.body_link_vel_w.torch[:, :, 0] = 0.1
+    assert torch.all(precise_settling(env, "ee_pose") < settled)
+
+
+@pytest.mark.parametrize("angle", [0.0, 0.1, 0.3])
+def test_precise_position_reward_can_wait_for_orientation_alignment(angle):
+    import math
+
+    from isaaclab_tasks.core.reach.precise_mdp import precise_pose_tracking
+
+    command, env = _precise_command()
+    env.command_manager = SimpleNamespace(get_term=lambda name: command)
+    command.pose_command_b[:, 0] = 0.002
+    command.pose_command_b[:, 5] = math.sin(angle / 2.0)
+    command.pose_command_b[:, 6] = math.cos(angle / 2.0)
+
+    ungated = precise_pose_tracking(env, "ee_pose", std=0.01)
+    assert torch.allclose(ungated, torch.full_like(ungated, 1.0 - math.tanh(0.2)))
+    gated = precise_pose_tracking(env, "ee_pose", std=0.01, orientation_gate_std=0.1)
+    assert torch.allclose(gated, ungated * math.exp(-((angle / 0.1) ** 2)), atol=1.0e-6)
+
+
+@pytest.mark.parametrize("std", [0.0, -0.1])
+def test_precise_position_reward_rejects_invalid_orientation_gate(std):
+    from isaaclab_tasks.core.reach.precise_mdp import precise_pose_tracking
+
+    command, env = _precise_command()
+    env.command_manager = SimpleNamespace(get_term=lambda name: command)
+    with pytest.raises(ValueError, match="orientation_gate_std must be positive"):
+        precise_pose_tracking(env, "ee_pose", std=0.01, orientation_gate_std=std)
+
+
+def test_precise_reset_samples_uniform_offsets_without_clipping_pileup():
+    from isaaclab_tasks.core.reach.precise_mdp import precise_reset_joints
+
+    count = 512
+    default = torch.tensor([0.0, -0.569, 0.0, -2.81, 0.0, 3.037, 0.741]).repeat(count, 1)
+    limits = torch.stack((default - 0.1, default + 0.2), dim=-1)
+    positions = []
+    velocities = []
+    robot = SimpleNamespace(
+        data=SimpleNamespace(
+            default_joint_pos=SimpleNamespace(torch=default), soft_joint_pos_limits=SimpleNamespace(torch=limits)
+        ),
+        write_joint_position_to_sim_index=lambda **kwargs: positions.append(kwargs["position"]),
+        write_joint_velocity_to_sim_index=lambda **kwargs: velocities.append(kwargs["velocity"]),
+    )
+    precise_reset_joints(
+        SimpleNamespace(scene={"robot": robot}),
+        torch.arange(count),
+        (-0.15, 0.15),
+        SceneEntityCfg("robot"),
+    )
+    offsets = positions[0] - default
+    assert torch.all(offsets >= -0.1 - 1.0e-6)
+    assert torch.all(offsets <= 0.15 + 1.0e-6)
+    assert torch.all(offsets.std(dim=0) > 0.05)
+    assert torch.count_nonzero(torch.isclose(positions[0], limits[..., 0], atol=1.0e-7, rtol=0.0)) < 2
+    assert torch.count_nonzero(velocities[0]) == 0

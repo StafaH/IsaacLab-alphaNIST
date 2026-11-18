@@ -40,3 +40,13 @@ class FrankaReachPPORunnerCfg(RslRlOnPolicyRunnerCfg):
         desired_kl=0.01,
         max_grad_norm=1.0,
     )
+
+
+@configclass
+class FrankaPreciseReachPPORunnerCfg(FrankaReachPPORunnerCfg):
+    """PPO configuration for precise tool-pose reaching."""
+
+    experiment_name = "reach_franka_precise"
+    max_iterations = 2000
+    actor = FrankaReachPPORunnerCfg().actor.replace(hidden_dims=[256, 128, 64])
+    critic = FrankaReachPPORunnerCfg().critic.replace(hidden_dims=[256, 128, 64])
