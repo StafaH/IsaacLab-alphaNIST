@@ -97,6 +97,102 @@ def _variant_context() -> tuple[AssemblyVariantContext, _MeshAsset, _MeshAsset]:
     return AssemblyVariantContext(cfg, env), fixed, held
 
 
+@pytest.mark.kitless
+def test_nut_seating_uses_either_face_and_updates_all_success_consumers() -> None:
+    """Use real variant frames to check four nut geometries, tilted bolts and immediate failures."""
+    from isaaclab_tasks.contrib.nist.mdp.rewards import success_reward
+    from isaaclab_tasks.contrib.nist.mdp.terminations import SymmetricVariantProgress, success_termination
+
+    context, fixed, held = _variant_context()
+    count = len(ASSEMBLY_VARIANTS)
+    fixed_pos = torch.tensor([[0.4, -0.2, 0.3]]).repeat(count, 1)
+    fixed_pos[:, 0] += torch.arange(count) * 0.1
+    fixed_quat = math_utils.quat_from_euler_xyz(
+        torch.full((count,), 0.3), torch.full((count,), -0.2), torch.full((count,), 0.7)
+    )
+    held_pos, held_quat = torch.zeros_like(fixed_pos), torch.zeros_like(fixed_quat)
+    for asset, position, rotation in ((fixed, fixed_pos, fixed_quat), (held, held_pos, held_quat)):
+        asset.data = SimpleNamespace(
+            root_pos_w=SimpleNamespace(torch=position), root_quat_w=SimpleNamespace(torch=rotation)
+        )
+    env = SimpleNamespace(
+        scene={"fixed_asset": fixed, "held_asset": held},
+        num_envs=count,
+        device="cpu",
+        extras={},
+        event_manager=SimpleNamespace(get_term_cfg=lambda _: SimpleNamespace(func=context)),
+    )
+    legacy_cfg = FactoryVariantEnvCfg().terminations.progress_context.replace(func=SymmetricVariantProgress)
+    legacy = SymmetricVariantProgress(legacy_cfg, env)
+    cfg = legacy_cfg.replace(params={**legacy_cfg.params, "nut_seating": True})
+    progress = SymmetricVariantProgress(cfg, env)
+    env.termination_manager = SimpleNamespace(get_term_cfg=lambda _: SimpleNamespace(func=progress))
+
+    # Independent collision face heights and legacy-depth target planes [m], ordered M4/M8/M12/M16.
+    lower = torch.tensor([0.004810, 0.009338, 0.012987, 0.012656])
+    upper = torch.tensor([0.008017, 0.015842, 0.023012, 0.025656])
+    plane = torch.tensor([0.013190, 0.018038, 0.021787, 0.024656])
+    for flipped in (False, True):
+        for gap, lateral, tilt, expected in (
+            (0.0, 0.0, 0.0, True),
+            (0.00099, 0.00049, 0.024, True),
+            (-0.00049, 0.0, 0.0, True),
+            (0.00101, 0.0, 0.0, False),
+            (-0.00051, 0.0, 0.0, False),
+            (0.0, 0.00051, 0.0, False),
+            (0.0, 0.0, 0.026, False),
+            (0.0, 0.0, 0.0, True),
+        ):
+            local_pos = torch.zeros(count, 3)
+            local_quat = torch.tensor([[0.0, 0.0, 0.0, 1.0]]).repeat(count, 1)
+            local_quat[:4] = math_utils.quat_from_euler_xyz(
+                torch.full((4,), (np.pi if flipped else 0.0) + tilt), torch.zeros(4), torch.full((4,), 0.73)
+            )
+            axis = math_utils.quat_apply(local_quat[:4], torch.tensor([[0.0, 0.0, 1.0]]).repeat(4, 1))
+            face = torch.stack((torch.full((4,), lateral), torch.zeros(4), plane + gap), -1)
+            local_pos[:4] = face - (upper if flipped else lower)[:, None] * axis
+            position, rotation = math_utils.combine_frame_transforms(fixed_pos, fixed_quat, local_pos, local_quat)
+            held_pos.copy_(position)
+            held_quat.copy_(rotation)
+            legacy(env, **legacy_cfg.params)
+            progress(env, **cfg.params)
+            torch.testing.assert_close(success_termination(env)[:4], torch.full((4,), expected))
+            torch.testing.assert_close(success_reward(env).bool(), progress.is_success)
+            torch.testing.assert_close(env.extras["successes"], progress.is_success)
+            torch.testing.assert_close(progress.z_distance[:4], torch.full((4,), gap), atol=1e-7, rtol=0.0)
+            torch.testing.assert_close(progress.xy_distance[:4], torch.full((4,), lateral), atol=1e-7, rtol=0.0)
+            # Enabling nut seating preserves every non-nut progress flag and metric.
+            for field in ("is_success", "xy_distance", "z_distance", "euler_xy_diff"):
+                torch.testing.assert_close(getattr(progress, field)[4:], getattr(legacy, field)[4:])
+
+
+@pytest.mark.kitless
+@pytest.mark.parametrize(
+    "parameter, value",
+    [
+        ("nut_position_tolerance", 0.0),
+        ("nut_penetration_tolerance", -0.001),
+        ("nut_penetration_tolerance", float("nan")),
+        ("success_threshold", float("inf")),
+    ],
+)
+def test_nut_seating_rejects_invalid_tolerances(parameter: str, value: float) -> None:
+    """Invalid acceptance intervals fail at construction instead of changing success silently."""
+    from isaaclab_tasks.contrib.nist.mdp.terminations import SymmetricVariantProgress
+
+    context, fixed, held = _variant_context()
+    env = SimpleNamespace(
+        scene={"fixed_asset": fixed, "held_asset": held},
+        num_envs=len(ASSEMBLY_VARIANTS),
+        device="cpu",
+        event_manager=SimpleNamespace(get_term_cfg=lambda _: SimpleNamespace(func=context)),
+    )
+    base = FactoryVariantEnvCfg().terminations.progress_context
+    cfg = base.replace(func=SymmetricVariantProgress, params={**base.params, "nut_seating": True, parameter: value})
+    with pytest.raises(ValueError, match="Nut seating requires"):
+        SymmetricVariantProgress(cfg, env)
+
+
 def test_factory_variant_uses_the_nist_composition_root() -> None:
     """Register the variant task without preserving the former v2 API."""
     spec = gym.spec("IsaacContrib-Factory-Variant-Franka")
