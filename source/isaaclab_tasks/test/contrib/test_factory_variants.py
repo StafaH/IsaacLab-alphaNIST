@@ -850,8 +850,10 @@ def test_reset_table_tiles_the_label_asset_grid() -> None:
     }.intersection(VARIANT_ACCUMULATOR_RESET.params)
 
 
-def test_accumulator_starts_without_an_assigned_slot() -> None:
-    """Do not record the first reset as a failure against slot zero."""
+@pytest.mark.kitless
+@pytest.mark.parametrize("mixture", [None, -0.1, 1.1, float("nan")])
+def test_accumulator_validates_mixture_before_assigning_a_slot(mixture: float | None) -> None:
+    """Reject invalid mixture settings and leave the first reset unassigned by default."""
     cfg = SimpleNamespace(
         params={
             "acceptance_conditions": {},
@@ -866,8 +868,13 @@ def test_accumulator_starts_without_an_assigned_slot() -> None:
         device="cpu",
         scene=SimpleNamespace(_articulations={}, _rigid_objects={}),
     )
-    accumulator = variant_reset_accumulator(cfg, env)
-    assert torch.all(accumulator.sampled_slots == -1)
+    if mixture is not None:
+        cfg.params["uniform_cell_mix"] = mixture
+        with pytest.raises(ValueError, match="uniform_cell_mix"):
+            variant_reset_accumulator(cfg, env)
+    else:
+        accumulator = variant_reset_accumulator(cfg, env)
+        assert torch.all(accumulator.sampled_slots == -1)
 
 
 def test_accumulator_soft_balances_and_removes_precollection_terms(monkeypatch) -> None:
@@ -935,17 +942,26 @@ def test_accumulator_soft_balances_and_removes_precollection_terms(monkeypatch) 
     assert not accumulator.precollecting_phase
 
 
-@pytest.mark.parametrize("empty_margin", [False, True])
-def test_accumulator_reports_adaptive_cell_probabilities(empty_margin: bool) -> None:
-    """Report the effective curriculum distribution instead of flattening every grid cell."""
+@pytest.mark.kitless
+@pytest.mark.parametrize("empty_margin, mixture", [(False, 0.0), (True, 0.0), (False, 0.2), (True, 1.0)])
+def test_accumulator_reports_effective_cell_probabilities(empty_margin: bool, mixture: float) -> None:
+    """Sample and report adaptive/coverage probabilities, independent of states per cell."""
     accumulator = variant_reset_accumulator.__new__(variant_reset_accumulator)
+    accumulator._uniform_cell_mix = mixture
+    accumulator._uniform_cell_probabilities = None
     accumulator.state_cell_indices = torch.arange(6).repeat_interleave(4)
+    if mixture:
+        accumulator.state_cell_indices = torch.tensor([0, 0, 1, 1, 2, 3, 4, 5])
     if empty_margin:
         accumulator.state_cell_indices %= 3
         accumulator.state_cell_indices[accumulator.state_cell_indices == 2] = 0
     weights = torch.tensor([20.0, 1.0, 1.0, 1.0] * 6)
     weights[4:8] = 1.0
+    if mixture:
+        # Cell totals [12, 6, 6; 4, 10, 10] already have balanced row/column marginals.
+        weights = torch.tensor([9.0, 3.0, 2.0, 4.0, 6.0, 4.0, 10.0, 10.0])
     probabilities = weights / weights.sum()
+    num_slots = len(weights)
     sampled: dict[str, torch.Tensor] = {}
 
     def sample(probs: torch.Tensor, count: int) -> torch.Tensor:
@@ -959,7 +975,7 @@ def test_accumulator_reports_adaptive_cell_probabilities(empty_margin: bool) -> 
     accumulator.precollecting_phase = False
     accumulator._requested_reset_assets = []
     accumulator.reset_assets = []
-    accumulator.state_data = torch.empty((24, 0))
+    accumulator.state_data = torch.empty((num_slots, 0))
     accumulator.sampled_slots = torch.full((8,), -1, dtype=torch.long)
     accumulator.sampled_cells = torch.full_like(accumulator.sampled_slots, -1)
     accumulator._num_cells = 6
@@ -969,8 +985,8 @@ def test_accumulator_reports_adaptive_cell_probabilities(empty_margin: bool) -> 
     accumulator.cell_success_rate = torch.empty((2, 3))
     accumulator.cell_probabilities = torch.empty((2, 3))
     accumulator.success_monitor = SimpleNamespace(
-        success_buf=torch.zeros((24, 1)),
-        success_size=torch.zeros(24, dtype=torch.long),
+        success_buf=torch.zeros((num_slots, 1)),
+        success_size=torch.zeros(num_slots, dtype=torch.long),
         get_mean_success_rate=lambda: 0.0,
     )
     env = SimpleNamespace(
@@ -987,19 +1003,29 @@ def test_accumulator_reports_adaptive_cell_probabilities(empty_margin: bool) -> 
     accumulator(
         env,
         torch.arange(8),
-        None,
-        [],
-        {},
-        24,
-        SuccessMonitorCfg(),
-        SamplerCfg(),
+        reset_assets=[],
+        acceptance_conditions={},
+        state_table_size=num_slots,
+        success_monitor_cfg=SuccessMonitorCfg(),
+        sampling=SamplerCfg(),
         report=True,
+        uniform_cell_mix=mixture,
     )
 
     expected = torch.zeros(6).scatter_add_(0, accumulator.state_cell_indices, sampled["probabilities"]).view(2, 3)
     actual = env.extras["heatmap"]["Metrics/ResetProbs"]["values"]
     torch.testing.assert_close(actual, expected)
-    torch.testing.assert_close(sampled["probabilities"][0] / sampled["probabilities"][1], torch.tensor(20.0))
+    if mixture == 0.2:
+        torch.testing.assert_close(
+            sampled["probabilities"], torch.tensor([1 / 6, 1 / 15, 0.05, 1 / 12, 2 / 15, 0.1, 0.2, 0.2])
+        )
+    elif mixture == 1.0:
+        # Five states in cell 0 and three in cell 1; absent cells receive no mass.
+        torch.testing.assert_close(
+            sampled["probabilities"], torch.tensor([0.1, 0.1, 1 / 6, 1 / 6, 0.1, 0.1, 1 / 6, 0.1])
+        )
+    else:
+        torch.testing.assert_close(sampled["probabilities"][0] / sampled["probabilities"][1], torch.tensor(20.0))
     assert not torch.allclose(actual, torch.full_like(actual, 1.0 / 6))
     expected_rows = torch.tensor([1.0, 0.0]) if empty_margin else torch.full((2,), 1.0 / 2)
     expected_columns = torch.tensor([0.5, 0.5, 0.0]) if empty_margin else torch.full((3,), 1.0 / 3)
