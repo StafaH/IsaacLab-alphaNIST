@@ -17,6 +17,7 @@ The generic watchdog here:
 
 from __future__ import annotations
 
+import math
 from typing import TYPE_CHECKING
 
 import torch
@@ -210,12 +211,29 @@ END_FOR_END_CENTERS = {
 }
 
 
+# Nominal lower/upper collision face-center heights in each nut's authored root [m].
+# These differ from the legacy alignment keypoints, especially for M16.
+_NUT_FACE_HEIGHTS = {
+    "nut_thread_m4": (0.004810, 0.008017),
+    "nut_thread_m8": (0.009338, 0.015842),
+    "nut_thread_m12": (0.012987, 0.023012),
+    "nut_thread_m16": (0.012656, 0.025656),
+}
+
+
 class SymmetricVariantProgress(variant_progress_context):
     """Evaluate equivalent insertion ends with the existing binary tolerances.
 
     Reverse the alignment frame and translate its endpoint together. Merely
     accepting an upside-down orientation would still measure the wrong end's
     depth. Reward, termination and diagnostics share this progress context.
+
+    Optional ``nut_seating`` measures the lower face center with either face
+    down, ignoring yaw. Its target plane is the assembled frame plus the
+    nominal lower face height minus the legacy alignment height. The signed
+    gap must lie in ``[-nut_penetration_tolerance, success_threshold]`` [m].
+    This preserves the reference experiment's legacy-depth plane; it does not
+    measure bolt-head contact, thread engagement, or mesh penetration.
     """
 
     def __init__(self, cfg: DoneTermCfg, env: ManagerBasedRLEnv) -> None:
@@ -232,6 +250,24 @@ class SymmetricVariantProgress(variant_progress_context):
         self.opposite_ends = torch.tensor(opposite_ends, device=env.device)
         self.flip = torch.tensor([1.0, 0.0, 0.0, 0.0], device=env.device).expand(env.num_envs, -1)
         self.axis = torch.tensor([0.0, 0.0, 1.0], device=env.device).expand(env.num_envs, -1)
+        self._nut_seating = cfg.params.get("nut_seating", False)
+        if self._nut_seating:
+            self._nut_position_tolerance = float(cfg.params.get("nut_position_tolerance", 0.0005))
+            self._nut_penetration_tolerance = float(cfg.params.get("nut_penetration_tolerance", 0.0005))
+            if (
+                not math.isfinite(self._nut_position_tolerance)
+                or self._nut_position_tolerance <= 0.0
+                or not math.isfinite(self._nut_penetration_tolerance)
+                or self._nut_penetration_tolerance < 0.0
+                or not math.isfinite(self.success_threshold)
+                or self.success_threshold < 0.0
+            ):
+                raise ValueError("Nut seating requires finite, positive position and nonnegative depth tolerances.")
+            self._nut_mask = torch.tensor([v.name in _NUT_FACE_HEIGHTS for v in ASSEMBLY_VARIANTS], device=env.device)
+            self._nut_geometry = torch.tensor(
+                [(*_NUT_FACE_HEIGHTS.get(v.name, (0.0, 0.0)), v.held_align.pos[2]) for v in ASSEMBLY_VARIANTS],
+                device=env.device,
+            )
 
     def __call__(
         self,
@@ -240,6 +276,9 @@ class SymmetricVariantProgress(variant_progress_context):
         held_asset_cfg: SceneEntityCfg,
         fixed_asset_cfg: SceneEntityCfg,
         variant_context: str = "assembly_variants",
+        nut_seating: bool = False,
+        nut_position_tolerance: float = 0.0005,
+        nut_penetration_tolerance: float = 0.0005,
     ) -> torch.Tensor:
         held_pos, held_quat = self.variants.apply("held_align", self.held_asset)
         fixed_pose = self.variants.apply("assembled", self.fixed_asset)
@@ -256,4 +295,27 @@ class SymmetricVariantProgress(variant_progress_context):
             torch.where(reverse[:, None], opposite_pos, held_pos),
             torch.where(reverse[:, None], opposite_quat, held_quat),
         )
-        return self._update(env, held_pose, fixed_pose)
+        self._update(env, held_pose, fixed_pose)
+        if self._nut_seating:
+            position, quat = math_utils.subtract_frame_transforms(
+                *fixed_pose, self.held_asset.data.root_pos_w.torch, self.held_asset.data.root_quat_w.torch
+            )
+            axis = quat_apply(quat, self.axis)
+            geometry = self._nut_geometry[ids]
+            face_height = torch.where(axis[:, 2] >= 0, geometry[:, 0], geometry[:, 1])
+            face = position + face_height[:, None] * axis
+            gap = face[:, 2] - (geometry[:, 0] - geometry[:, 2])
+            lateral = face[:, :2].norm(dim=-1)
+            tilt = axis[:, 2].abs().clamp(max=1.0).acos()
+            nuts = self._nut_mask[ids]
+            self.xy_distance.copy_(torch.where(nuts, lateral, self.xy_distance))
+            self.z_distance.copy_(torch.where(nuts, gap, self.z_distance))
+            self.euler_xy_diff.copy_(torch.where(nuts, tilt, self.euler_xy_diff))
+            self.position_centered.copy_(
+                torch.where(nuts, lateral <= self._nut_position_tolerance, self.position_centered)
+            )
+            seated = (gap >= -self._nut_penetration_tolerance) & (gap <= self.success_threshold)
+            self.z_distance_reached.copy_(torch.where(nuts, seated, self.z_distance_reached))
+            self.orientation_aligned.copy_(torch.where(nuts, tilt <= 0.025, self.orientation_aligned))
+            self.is_success.copy_(self.position_centered & self.z_distance_reached & self.orientation_aligned)
+        return self.dummy_false_tensor
