@@ -218,3 +218,88 @@ initialization hooks or simulator RNG streams. With no ``reset_bank_root``, the
 existing accumulator generates new states; those are useful for smoke tests but
 are not the historical reset datasets. Do not compare their training success
 rates as if they sampled the same starts.
+
+Four-asset Beta guidance presets
+---------------------------------
+
+``IsaacContrib-Factory-Shared-FourAsset-Beta-Franka`` assembles the four-asset
+November 8 experiments on the same managed scene and decision-aware actor:
+
+* ``presets=early_handoff`` corresponds to run ``26ab4e94`` (``r04_early_handoff``).
+* ``presets=supervision_floor`` corresponds to run ``770825d9``
+  (``r03_supervision_floor``) and is the default.
+
+The assembly order is ``rod_insert_12mm``, ``rod_insert_16mm``,
+``peg_insert_12mm``, ``peg_insert_16mm``. Both presets use the same seven reset
+categories, 20% uniform-cell sampling, full pickup region, grasp-width gripper
+initialization, command caps, arm-only penalties and accepted-switch reward as
+the full-NIST decision recipe. The state and critic encoders are flat geometry
+MLPs, and the actor receives two 128 x 128 depth-validity images and 94-value
+proprioception. Both runners use seed 42, a 50000-update budget, 32-step rollouts,
+16 minibatches and five PPO epochs. The historical runs used 16 GPUs with 1024
+environments per GPU.
+
+``FactoryDecisionBetaDistribution`` replaces the seven Gaussian arm actions with
+Beta variables transformed into the calibrated policy-unit bounds. It retains
+one Gaussian gripper mean and one learned, observation-independent gripper log
+standard deviation, with the same cooldown holding and likelihood/entropy/KL
+masking. Seven alpha and seven beta logits use ``softplus(logit) + 1``. Initial
+symmetric concentrations are computed separately for each arm bound so every
+initial raw-action standard deviation is 1.0 and every initial mean is zero.
+The configured [0.05, 2.0] standard-deviation bounds apply to the Gaussian gripper;
+the Beta arm variance is determined by its concentrations and action bounds.
+Log probabilities and entropy include the action transformation's Jacobian.
+The existing actor exports decode the Beta mean, apply the same caps, and hold
+the accepted gripper command during cooldown.
+
+These presets change only the guidance schedule. Alignment stays at 0.1. With
+cosine weight ``w`` over the indicated interval:
+
+.. list-table::
+   :header-rows: 1
+
+   * - Preset
+     - Decay interval
+     - State episode probability
+     - State PPO weight
+   * - ``early_handoff``
+     - Updates 5000--15000
+     - ``0.5*w``
+     - ``w``
+   * - ``supervision_floor``
+     - Updates 5000--35000
+     - ``0.1 + 0.4*w``
+     - ``0.2 + 0.8*w``
+
+Both explicitly disable ``state_rollout_prob_floor``. In particular, the
+``supervision_floor`` experiment interpolates toward a nonzero final probability;
+it does not clamp the original curve as the full-NIST November 13 recipe does.
+No independent PPO-weight schedule is needed for these two experiments: the
+existing ratio ``p_state / 0.5`` gives the archived supervision weights.
+
+Supply the four-asset endpoint-paired bank artifact
+``nvr-srl/factory-state-control-analysis/fourasset-beta-endpoint-flips-full-20261031:v0``
+(digest ``f317eb6787bde32811f43ed99e2506aa``). Preserve its sixteen
+``rank_00`` through ``rank_15`` directories. Each contains ``train_bank.pt`` and
+``manifest.json``; the archived banks have 65520 training states per rank.
+This task defaults to ``reset_bank_ranks_per_file=1``: global rank 7 reads
+``rank_07``, rather than the full-NIST task's ``rank_01``. The bank filenames,
+manifest name and rank mapping are task configuration fields; only the root
+location must be supplied at launch. Bank hash, count and layout checks remain
+enabled. Freshly collected banks do not recreate the historical endpoint copies.
+
+For example, using the supplied artifacts and the required converted robot asset::
+
+    uv run isaaclab train --rl_library rsl_rl \
+        --task IsaacContrib-Factory-Shared-FourAsset-Beta-Franka --num_envs 1024 \
+        presets=early_handoff renderer=newton_renderer \
+        env.reset_bank_root=/data/fourasset_banks
+
+    uv run isaaclab train --rl_library rsl_rl \
+        --task IsaacContrib-Factory-Shared-FourAsset-Beta-Franka --num_envs 1024 \
+        presets=supervision_floor renderer=newton_renderer \
+        env.reset_bank_root=/data/fourasset_banks
+
+Use the distributed launcher for the historical 16-GPU scale. These are
+from-scratch recipes and do not introduce historical checkpoint-continuation
+hooks or promise identical simulator RNG streams across runtime versions.

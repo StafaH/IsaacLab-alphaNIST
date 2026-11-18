@@ -263,6 +263,7 @@ def _shared_decoder_algorithm(
     separate_decoder: bool = False,
     alignment_decay: bool = True,
     decision_aware: bool = False,
+    beta: bool = False,
 ) -> tuple[SharedDecoderPPO, TensorDict]:
     torch.manual_seed(42)
     obs = TensorDict(
@@ -277,10 +278,13 @@ def _shared_decoder_algorithm(
     )
     cfg = FactorySharedDecoderPPORunnerCfg()
     if decision_aware:
-        from isaaclab_tasks.contrib.nist.config.agents.rsl_rl_shared_decoder_cfg import FactoryDecisionDistributionCfg
+        from isaaclab_tasks.contrib.nist.config.agents.rsl_rl_shared_decoder_cfg import (
+            FactoryDecisionBetaDistributionCfg,
+            FactoryDecisionDistributionCfg,
+        )
 
         cfg.actor.class_name = "isaaclab_tasks.contrib.nist.config.agents.decision_policy:FactoryDecisionActor"
-        cfg.actor.distribution_cfg = FactoryDecisionDistributionCfg()
+        cfg.actor.distribution_cfg = FactoryDecisionBetaDistributionCfg() if beta else FactoryDecisionDistributionCfg()
         obs["proprio"][:, -2:] = torch.tensor([[1.0, 0.0], [1.0, 0.5], [0.0, 0.0], [0.0, 0.5]])
     cfg.actor.latent_dim = 8
     cfg.actor.hidden_dim = 16
@@ -2355,11 +2359,12 @@ def test_factory_decision_distribution_masks_only_unavailable_gripper_decisions(
     assert expected[0] > 0.0 and expected[1] == 0.0
 
 
-def test_factory_decision_actor_rollout_and_export_preserve_controller_semantics() -> None:
+@pytest.mark.parametrize("beta", [False, True])
+def test_factory_decision_actor_rollout_and_export_preserve_controller_semantics(beta: bool) -> None:
     """PPO minibatches retain readiness, and exported actions use the same caps and held gripper."""
     from isaaclab_tasks.contrib.nist.mdp.decision_control import FACTORY_DECISION_ACTION_CAPS
 
-    algorithm, obs = _shared_decoder_algorithm(decision_aware=True)
+    algorithm, obs = _shared_decoder_algorithm(decision_aware=True, beta=beta)
     actor = algorithm.actor
     actor(obs, stochastic_output=True)
     torch.testing.assert_close(actor.output_std[:, :7], torch.ones(4, 7))
@@ -2497,3 +2502,118 @@ def test_factory_shared_bank_selection_checks_hash_and_preserves_rank_mapping(tm
     source.write_bytes(b"changed bank content")
     with pytest.raises(ValueError, match="checksum"):
         configure_factory_shared_bank(cfg, rank=4)
+
+
+def test_factory_decision_beta_matches_transformed_likelihoods_and_cooldown_masking() -> None:
+    """Beta likelihoods include the scale Jacobian, while ignored gripper requests have no effect."""
+    from torch.distributions import AffineTransform, Beta, Normal, TransformedDistribution, kl_divergence
+
+    from isaaclab_tasks.contrib.nist.config.agents.decision_policy import FactoryDecisionBetaDistribution
+    from isaaclab_tasks.contrib.nist.mdp.decision_control import FACTORY_DECISION_ACTION_CAPS
+
+    distribution = FactoryDecisionBetaDistribution(8)
+    ready = torch.tensor([[True], [False], [True]])
+    held = torch.tensor([[1.0], [-1.0], [1.0]])
+    distribution.set_controller_state(ready, held)
+    output = torch.randn(3, 15, requires_grad=True)
+    distribution.update(output)
+    old = tuple(value.detach().clone() for value in distribution.params)
+    caps = torch.tensor(FACTORY_DECISION_ACTION_CAPS[:7])
+    reference_arm = TransformedDistribution(Beta(old[0], old[1]), [AffineTransform(-caps, 2.0 * caps)])
+    reference_gripper = Normal(old[2], old[3])
+    actions = distribution.sample()
+    assert (actions[:, :7].abs() <= caps).all()
+    assert actions[1, 7] == -1.0
+    torch.testing.assert_close(
+        distribution.log_prob(actions),
+        reference_arm.log_prob(actions[:, :7]).sum(-1) + (reference_gripper.log_prob(actions[:, 7:]) * ready).sum(-1),
+    )
+    torch.testing.assert_close(
+        distribution.entropy,
+        (Beta(old[0], old[1]).entropy() + (2.0 * caps).log()).sum(-1) + (reference_gripper.entropy() * ready).sum(-1),
+    )
+    boundary = torch.cat((caps.expand(3, -1), held), -1)
+    assert torch.isfinite(distribution.log_prob(boundary)).all()
+    (-distribution.log_prob(actions).mean()).backward()
+    assert torch.isfinite(output.grad).all()
+    assert output.grad[1, 14] == 0.0
+    assert output.grad[1, :14].abs().sum() > 0.0
+    changed = output.detach().clone()
+    changed[:, 14] += 1.0
+    distribution.update(changed)
+    current = distribution.params
+    expected_kl = kl_divergence(Beta(old[0], old[1]), Beta(current[0], current[1])).sum(-1) + (
+        kl_divergence(reference_gripper, Normal(current[2], current[3])) * ready
+    ).sum(-1)
+    torch.testing.assert_close(distribution.kl_divergence(old, current), expected_kl)
+    assert expected_kl[0] > 0.0 and expected_kl[1] == 0.0
+
+
+@pytest.mark.parametrize("preset,end,final", [("early_handoff", 15000, 0.0), ("supervision_floor", 35000, 0.1)])
+def test_factory_four_asset_beta_presets_match_historical_guidance(preset: str, end: int, final: float) -> None:
+    """The two four-asset treatments vary the cosine end point without a clamped floor."""
+    from isaaclab_tasks.utils.hydra import resolve_presets
+    from isaaclab_tasks.utils.parse_cfg import load_cfg_from_registry
+    from isaaclab_tasks.utils.preset_cli import enumerate_task_presets
+    from isaaclab_tasks.utils.preset_target import PresetTarget
+
+    task = "IsaacContrib-Factory-Shared-FourAsset-Beta-Franka"
+    assert {"early_handoff", "supervision_floor"} <= set(enumerate_task_presets(task)[PresetTarget.DOMAIN])
+    cfg = resolve_presets(load_cfg_from_registry(task, "env_cfg_entry_point"), selected=["newton_mjwarp"])
+    cfg.validate()
+    agent = resolve_presets(load_cfg_from_registry(task, "rsl_rl_cfg_entry_point"), selected=[preset])
+    assert cfg.events.assembly_variants.params["variant_names"] == [
+        "rod_insert_12mm",
+        "rod_insert_16mm",
+        "peg_insert_12mm",
+        "peg_insert_16mm",
+    ]
+    assert cfg.events.reset_strategies.params["uniform_cell_mix"] == 0.2
+    assert cfg.reset_bank_ranks_per_file == 1
+    assert cfg.reset_bank_filename == "train_bank.pt" and cfg.reset_bank_manifest == "manifest.json"
+    assert agent.max_iterations == 50000 and agent.seed == 42
+    assert agent.algorithm.num_mini_batches == 16 and agent.algorithm.num_learning_epochs == 5
+    assert agent.num_steps_per_env == 32
+    assert agent.actor.distribution_cfg.class_name.endswith(":FactoryDecisionBetaDistribution")
+    assert agent.algorithm.schedule_start == 5000 and agent.algorithm.schedule_end == end
+    assert agent.algorithm.state_rollout_prob_final == final
+    assert agent.algorithm.state_rollout_prob_floor is None
+    assert not agent.algorithm.alignment_decay and agent.algorithm.alignment_coef == 0.1
+    algorithm, _ = _shared_decoder_algorithm(decision_aware=True, beta=True)
+    algorithm.schedule_start = agent.algorithm.schedule_start
+    algorithm.schedule_end = agent.algorithm.schedule_end
+    algorithm.state_rollout_prob_final = agent.algorithm.state_rollout_prob_final
+    algorithm.state_rollout_prob_floor = agent.algorithm.state_rollout_prob_floor
+    for step in (0, 5000, 10000, 15000, 25000, 35000, 50000):
+        progress = np.clip((step - 5000) / (end - 5000), 0.0, 1.0)
+        weight = (1.0 + np.cos(np.pi * progress)) / 2.0
+        algorithm.schedule_updates = step
+        assert algorithm.state_rollout_prob == pytest.approx(final + (0.5 - final) * weight)
+        assert algorithm.state_rollout_prob / 0.5 == pytest.approx(2.0 * final + (1.0 - 2.0 * final) * weight)
+
+
+def test_factory_four_asset_banks_use_one_file_per_rank(tmp_path) -> None:
+    """Four-asset manifests and filenames differ from the full-NIST augmentation layout."""
+    import hashlib
+    import json
+
+    from isaaclab_tasks.contrib.nist.factory_shared_env import configure_factory_shared_bank
+    from isaaclab_tasks.contrib.nist.factory_shared_env_cfg import FactorySharedFourAssetBetaEnvCfg
+
+    cfg = FactorySharedFourAssetBetaEnvCfg()
+    cfg.reset_bank_root = str(tmp_path)
+    directory = tmp_path / "rank_07"
+    directory.mkdir()
+    source = directory / "train_bank.pt"
+    source.write_bytes(b"four-asset endpoint bank")
+    (directory / "manifest.json").write_text(
+        json.dumps(
+            {
+                "endpoint_pairing": "center_flip",
+                "train": {"count": 65520, "sha256": hashlib.sha256(source.read_bytes()).hexdigest()},
+            }
+        )
+    )
+    configure_factory_shared_bank(cfg, rank=7)
+    assert cfg.events.reset_strategies.params["reset_bank_path"] == str(source)
+    assert cfg.events.reset_strategies.params["state_table_size"] == 65520

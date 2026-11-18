@@ -11,6 +11,8 @@ from isaaclab.utils.configclass import configclass
 
 from isaaclab_rl.rsl_rl import RslRlMLPModelCfg, RslRlPpoAlgorithmCfg
 
+from isaaclab_tasks.utils import PresetCfg
+
 from .models import SimBaModelCfg
 from .rsl_rl_depth_distillation_cfg import _student_model
 from .rsl_rl_depth_ppo_cfg import FactoryDepthPPORunnerCfg
@@ -117,3 +119,53 @@ class FactorySharedDecisionPPORunnerCfg(FactorySharedDecoderPPORunnerCfg):
         self.algorithm.num_mini_batches = 16
         self.algorithm.alignment_decay = False
         self.algorithm.state_rollout_prob_floor = 0.1
+
+
+@configclass
+class FactoryDecisionBetaDistributionCfg(FactoryDecisionDistributionCfg):
+    """Bounded Beta arm exploration with the same decision-aware Gaussian gripper."""
+
+    class_name: str = "isaaclab_tasks.contrib.nist.config.agents.decision_policy:FactoryDecisionBetaDistribution"
+
+
+@configclass
+class FactoryFourAssetGuidanceCfg(PresetCfg):
+    """Two original cosine schedules; neither clamps the curve with a probability floor."""
+
+    early_handoff = SharedDecoderPpoAlgorithmCfg(
+        **{**_FACTORY_PPO_KWARGS, "num_mini_batches": 16},
+        alignment_coef=0.1,
+        alignment_decay=False,
+        schedule_start=5000,
+        schedule_end=15000,
+        state_rollout_prob=0.5,
+        state_rollout_prob_final=0.0,
+        state_rollout_prob_floor=None,
+    )
+    supervision_floor = SharedDecoderPpoAlgorithmCfg(
+        **{**_FACTORY_PPO_KWARGS, "num_mini_batches": 16},
+        alignment_coef=0.1,
+        alignment_decay=False,
+        schedule_start=5000,
+        schedule_end=35000,
+        state_rollout_prob=0.5,
+        state_rollout_prob_final=0.1,
+        state_rollout_prob_floor=None,
+    )
+    default = supervision_floor
+
+
+@configclass
+class FactorySharedFourAssetBetaPPORunnerCfg(FactorySharedDecoderPPORunnerCfg):
+    """Four-asset Beta PPO with selectable early-handoff and supervision-floor experiments."""
+
+    experiment_name = "factory_shared_four_asset_beta_ppo"
+    max_iterations = 50000
+    save_interval = 500
+    seed = 42
+    algorithm: FactoryFourAssetGuidanceCfg = FactoryFourAssetGuidanceCfg()
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        self.actor.class_name = "isaaclab_tasks.contrib.nist.config.agents.decision_policy:FactoryDecisionActor"
+        self.actor.distribution_cfg = FactoryDecisionBetaDistributionCfg()

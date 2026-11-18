@@ -140,3 +140,21 @@ class FactorySharedDecisionEnvCfg(FactorySharedSymmetryEnvCfg):
         self.rewards.action_l2.func = factory_arm_action_l2
         self.rewards.action_rate_l2.func = factory_arm_action_rate_l2
         self.rewards.gripper_switch = RewardTermCfg(func=FactoryAcceptedGripperSwitch, weight=-4.0e-4)
+
+
+@configclass
+class FactorySharedFourAssetBetaEnvCfg(FactorySharedDecisionEnvCfg):
+    """Four 12/16 mm rod/peg assemblies with one endpoint-paired source bank per rank."""
+
+    reset_bank_ranks_per_file: int = 1
+    reset_bank_filename: str = "train_bank.pt"
+    reset_bank_manifest: str = "manifest.json"
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        self.events.assembly_variants.params["variant_names"] = [
+            "rod_insert_12mm",
+            "rod_insert_16mm",
+            "peg_insert_12mm",
+            "peg_insert_16mm",
+        ]

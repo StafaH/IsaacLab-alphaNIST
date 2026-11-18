@@ -483,3 +483,18 @@ def test_agent_preset_pairings_reference_registered_agents_and_presets(task_name
     assert compatibility
     assert set(compatibility) <= set(agents)
     assert {preset for presets in compatibility.values() for preset in presets} <= domain_presets
+
+
+@pytest.mark.parametrize("agent_library", [None, "rsl_rl"])
+def test_agent_only_guidance_presets_are_advertised_only_to_rl_callers(monkeypatch, capsys, agent_library):
+    """Simple agents cannot resolve presets that exist only on an RL runner."""
+    import isaaclab_tasks  # noqa: F401
+    from isaaclab_tasks.utils.preset_cli import setup_preset_cli
+
+    monkeypatch.setattr("sys.argv", ["train.py", "--task=IsaacContrib-Factory-Shared-FourAsset-Beta-Franka", "--help"])
+    with pytest.raises(SystemExit) as caught:
+        setup_preset_cli(_make_parser(), agent_library=agent_library)
+    assert caught.value.code == 0
+    output = capsys.readouterr().out
+    assert ("early_handoff" in output) == (agent_library is not None)
+    assert ("supervision_floor" in output) == (agent_library is not None)

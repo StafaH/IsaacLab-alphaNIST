@@ -307,3 +307,16 @@ for _suffix in ("Symmetry", "Decision"):
             "default_agent": "rsl_rl",
         },
     )
+
+
+gym.register(
+    id="IsaacContrib-Factory-Shared-FourAsset-Beta-Franka",
+    entry_point="isaaclab_tasks.contrib.nist.factory_shared_env:FactorySharedEnv",
+    disable_env_checker=True,
+    kwargs={
+        "env_cfg_entry_point": "isaaclab_tasks.contrib.nist.factory_shared_env_cfg:FactorySharedFourAssetBetaEnvCfg",
+        "rsl_rl_cfg_entry_point": f"{agents.__name__}.rsl_rl_shared_decoder_cfg:FactorySharedFourAssetBetaPPORunnerCfg",
+        "default_agent": "rsl_rl",
+        "agent_preset_compatibility": {"rsl_rl_cfg_entry_point": ("early_handoff", "supervision_floor")},
+    },
+)

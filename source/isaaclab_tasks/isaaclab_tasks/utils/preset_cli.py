@@ -108,7 +108,7 @@ def setup_preset_cli(
     argv_helper = _ArgvHelper(sys.argv)
     actual_variants = None
     if argv_helper.task_name and argv_helper.help_requested:
-        actual_variants = _enumerate_variants(argv_helper.task_name)
+        actual_variants = _enumerate_variants(argv_helper.task_name, include_agent_presets=agent_library is not None)
 
     # Argparse's default HelpFormatter reflows description text into one wrapped
     # paragraph, which would collapse the per-variant bullets we emit. Use a
@@ -144,9 +144,9 @@ def setup_preset_cli(
 def enumerate_task_presets(task_name: str) -> dict[PresetTarget, list[str]] | None:
     """Return the available preset names for *task_name*, bucketed by selector type.
 
-    Loads the env config registered under *task_name* and walks its preset tree
-    using the same logic that the CLI help-text renderer uses, so the returned
-    view matches what ``--task=<name> --help`` shows at the command line.
+    Loads the env config registered under *task_name* and walks its preset tree.
+    Task-declared agent compatibility names not already advertised by the environment
+    are included as domain presets. The same logic drives CLI help and the catalog.
 
     This function is safe to call after :class:`~isaaclab.app.AppLauncher` has
     booted (i.e. inside a running Isaac Sim session).
@@ -337,7 +337,7 @@ class _ArgvHelper:
 # ============================================================================
 
 
-def _enumerate_variants(task_name: str) -> dict[PresetTarget, set[str]]:
+def _enumerate_variants(task_name: str, *, include_agent_presets: bool = True) -> dict[PresetTarget, set[str]]:
     """Load env_cfg for *task_name* and bucket its variants by target.
 
     Uses the same walker hydra's resolver runs so help and resolve see one
@@ -346,11 +346,21 @@ def _enumerate_variants(task_name: str) -> dict[PresetTarget, set[str]]:
     the top level of cfg modules. Exceptions from the loader propagate
     verbatim -- they surface as the natural error, not a buried help string.
     """
+    import gymnasium as gym
+
     from isaaclab_tasks.utils.hydra import collect_presets
     from isaaclab_tasks.utils.parse_cfg import load_cfg_from_registry
 
     env_cfg = load_cfg_from_registry(task_name, "env_cfg_entry_point")
-    return _bucket_variants_by_target(collect_presets(env_cfg))
+    variants = _bucket_variants_by_target(collect_presets(env_cfg))
+    if not include_agent_presets:
+        return variants
+    known = set().union(*variants.values())
+    spec = gym.registry.get(task_name.split(":")[-1])
+    compatibility = spec.kwargs.get("agent_preset_compatibility", {}) if spec is not None else {}
+    for names in compatibility.values():
+        variants[PresetTarget.DOMAIN].update(set(names) - known - {"default"})
+    return variants
 
 
 def _enumerate_agents(task_name: str, agent_library: str) -> tuple[list[str], dict[str, tuple[str, ...]]]:

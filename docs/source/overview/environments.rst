@@ -648,11 +648,20 @@ For example:
     |                    |                         |                                                                             | ``ovrtx``                    |
     |                    |                         |                                                                             | **presets=** ``all_arm``     |
     +--------------------+-------------------------+-----------------------------------------------------------------------------+------------------------------+
+    | |factory-peg|      | |shared-four-beta|      | Four-asset rod/peg Beta PPO with selectable state-guidance schedules        | **renderer=**                |
+    |                    |                         |                                                                             | ``isaacsim_rtx``,            |
+    |                    |                         |                                                                             | ``newton_renderer``,         |
+    |                    |                         |                                                                             | ``ovrtx``                    |
+    |                    |                         |                                                                             | **presets=** ``all_arm``,    |
+    |                    |                         |                                                                             | ``early_handoff``,           |
+    |                    |                         |                                                                             | ``supervision_floor``        |
+    +--------------------+-------------------------+-----------------------------------------------------------------------------+------------------------------+
 
 .. |factory-peg| image:: ../_static/tasks/factory/peg_insert.jpg
 .. |factory-gear| image:: ../_static/tasks/factory/gear_mesh.jpg
 .. |factory-nut| image:: ../_static/tasks/factory/nut_thread.jpg
 
+.. |shared-four-beta| replace:: :isaaclab-source:`IsaacContrib-Factory-Shared-FourAsset-Beta-Franka <source/isaaclab_tasks/isaaclab_tasks/contrib/nist/factory_shared_env_cfg.py>`
 .. |shared-symmetry-link| replace:: :isaaclab-source:`IsaacContrib-Factory-Shared-Symmetry-Franka <source/isaaclab_tasks/isaaclab_tasks/contrib/nist/factory_shared_env_cfg.py>`
 .. |shared-decision-link| replace:: :isaaclab-source:`IsaacContrib-Factory-Shared-Decision-Franka <source/isaaclab_tasks/isaaclab_tasks/contrib/nist/factory_shared_env_cfg.py>`
 .. |factory-peg-link| replace:: :isaaclab-source:`IsaacContrib-Factory-PegInsert-Direct <source/isaaclab_tasks/isaaclab_tasks/contrib/factory/factory_env_cfg.py>`
@@ -1697,6 +1706,11 @@ including disabling runtime perturbations used for training.
       - **rsl_rl** (PPO)
       - | **renderer=** ``isaacsim_rtx``, ``newton_renderer``, ``ovrtx``
           | **presets=** ``all_arm``
+    * - IsaacContrib-Factory-Shared-FourAsset-Beta-Franka
+      - Manager Based
+      - **rsl_rl** (PPO)
+      - | **renderer=** ``isaacsim_rtx``, ``newton_renderer``, ``ovrtx``
+          | **presets=** ``all_arm``, ``early_handoff``, ``supervision_floor``
     * - IsaacContrib-Factory-Shared-Symmetry-Franka
       - Manager Based
       - **rsl_rl** (PPO)
