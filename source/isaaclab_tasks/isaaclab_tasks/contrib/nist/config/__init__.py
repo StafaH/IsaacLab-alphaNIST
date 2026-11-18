@@ -66,6 +66,17 @@ gym.register(
     },
 )
 
+gym.register(
+    id="IsaacContrib-Factory-State-Heteroscedastic-Franka",
+    entry_point="isaaclab_tasks.contrib.nist.factory_state_env:FactoryStateEnv",
+    disable_env_checker=True,
+    kwargs={
+        "env_cfg_entry_point": "isaaclab_tasks.contrib.nist.factory_state_env_cfg:FactoryStateEnvCfg",
+        "rsl_rl_cfg_entry_point": f"{agents.__name__}.rsl_rl_state_cfg:FactoryStatePPORunnerCfg",
+        "default_agent": "rsl_rl",
+    },
+)
+
 
 gym.register(
     id="IsaacEye-AlphaNIST-StateTeacher-Franka",

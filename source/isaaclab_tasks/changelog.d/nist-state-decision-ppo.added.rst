@@ -1,2 +1,1 @@
-* Added controller-state and normalized-velocity observations with decision-aware NIST reward terms.
-* Added state-dependent Gaussian arm exploration with cooldown-aware gripper likelihoods and policy export.
+* Added controller-aware state-only NIST PPO with Gaussian arm exploration, cooldown-aware gripper decisions, and task-owned command caps.

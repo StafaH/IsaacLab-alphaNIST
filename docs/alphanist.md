@@ -1,3 +1,7 @@
+---
+orphan: true
+---
+
 # Foveated AlphaNIST research
 
 This repository is the primary AlphaNIST research workspace. IsaacEye's reusable sensors,
@@ -159,3 +163,45 @@ To change the sampling interval, use, for example,
 or repeat the most recent event sample at its own cadence. Higher sampling rates
 increase reduction and logging costs. Existing reset, reward, success, and assembly
 settings are unaffected by these options.
+
+## Controller aware state PPO
+
+`IsaacContrib-Factory-State-Heteroscedastic-Franka` trains a camera-free SimBa policy
+with state-dependent Gaussian arm exploration and a 1 Hz gripper controller:
+
+```bash
+uv run isaaclab train --rl_library rsl_rl \
+  --task IsaacContrib-Factory-State-Heteroscedastic-Franka \
+  --num_envs 4096 --logger tensorboard
+
+uv run isaaclab play --rl_library rsl_rl \
+  --task IsaacContrib-Factory-State-Heteroscedastic-Franka \
+  --checkpoint /path/to/model.pt --num_envs 16
+```
+
+The actor and critic consume 159 privileged state/history/controller values and
+2,304 simulator-derived geometry values. No camera, DINO, or shared-decoder module
+is used. The last two state features are the accepted gripper open flag and
+normalized cooldown. The actor reads those raw features before normalization.
+During cooldown it holds the accepted command and excludes the gripper from
+likelihood, entropy, and KL calculations. PPO retains the rollout-time readiness
+flag for its update. Arm standard deviations depend on state and are bounded to
+`[0.05, 2.0]`; gripper standard deviation is a learned scalar.
+
+Executed arm increments are capped at `[0.14, 0.14, 0.13, 0.11, 0.21, 0.33, 0.63]`
+radians for the task's standard action scales. Gripper commands are capped to
+`[-1, 1]`. The environment clips out of place before managers record actions;
+PPO retains its original Gaussian samples and likelihoods. Action penalties apply
+to the arm, while accepted gripper switches have a separate penalty. Each
+episode's first accepted command is free. The arm keeps the vanilla relative
+target behavior. JIT/ONNX exports apply the same command bounds and gripper holding
+as task execution; eager stochastic actor output remains the requested sample.
+
+This is an opt-in policy capability, not a reproduction of the November 1
+reference experiment. The task retains the vanilla 20 assemblies, seven reset
+phases, broad workspace, and success predicates. It does not load historical
+reset banks, add endpoint/nut-face flips, or introduce a 20% uniform reset-cell
+mixture. Start a fresh checkpoint; existing vanilla or visual checkpoints do not
+establish compatibility with this observation/distribution contract. The recipe
+defaults to seed 42, 50,000 updates, 32 rollout steps, four minibatches and five
+learning epochs. Existing Factory and AlphaNIST tasks are unchanged.

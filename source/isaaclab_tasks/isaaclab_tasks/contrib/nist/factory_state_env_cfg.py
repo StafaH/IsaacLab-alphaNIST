@@ -8,7 +8,8 @@
 from isaaclab.managers import ObservationTermCfg, RewardTermCfg, SceneEntityCfg
 from isaaclab.utils import configclass
 
-from .factory_variant_env_cfg import FactoryVariantObservationsCfg, FactoryVariantRewardsCfg
+from .config.franka_factory_cfg import RobotActionsCfg
+from .factory_variant_env_cfg import FactoryVariantEnvCfg, FactoryVariantObservationsCfg, FactoryVariantRewardsCfg
 
 
 @configclass
@@ -42,3 +43,17 @@ class FactoryStateRewardsCfg(FactoryVariantRewardsCfg):
     gripper_switch = RewardTermCfg(
         func="isaaclab_tasks.contrib.nist.mdp.decision_control:FactoryAcceptedGripperSwitch", weight=-4.0e-4
     )
+
+
+@configclass
+class FactoryStateEnvCfg(FactoryVariantEnvCfg):
+    """Opt-in state PPO task retaining the vanilla assemblies, reset curriculum and success rules.
+
+    This recipe does not load historical reset banks or change success geometry. It
+    provides the control/policy capability without claiming reference-run reproduction.
+    """
+
+    class_type: type | str = "isaaclab_tasks.contrib.nist.factory_state_env:FactoryStateEnv"
+    observations: FactoryStateObservationsCfg = FactoryStateObservationsCfg()
+    actions = RobotActionsCfg().rate_limited_gripper
+    rewards: FactoryStateRewardsCfg = FactoryStateRewardsCfg()
