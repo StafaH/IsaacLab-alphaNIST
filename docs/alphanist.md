@@ -205,3 +205,57 @@ mixture. Start a fresh checkpoint; existing vanilla or visual checkpoints do not
 establish compatibility with this observation/distribution contract. The recipe
 defaults to seed 42, 50,000 updates, 32 rollout steps, four minibatches and five
 learning epochs. Existing Factory and AlphaNIST tasks are unchanged.
+
+## Optional face-independent nut seating
+
+The state task keeps vanilla success criteria by default. Select bounded nut
+seating explicitly with:
+
+```bash
+uv run isaaclab train --rl_library rsl_rl \
+  --task IsaacContrib-Factory-State-Heteroscedastic-Franka \
+  --num_envs 4096 --logger tensorboard presets=face_independent_nuts
+```
+
+This selects the existing `SymmetricVariantProgress` with its optional nut
+seating check. For M4, M8, M12 and M16 nuts, it measures the lower face center in
+bolt/assembly coordinates, accepting either face down and any axial yaw. Nut
+success requires all three conditions:
+
+- Face-center lateral distance at most 0.5 mm.
+- Unsigned axis tilt at most 0.025 radians.
+- Signed seating gap between -0.5 mm and `success_threshold` (1 mm by default).
+
+The target plane is the assembled frame plus the nominal lower collision-face
+height minus the legacy held-alignment height. It matches the reference
+experiment's **legacy-depth** convention. It is not the bolt-head contact plane;
+this geometric criterion does not establish thread engagement or detect mesh
+intersection. The face heights are rounded collision-mesh measurements for the
+bundled NIST assets. In particular, M16's legacy alignment point is below its
+actual lower face, so simply reversing that point is insufficient.
+
+Success reward, success termination, `extras["successes"]`, and progress metrics
+all use the same updated flags. For nuts, `z_distance` becomes the signed face
+seating gap, `xy_distance` the face-center lateral distance, and
+`euler_xy_diff` the unsigned axis tilt. No dwell time or historical reset bank is
+required. This option changes success semantics and should be held fixed when
+comparing checkpoints or reset-sampling settings.
+
+The preset also enables the existing equivalent-end handling for rods and pegs.
+The new nut check leaves that implementation unchanged. An audit against the
+personal reference implementation found these insertion differences:
+
+| Behavior | Joint `SymmetricVariantProgress` | Personal reference |
+| --- | --- | --- |
+| Rod/peg symmetry center and opposite end | Center at local z = 25 mm; translate and rotate the endpoint together | Same center and endpoint geometry |
+| Round-rod yaw | Any axial yaw | Any axial yaw |
+| Rectangular-peg yaw | Any axial yaw | 4 mm peg: multiples of 90 degrees; other pegs: multiples of 180 degrees |
+| Angular error | Absolute roll plus absolute pitch after selecting an end | Rod: axis tilt; peg: full rotation angle minimized over allowed symmetries |
+| Lateral/depth criteria | Lateral < 2.5 mm, depth < `success_threshold`, with no lower depth bound | Same tolerances and one-sided depth criterion |
+
+For example, a centered 8 mm peg rotated 90 degrees is accepted by the joint
+criterion and rejected by the reference. A rod with roll = pitch = 0.015 radians
+has joint angular error 0.030 but reference tilt approximately 0.0212 radians,
+so only the reference accepts it. Matching those rod/peg criteria is separate
+work; this preset does not establish full reference-task parity or training
+performance. Reset flip augmentation is also separate.

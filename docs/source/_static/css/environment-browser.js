@@ -83,7 +83,7 @@
             ["IsaacContrib-Factory-GearMesh-Direct", "rl_games", "", "", "", "environment-previews/gear_mesh.jpg"],
             ["IsaacContrib-Factory-NutThread-Direct", "rl_games", "", "", "", "environment-previews/nut_thread.jpg"],
             ["IsaacContrib-Factory-PegInsert-Direct", "rl_games", "", "", "", "environment-previews/peg_insert.jpg"],
-            ["IsaacContrib-Factory-State-Heteroscedastic-Franka", "rsl_rl", "", "", "joint_diagnostics", "environment-previews/factory_franka_nist.jpg", false, {}, {}, "", null, ["||", "||joint_diagnostics"]],
+            ["IsaacContrib-Factory-State-Heteroscedastic-Franka", "rsl_rl", "", "", "face_independent_nuts,joint_diagnostics", "environment-previews/factory_franka_nist.jpg", false, {}, {}, "", null, ["||", "||face_independent_nuts", "||joint_diagnostics"]],
             ["IsaacContrib-Factory-Variant-Camera-Franka", "rsl_rl", "", "", ""],
             ["IsaacContrib-Factory-Variant-Franka", "rsl_rl", "", "", "joint_diagnostics,rate_limited_gripper", "", false, {}, {}, "", null, ["||", "||joint_diagnostics", "||rate_limited_gripper"]],
             ["IsaacContrib-Factory-Variant-Video-Franka", "rsl_rl", "", "", "joint_diagnostics,rate_limited_gripper", "", false, {}, {}, "", null, ["||", "||joint_diagnostics", "||rate_limited_gripper"]],
