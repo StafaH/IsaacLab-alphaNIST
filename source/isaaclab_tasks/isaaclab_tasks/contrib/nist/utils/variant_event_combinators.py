@@ -14,6 +14,7 @@ from tqdm import tqdm
 
 from isaaclab.managers import EventTermCfg, ManagerTermBase
 from isaaclab.utils import instantiate
+from isaaclab.utils.math import quat_apply, quat_mul
 
 from isaaclab_tasks.utils.success_monitor import SuccessMonitorCfg
 
@@ -21,7 +22,22 @@ from . import reset_state
 from .sampling import Sampler, SamplerCfg
 
 if TYPE_CHECKING:
+    from isaaclab.assets import RigidObject
     from isaaclab.envs import ManagerBasedRLEnv
+
+
+def _flip_endpoint_state(root_state: torch.Tensor) -> torch.Tensor:
+    """Reverse a 50 mm rod/peg about its center, preserving its world COM twist.
+
+    The reset format is link pose (xyzw quaternion), then world COM linear and
+    angular velocity. Moving the authored endpoint does not change COM velocity.
+    """
+    flipped = root_state.clone()
+    shift = root_state.new_tensor((0.0, 0.0, 0.05)).expand(len(root_state), -1)
+    rotation = root_state.new_tensor((1.0, 0.0, 0.0, 0.0)).expand(len(root_state), -1)
+    flipped[:, :3] += quat_apply(root_state[:, 3:7], shift)
+    flipped[:, 3:7] = quat_mul(root_state[:, 3:7], rotation)
+    return flipped
 
 
 class variant_reset_accumulator(ManagerTermBase):
@@ -33,6 +49,8 @@ class variant_reset_accumulator(ManagerTermBase):
 
     All envs share a single table of validated states stored in
     env-origin-relative coordinates, so any env can be reset to any stored state.
+    Optional ``augment_endpoints`` appends screened opposite-end copies of the
+    generated rod/peg states; ``state_table_size`` remains the source-bank size.
     """
 
     def __init__(self, cfg, env):
@@ -87,6 +105,7 @@ class variant_reset_accumulator(ManagerTermBase):
         variant_context: str = "assembly_variants",
         report: bool = False,
         monitor_exclude_terms: list[str] | tuple[str, ...] = (),
+        augment_endpoints: bool = False,
     ):
         if env_ids is None or isinstance(env_ids, slice):
             env_ids = torch.arange(env.num_envs, device=env.device)[env_ids if env_ids is not None else slice(None)]
@@ -167,6 +186,15 @@ class variant_reset_accumulator(ManagerTermBase):
         self.variant_names = tuple(variants.variant_names)
         self._variant_ids = variants.variant_ids
         self._num_variants = len(self.variant_names)
+        augment_endpoints = self.cfg.params.get("augment_endpoints", False)
+        if augment_endpoints and variants.cfg.params["held_asset_cfg"].name not in self.reset_assets:
+            raise ValueError("Endpoint augmentation requires the held asset in reset_assets.")
+        endpoint_variants = torch.tensor(
+            [name.startswith(("rod_insert_", "peg_insert_")) for name in self.variant_names], device=env.device
+        )
+        endpoint_states: list[torch.Tensor] = []
+        endpoint_cells: list[torch.Tensor] = []
+        endpoint_candidates = 0
         self._num_cells = len(self.state_tag_names) * self._num_variants
         if self._state_target_size < self._num_cells:
             raise ValueError("state_table_size must cover every reset-label and assembly-variant cell.")
@@ -210,9 +238,29 @@ class variant_reset_accumulator(ManagerTermBase):
             end = state_size + count
             self.state_data[state_size:end] = states
             self.state_cell_indices[state_size:end] = selected_cells
+            if augment_endpoints:
+                eligible_ids = selected_env_ids[endpoint_variants[self._variant_ids[selected_env_ids].long()]]
+                endpoint_candidates += len(eligible_ids)
+                if eligible_ids.numel() > 0:
+                    copies, accepted_ids = self._collect_endpoint_copies(env, eligible_ids, variants.held_asset)
+                    endpoint_states.append(copies)
+                    endpoint_cells.append(
+                        all_tag_indices[accepted_ids].long() * self._num_variants
+                        + self._variant_ids[accepted_ids].long()
+                    )
             pbar.update(end - state_size)
             state_size = end
         pbar.close()
+
+        if endpoint_states:
+            self.state_data = torch.cat((self.state_data, *endpoint_states))
+            self.state_cell_indices = torch.cat((self.state_cell_indices, *endpoint_cells))
+        if augment_endpoints:
+            added = len(self.state_data) - capacity
+            print(
+                f"[reset_accumulator] endpoint copies: {added}/{endpoint_candidates}; "
+                f"total states: {len(self.state_data)}"
+            )
 
         order = torch.argsort(self.state_cell_indices)
         self.state_data = self.state_data[order].contiguous()
@@ -225,6 +273,36 @@ class variant_reset_accumulator(ManagerTermBase):
         )
         del self.cfg.params["reset_term"]
         self.precollecting_phase = False
+
+    def _collect_endpoint_copies(
+        self, env: ManagerBasedRLEnv, env_ids: torch.Tensor, held_asset: RigidObject
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """Screen flipped live states without advancing physics, then restore the source poses."""
+        source = torch.cat(
+            (held_asset.data.root_link_pose_w.torch[env_ids], held_asset.data.root_com_vel_w.torch[env_ids]), -1
+        )
+        flipped = _flip_endpoint_state(source)
+        finite = torch.isfinite(flipped).all(-1)
+        env_ids, source, flipped = env_ids[finite], source[finite], flipped[finite]
+        if env_ids.numel() == 0:
+            return self.state_data[:0].clone(), env_ids
+        try:
+            held_asset.write_root_pose_to_sim_index(root_pose=flipped[:, :7], env_ids=env_ids)
+            held_asset.write_root_velocity_to_sim_index(root_velocity=flipped[:, 7:], env_ids=env_ids)
+            env.sim.forward()
+            env.scene.update(0.0)
+            valid = torch.ones(len(env_ids), dtype=torch.bool, device=env.device)
+            for condition in self.acceptance_conditions.values():
+                condition_func = condition if callable(condition) else condition.func
+                valid &= condition_func(env, env_ids)
+            states = reset_state.get_reset_state(env, env_ids, self.reset_assets, is_relative=True)
+            valid &= torch.isfinite(states).all(-1)
+            return states[valid], env_ids[valid]
+        finally:
+            held_asset.write_root_pose_to_sim_index(root_pose=source[:, :7], env_ids=env_ids)
+            held_asset.write_root_velocity_to_sim_index(root_velocity=source[:, 7:], env_ids=env_ids)
+            env.sim.forward()
+            env.scene.update(0.0)
 
     def _sample_marginally_balanced(self, num_samples: int) -> tuple[torch.Tensor, torch.Tensor]:
         """Balance label and asset marginals without flattening their joint curriculum."""
