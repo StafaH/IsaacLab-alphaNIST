@@ -161,5 +161,5 @@ def test_generated_bank_retains_sources_and_appends_only_valid_endpoint_copies(a
     accumulator.acceptance_conditions = {"failure": fail}
     before = reset_state.get_reset_state(env, torch.arange(4), assets, True)
     with pytest.raises(RuntimeError, match="screening failed"):
-        accumulator._collect_endpoint_copies(env, torch.tensor([0, 2]), held)
+        accumulator._collect_symmetry_copies(env, torch.tensor([0, 2]), held)
     torch.testing.assert_close(reset_state.get_reset_state(env, torch.arange(4), assets, True), before)
