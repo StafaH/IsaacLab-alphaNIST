@@ -297,6 +297,22 @@ penalties, with no dense insertion-path reward. A matched observation comparison
 can retain these rewards and use ``nut_seating_target=legacy_depth`` in both arms
 of the experiment; adding dense shaping would be a separate change.
 
+State-dependent exploration
+---------------------------
+
+The Factory ``SimBaModel`` supports RSL-RL's
+``HeteroscedasticGaussianDistribution`` through the actor's ``distribution_cfg``.
+It predicts a mean and standard deviation for each action from the current
+observations. With ``std_type="log"``, the second output predicts log standard
+deviation; the distribution's ``std_range`` still uses standard-deviation units.
+This differs from ``GaussianDistribution``, which learns one state-independent
+standard deviation per action. The default distribution is unchanged.
+
+Changing the distribution requires a new actor checkpoint because the output
+head has a different shape. Deterministic export retains only the mean actions.
+Neither distribution bounds sampled actions; execution clipping remains a
+separate ``clip_actions`` runner setting.
+
 Short visual history
 --------------------
 

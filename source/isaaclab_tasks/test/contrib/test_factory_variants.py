@@ -999,6 +999,50 @@ def test_simba_model_accepts_custom_encoder() -> None:
     assert model(observations).shape == (batch_size, 1)
 
 
+@pytest.mark.parametrize(
+    "distribution_class", ["GaussianDistribution", "HeteroscedasticGaussianDistribution", "BetaDistribution"]
+)
+@pytest.mark.parametrize("encoded", [True, False])
+def test_simba_model_supports_stochastic_distribution_heads(distribution_class: str, encoded: bool) -> None:
+    """Train stochastic heads and export their deterministic actions with the same encoder."""
+    observations = TensorDict({"policy": torch.randn(4, 3), "perception": torch.randn(4, 6)}, batch_size=[4])
+    model = SimBaModel(
+        observations,
+        {"actor": ["policy", "perception"] if encoded else ["policy"]},
+        "actor",
+        output_dim=2,
+        hidden_dim=8,
+        encoder_cfg={"perception": {"class_name": MLPEncoder, "hidden_dims": [8], "output_dim": 4}}
+        if encoded
+        else None,
+        distribution_cfg={
+            "class_name": distribution_class,
+            "init_std": 0.3,
+            "std_type": "log",
+            "std_range": (0.05, 0.6),
+        }
+        if distribution_class != "BetaDistribution"
+        else {"class_name": "BetaDistribution"},
+    )
+
+    actions = model(observations, stochastic_output=True)
+    assert actions.shape == (4, 2)
+    if distribution_class != "BetaDistribution":
+        torch.testing.assert_close(model.output_std, torch.full_like(actions, 0.3))
+    else:
+        assert (actions.abs() <= 1.0).all()
+    log_probability = model.get_output_log_prob(actions)
+    assert torch.isfinite(log_probability).all()
+    parameters = model.output_distribution_params
+    torch.testing.assert_close(model.get_kl_divergence(parameters, parameters), torch.zeros(4))
+    (-log_probability.mean()).backward()
+    assert all(parameter.grad is None or torch.isfinite(parameter.grad).all() for parameter in model.parameters())
+    exported = torch.jit.script(model.as_jit())
+    inputs = (observations["policy"], observations["perception"]) if encoded else (observations["policy"],)
+    torch.testing.assert_close(exported(*inputs), model(observations))
+    torch.testing.assert_close(model.as_onnx()(*inputs), model(observations))
+
+
 def test_simba_model_accumulates_all_normalized_groups() -> None:
     """Keep passthrough and encoded observations on one committed rollout frame."""
     observations = TensorDict(

@@ -156,9 +156,7 @@ class PointSetEncoder(nn.Module):
 
     @torch.jit.unused
     def _forward_training(self, x: torch.Tensor) -> torch.Tensor:
-        return encode_training_chunks(
-            self, x, PointSetEncoder._encode, self.training_chunk_size, self.compile_training
-        )
+        return encode_training_chunks(self, x, PointSetEncoder._encode, self.training_chunk_size, self.compile_training)
 
     def _encode(self, x: torch.Tensor) -> torch.Tensor:
         if x.shape[-1] == 3:
@@ -365,12 +363,12 @@ class SimBaBlock(nn.Module):
 
 
 class SimBaNetwork(nn.Sequential):
-    """Residual MLP backbone from SimBa."""
+    """Residual MLP backbone from SimBa, with optional structured distribution outputs."""
 
     def __init__(
         self,
         input_dim: int,
-        output_dim: int,
+        output_dim: int | tuple[int, ...] | list[int],
         hidden_dim: int,
         num_blocks: int = 2,
         expansion_factor: int = 4,
@@ -379,7 +377,11 @@ class SimBaNetwork(nn.Sequential):
     ) -> None:
         layers: list[nn.Module] = [nn.Linear(input_dim, hidden_dim)]
         layers.extend(SimBaBlock(hidden_dim, expansion_factor, activation, norm) for _ in range(num_blocks))
-        layers.extend((nn.LayerNorm(hidden_dim) if norm else nn.Identity(), nn.Linear(hidden_dim, output_dim)))
+        layers.append(nn.LayerNorm(hidden_dim) if norm else nn.Identity())
+        if isinstance(output_dim, int):
+            layers.append(nn.Linear(hidden_dim, output_dim))
+        else:
+            layers.extend((nn.Linear(hidden_dim, math.prod(output_dim)), nn.Unflatten(-1, output_dim)))
         super().__init__(*layers)
         self._init_weights()
 
@@ -499,12 +501,16 @@ class SimBaModel(MLPModel):
 
     def as_jit(self) -> nn.Module:
         """Return a TorchScript-compatible inference model."""
+        if not self.encoded_obs_groups:
+            return super().as_jit()
         if len(self.encoded_obs_groups) in (2, 3):
             return _TorchMultiEncoderSimBaModel(self)
         return _TorchSimBaModel(self)
 
     def as_onnx(self, verbose: bool = False) -> nn.Module:
         """Return an ONNX-compatible inference model."""
+        if not self.encoded_obs_groups:
+            return super().as_onnx(verbose)
         if len(self.encoded_obs_groups) in (2, 3):
             return _OnnxMultiEncoderSimBaModel(self, verbose)
         return _OnnxSimBaModel(self, verbose)
