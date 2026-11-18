@@ -1091,7 +1091,9 @@ def test_training_composition_keeps_state_and_backend_independent_of_vision():
 
     task_root = Path(nist.__file__).parent
     assert not (task_root / "foveated").exists()
-    renderer = Path(isaaclab_newton.__file__).parent / "renderers/newton_variant_warp_renderer.py"
+    renderer_root = Path(isaaclab_newton.__file__).parent / "renderers"
+    assert not (renderer_root / "newton_variant_warp_renderer.py").exists()
+    renderer = renderer_root / "newton_warp_renderer.py"
     for node in ast.walk(ast.parse(renderer.read_text())):
         if isinstance(node, ast.ImportFrom):
             assert not (node.module or "").startswith("isaaclab_tasks")

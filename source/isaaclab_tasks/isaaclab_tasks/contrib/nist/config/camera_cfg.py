@@ -67,7 +67,6 @@ BASLER_WRIST_CALIBRATION = {
 FOVEATED_CAMERA_CFG = FoveatedTiledCameraCfg(
     prim_path="{ENV_REGEX_NS}/SceneEye",
     renderer_cfg=NewtonWarpRendererCfg(
-        class_type="isaaclab_newton.renderers.newton_variant_warp_renderer:NewtonVariantWarpRenderer",
         enable_textures=False,
         max_distance=5.0,
     ),
