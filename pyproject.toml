@@ -410,10 +410,6 @@ explicit = true
 # unsafe-best-match resolves NVIDIA deps with versions mismatched across
 # pypi.nvidia.com and PyPI; prerelease=allow covers prerelease-only packages.
 [tool.uv]
-conflicts = [
-    [{ extra = "alphanist" }, { extra = "isaacsim" }],
-    [{ extra = "alphanist-research" }, { extra = "isaacsim" }],
-]
 index-strategy = "unsafe-best-match"
 prerelease = "allow"
 # Platforms Isaac Lab supports (docs/source/isaaclab/installation.rst and the
@@ -430,6 +426,9 @@ environments = [
 # ``importers`` extras pin older versions of these packages, so the overrides prevent downgrades.
 # Direct torch-stack pins also apply to published wheels; overrides reconcile Isaac Sim's older pins.
 override-dependencies = [
+    # Isaac Sim pins Click 8.3.3, but IsaacEye's Hugging Face stack needs >=8.4.2.
+    # Headless PhysX, RTX camera output, and DINO inference were validated together with 8.5.1.
+    "click>=8.4.2,<9",
     "numpy>=2,<2.5",
     "mujoco>=4.0.0,<4.1",
     "mujoco-core>=4.0.0,<4.1",

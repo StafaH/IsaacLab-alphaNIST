@@ -15,8 +15,13 @@ Authenticate Git for the private GitHub repositories and NVIDIA GitLab, then run
 uv sync --extra alphanist --extra wandb
 ```
 
-The `alphanist` and `isaacsim` extras cannot be combined: the native DINO recipe
-and the optional Kit runtime require incompatible dependency versions.
+To install the optional Isaac Sim runtime alongside perception, add `--extra isaacsim`
+to the install command. This also works with `--extra alphanist-research`. The root
+dependency overrides select a newer Click compatible with the Hugging Face stack;
+Isaac Sim 6.2 headless PhysX stepping, RTX camera output, and DINO inference were
+validated together with Click 8.5.1. This compatibility check does not establish
+AlphaNIST training parity on Isaac Sim; the recipes below retain their native Warp
+physics and renderer selections.
 
 The source pins in `pyproject.toml` and `uv.lock` select the reviewed stack.
 IsaacEye is pinned to the migration that removes its AlphaNIST package and task
