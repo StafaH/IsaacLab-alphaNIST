@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import pytest
 import torch
 
-from isaaclab.managers import SceneEntityCfg
+from isaaclab.managers import EventManager, EventTermCfg, SceneEntityCfg
 
 from isaaclab_tasks.contrib.nist.mdp.diagnostics import log_joint_control_stats
 from isaaclab_tasks.utils import resolve_task_config
@@ -18,7 +18,8 @@ from isaaclab_tasks.utils import resolve_task_config
 pytestmark = [pytest.mark.unit, pytest.mark.kitless]
 
 
-def test_control_diagnostics_report_selected_values_without_mutating_state() -> None:
+@pytest.mark.parametrize("joint_ids", [[1, 0], slice(None)])
+def test_control_diagnostics_report_selected_values_without_mutating_state(joint_ids) -> None:
     """Known torque clipping and velocity excursions retain their joint labels and units."""
     buffers = {
         "joint_vel": torch.tensor([[3.0, 0.0], [-3.0, 4.0]]),
@@ -31,10 +32,19 @@ def test_control_diagnostics_report_selected_values_without_mutating_state() -> 
         joint_names=["shoulder", "wrist"],
         data=SimpleNamespace(**{key: SimpleNamespace(torch=value) for key, value in buffers.items()}),
     )
-    env = SimpleNamespace(scene={"robot": robot}, extras={"log": {"existing_metric": 7.0}})
+    env = SimpleNamespace(
+        scene={"robot": robot},
+        extras={"log": {"existing_metric": 7.0}},
+        num_envs=2,
+        device="cpu",
+        sim=SimpleNamespace(is_playing=lambda: True),
+    )
     # Reordered joints exercise the mapping from selected columns to metric names.
-    cfg = SceneEntityCfg("robot", joint_ids=[1, 0])
-    log_joint_control_stats(env, None, cfg)
+    cfg = SceneEntityCfg("robot", joint_ids=joint_ids)
+    manager = EventManager(
+        {"stats": EventTermCfg(func=log_joint_control_stats, mode="diagnostics", params={"asset_cfg": cfg})}, env
+    )
+    manager.apply("diagnostics")
     log = env.extras["log"]
     expected = {
         "JointVel/rms_shoulder": 3.0,
@@ -52,12 +62,20 @@ def test_control_diagnostics_report_selected_values_without_mutating_state() -> 
         torch.testing.assert_close(log[key], torch.tensor(value))
     assert log["existing_metric"] == 7.0
 
-    # A selected environment and slice joint selection must not include the other row.
-    log_joint_control_stats(env, [1], SceneEntityCfg("robot"))
-    torch.testing.assert_close(log["Torque/sat_frac_shoulder"], torch.tensor(0.0))
-    torch.testing.assert_close(log["JointVel/rms_wrist"], torch.tensor(4.0))
+    # Reset replaces the logging dictionary; retained samples must remain independent.
+    env.extras["log"] = {}
+    manager.apply("diagnostics", env_ids=[1])
+    torch.testing.assert_close(env.extras["log"]["Torque/sat_frac_shoulder"], torch.tensor(0.0))
+    torch.testing.assert_close(env.extras["log"]["JointVel/rms_wrist"], torch.tensor(4.0))
+    for key, value in expected.items():
+        torch.testing.assert_close(log[key], torch.tensor(value))
     for key, value in buffers.items():
         torch.testing.assert_close(value, original[key])
+
+    # Simulation data can replace its backing tensor; cache the selection, not sampled values.
+    robot.data.soft_joint_vel_limits.torch = torch.ones_like(buffers["soft_joint_vel_limits"])
+    manager.apply("diagnostics")
+    torch.testing.assert_close(env.extras["log"]["JointVel/util_shoulder"], torch.tensor(3.0))
 
 
 def test_diagnostics_are_optional_and_have_overridable_cadence() -> None:
