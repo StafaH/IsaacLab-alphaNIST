@@ -90,3 +90,15 @@ Run the focused contract tests with::
 
 Before launching distributed experiments, verify single-GPU reset, stepping, and
 PPO updates, followed by a short run at the intended learner world size.
+
+Retaining state guidance
+-------------------------
+
+``agent.algorithm.state_rollout_prob_floor`` optionally clamps the scheduled
+state-control probability. It defaults to ``None``. Set it
+to 0.1, with initial probability 0.5 and final probability 0.0, to retain state
+practice. For cosine weight
+``w``, this yields ``p_state=max(0.1, 0.5*w)`` and the existing state PPO weighting
+yields ``state_weight=max(0.2, w)``. The same setting can be used on the original
+shared-decoder runner. It differs from setting ``state_rollout_prob_final=0.1``,
+which changes the entire curve to ``0.1 + 0.4*w``.

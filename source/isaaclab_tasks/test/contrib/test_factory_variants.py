@@ -2295,3 +2295,15 @@ def test_mixture_distillation_updates_modes_and_preserves_checkpoint_contract() 
     )
     restored.load_state_dict(checkpoint["student_state_dict"], strict=True)
     assert restored.distribution._active_mode is None
+
+
+@pytest.mark.parametrize("weight", [1.0, 0.5, 0.1, 0.0])
+def test_factory_shared_guidance_floor_clamps_the_original_curve(weight: float) -> None:
+    """A floor preserves the old curve until it crosses the threshold."""
+    algorithm, _ = _shared_decoder_algorithm()
+    algorithm.state_rollout_prob_floor = 0.1
+    progress = np.arccos(2.0 * weight - 1.0) / np.pi
+    duration = algorithm.schedule_end - algorithm.schedule_start
+    algorithm.schedule_updates = algorithm.schedule_start + progress * duration
+    assert algorithm.state_rollout_prob == pytest.approx(max(0.1, 0.5 * weight))
+    assert algorithm.state_rollout_prob / algorithm.state_rollout_prob_initial == pytest.approx(max(0.2, weight))

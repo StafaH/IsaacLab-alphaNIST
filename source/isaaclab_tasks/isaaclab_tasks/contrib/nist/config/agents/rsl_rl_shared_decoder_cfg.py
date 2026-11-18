@@ -43,6 +43,7 @@ class SharedDecoderPpoAlgorithmCfg(RslRlPpoAlgorithmCfg):
     schedule_end: int = 35000
     alignment_coef: float = 0.1
     alignment_decay: bool = True
+    state_rollout_prob_floor: float | None = None
 
 
 @configclass

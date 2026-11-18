@@ -36,6 +36,7 @@ class SharedDecoderPPO(PPO):
         schedule_end: int = 35000,
         alignment_coef: float = 0.1,
         alignment_decay: bool = True,
+        state_rollout_prob_floor: float | None = None,
         **kwargs,
     ) -> None:
         """Configure episode mixing and cosine decay to visual-only PPO.
@@ -48,10 +49,14 @@ class SharedDecoderPPO(PPO):
             schedule_end: Completed updates at which decay finishes.
             alignment_coef: Initial mean squared latent alignment weight.
             alignment_decay: Whether to decay alignment along with the state rollout schedule.
+            state_rollout_prob_floor: Optional lower bound on the scheduled state probability. Unlike
+                ``state_rollout_prob_final``, this clamps the original curve without changing its earlier values.
             **kwargs: Keyword arguments forwarded to RSL-RL PPO.
         """
         if not 0 <= state_rollout_prob_final <= state_rollout_prob <= 1:
             raise ValueError("State rollout probabilities must satisfy 0 <= final <= initial <= 1.")
+        if state_rollout_prob_floor is not None and not 0 <= state_rollout_prob_floor <= state_rollout_prob:
+            raise ValueError("State rollout probability floor must lie between zero and the initial probability.")
         if not 0 <= schedule_start < schedule_end or alignment_coef < 0:
             raise ValueError("Invalid schedule bounds or negative alignment coefficient.")
         super().__init__(*args, **kwargs)
@@ -65,6 +70,7 @@ class SharedDecoderPPO(PPO):
         self.schedule_end = schedule_end
         self.alignment_coef = alignment_coef
         self.alignment_decay = alignment_decay
+        self.state_rollout_prob_floor = state_rollout_prob_floor
         self.schedule_updates = 0
         self._state_episode_mask: torch.Tensor | None = None
         self._episode_counts = torch.zeros(2, 3, device=self.device)
@@ -78,9 +84,12 @@ class SharedDecoderPPO(PPO):
     @property
     def state_rollout_prob(self) -> float:
         """Current probability used when starting new episodes."""
-        return self.state_rollout_prob_final + self.schedule_weight * (
+        probability = self.state_rollout_prob_final + self.schedule_weight * (
             self.state_rollout_prob_initial - self.state_rollout_prob_final
         )
+        if self.state_rollout_prob_floor is not None:
+            return max(probability, self.state_rollout_prob_floor)
+        return probability
 
     def act(self, obs: TensorDict) -> torch.Tensor:
         """Sample from the selected path and retain its actual behavior likelihood."""
