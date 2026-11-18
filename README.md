@@ -1,5 +1,7 @@
 **AlphaNIST private snapshot:** See [ALPHANIST.rst](ALPHANIST.rst) for installation, bundled inputs, success evaluation, and playback.
 
+Experiment and cluster tooling lives in [research/](research/README.md); see the [AlphaNIST workflow guide](docs/alphanist.md) for training and playback commands.
+
 ![Isaac Lab](docs/source/_static/isaaclab.jpg)
 
 ---

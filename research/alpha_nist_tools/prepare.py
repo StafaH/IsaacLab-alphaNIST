@@ -26,7 +26,7 @@ def revision(repo):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    primary = Path(__file__).resolve().parents[3]
+    primary = Path(__file__).resolve().parents[2]
     parser.add_argument(
         "--runtime-bundle", type=Path, required=True, help="Verified legacy assets, DINO and teacher bundle"
     )

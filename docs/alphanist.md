@@ -159,8 +159,8 @@ settings are unaffected by these options.
 
 ## Research development and reproducible runtimes
 
-Research code lives in `source/isaaclab_tasks/alpha_nist_tools` and its tests in
-`source/isaaclab_tasks/test/alpha_nist_tools`. Install the research extra for these
+Research code lives in `research/alpha_nist_tools` and its tests in
+`research/tests`. Install the research extra for these
 commands; it includes the `alphanist` extra and the preview/report dependencies:
 
 ```bash
@@ -257,12 +257,12 @@ assembly variant; save its camera pose for subsequent captures.
 `python -m alpha_nist_tools.report.record_ppo_snapshot --help` documents frozen
 reset-bank recording, termination auditing and browser replay export. It accepts
 `--checkpoint`, `--dino_checkpoint`, `--reset_bank`, `--run_id`, `--output`, and
-`--task`. Browser assets and report templates ship with `isaaclab_tasks`.
-For browser UI checks, run `npm ci` in `source/isaaclab_tasks`; its `build:replay`
+`--task`. Browser assets and report templates ship with the `alpha-nist-research` package.
+For browser UI checks, run `npm ci` in `research/`; its `build:replay`
 script rebuilds the bundled viewer. The `scripts/check_*.cjs` utilities inspect a
 generated capture with Playwright installed in the development environment. Run research unit checks with:
 
 ```bash
 uv run --extra alphanist-research --extra test python -m pytest \
-  source/isaaclab_tasks/test/alpha_nist_tools -q
+  research/tests -q
 ```

@@ -80,7 +80,13 @@ def install(bundle, runtime):
         for path in (runtime / "IsaacLab/source").iterdir()
         if (path / "pyproject.toml").exists() and path.name != "isaaclab_mimic"
     )
-    packages += [runtime / "Newton", runtime / "mujoco_warp", runtime / "rsl_rl", runtime / "fovi-dex/source/isaaceye"]
+    packages += [
+        runtime / "IsaacLab/research",
+        runtime / "Newton",
+        runtime / "mujoco_warp",
+        runtime / "rsl_rl",
+        runtime / "fovi-dex/source/isaaceye",
+    ]
     run(
         [
             uv,

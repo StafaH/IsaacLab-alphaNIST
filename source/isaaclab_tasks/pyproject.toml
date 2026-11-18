@@ -38,12 +38,10 @@ include-package-data = true
 
 [tool.setuptools.packages.find]
 where = ["."]
-include = ["isaaclab_tasks", "isaaclab_tasks.*", "alpha_nist_tools", "alpha_nist_tools.*"]
+include = ["isaaclab_tasks", "isaaclab_tasks.*"]
 
 [tool.setuptools.package-data]
 "isaaclab_tasks.contrib.nist.config.agents" = ["RSL_RL_LICENSE"]
-alpha_nist_tools = ["browser_replay_assets/*", "revisions.json"]
-"alpha_nist_tools.report" = ["*.json", "*.html", "*.txt"]
 "*" = ["*.pyi"]
 
 "isaaclab_tasks.contrib.nist" = ["assets/**/*", "checkpoints/*.pt"]
