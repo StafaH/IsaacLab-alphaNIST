@@ -19,7 +19,6 @@ from rsl_rl.runners import DistillationRunner, OnPolicyRunner
 
 from isaaclab.app import add_launcher_args, launch_simulation, report_activity
 from isaaclab.envs import DirectMARLEnvCfg
-from isaaclab.utils import to_dict
 from isaaclab.utils.assets import retrieve_file_path
 from isaaclab.utils.seed import configure_seed
 from isaaclab.utils.string import list_intersection
@@ -170,13 +169,24 @@ def _run(args_cli: argparse.Namespace) -> None:
             env = RslRlVecEnvWrapper(env, clip_actions=agent_cfg.clip_actions)
             report_activity(None)
             report_activity("Building policy")
+            runner_cfg = agent_cfg.to_dict()
+            if agent_cfg.logger == "wandb":
+                runner_cfg["logger"] = {
+                    "class_name": "isaaclab_rl.rsl_rl.wandb_writer:RslRlWandbLogWriter",
+                    "project_name": agent_cfg.wandb_project,
+                }
             if agent_cfg.class_name == "OnPolicyRunner":
-                runner = OnPolicyRunner(env, to_dict(agent_cfg), log_dir=log_dir, device=agent_cfg.device)
+                runner = OnPolicyRunner(env, runner_cfg, log_dir=log_dir, device=agent_cfg.device)
             elif agent_cfg.class_name == "DistillationRunner":
-                runner = DistillationRunner(env, to_dict(agent_cfg), log_dir=log_dir, device=agent_cfg.device)
+                runner = DistillationRunner(env, runner_cfg, log_dir=log_dir, device=agent_cfg.device)
             else:
                 raise ValueError(f"Unsupported runner class: {agent_cfg.class_name}")
             report_activity(None)
+
+            if agent_cfg.logger == "wandb":
+                from ...rsl_rl.wandb_writer import RslRlWandbLogger
+
+                runner.logger = RslRlWandbLogger(runner.logger, env)
 
             # configure_seed must run after runner construction so torch determinism does not disturb its initialization
             if args_cli.deterministic:

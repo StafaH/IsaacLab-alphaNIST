@@ -45,6 +45,10 @@ from isaaclab_rl.entrypoints.simple_agents import create_random_action_policy, c
         ("import isaaclab_rl.rl_games", ["isaaclab_rl.rl_games.rl_games", "rl_games", "torch"]),
         ("import isaaclab_rl.rl_games.pbt", ["isaaclab_rl.rl_games.pbt.pbt", "rl_games", "torch"]),
         ("import isaaclab_rl.rsl_rl", ["isaaclab_rl.rsl_rl.vecenv_wrapper", "rsl_rl", "torch"]),
+        (
+            "import isaaclab_rl.entrypoints.backends.train_rsl_rl",
+            ["isaaclab_rl.rsl_rl.wandb_writer", "matplotlib.pyplot"],
+        ),
         ("import isaaclab_rl.utils", ["torch"]),
         # resolves through isaaclab_rl.entrypoints, so it also covers importing that package directly
         (
@@ -950,3 +954,129 @@ def test_rsl_rl_checkpoint_preserves_selected_optimizer_state(
         assert not destination.alg.optimizer.state
     else:
         torch.testing.assert_close(destination_state["optimizer_state_dict"], source_state["optimizer_state_dict"])
+
+
+@pytest.mark.kitless
+def test_rsl_wandb_writer_with_installed_sdk(tmp_path, monkeypatch) -> None:
+    """The W&B adapter preserves scalars, rank-zero heatmaps, configuration, and checkpoint uploads."""
+    from dataclasses import dataclass
+
+    import matplotlib.pyplot as plt
+    import wandb
+    from rsl_rl.utils.logger import Logger
+    from tensorboard.backend.event_processing.event_accumulator import EventAccumulator
+
+    from isaaclab_rl.rsl_rl import RslRlOnPolicyRunnerCfg, RslRlPpoAlgorithmCfg
+    from isaaclab_rl.rsl_rl.wandb_writer import RslRlWandbLogger
+
+    @dataclass
+    class EnvCfg:
+        seed: int = 42
+
+    monkeypatch.setenv("WANDB_MODE", "offline")
+    monkeypatch.setenv("WANDB_DIR", str(tmp_path))
+    agent_cfg = RslRlOnPolicyRunnerCfg(
+        logger="wandb", wandb_project="isaaclab-test", num_steps_per_env=1, algorithm=RslRlPpoAlgorithmCfg()
+    )
+    runner_cfg = agent_cfg.to_dict()
+    runner_cfg["logger"] = {
+        "class_name": "isaaclab_rl.rsl_rl.wandb_writer:RslRlWandbLogWriter",
+        "project_name": agent_cfg.wandb_project,
+    }
+    logger = Logger(str(tmp_path / "training"), runner_cfg, EnvCfg(), 1, False, 1, 0, "cpu")
+    logger.git_status_repos = []
+    heatmaps = {
+        "Metrics/ResetSuccessRate": {
+            "values": torch.tensor([[0.25, float("nan")], [0.0, 1.0]]),
+            "x_labels": ("asset_a", "asset_b"),
+            "y_labels": ("reset_a", "reset_b"),
+            "color_label": "Success rate",
+            "vmax": 1.0,
+        },
+        "Metrics/ResetProbs": {
+            "values": torch.tensor([[0.1, 0.4], [0.2, 0.3]]),
+            "x_labels": ("asset_a", "asset_b"),
+            "y_labels": ("reset_a", "reset_b"),
+            "color_label": "Reset probability",
+            "value_format": ".2%",
+            "vmax": 0.4,
+        },
+    }
+    env = SimpleNamespace(unwrapped=SimpleNamespace(extras={"heatmap": heatmaps}))
+    logger = RslRlWandbLogger(logger, env)
+    rendered = []
+    close_figure = plt.close
+
+    def record_figure(figure=None):
+        if isinstance(figure, plt.Figure) and figure.axes:
+            axes = figure.axes[0]
+            rendered.append(
+                {
+                    "values": torch.as_tensor(axes.images[0].get_array().filled(float("nan"))),
+                    "x_labels": [label.get_text() for label in axes.get_xticklabels()],
+                    "y_labels": [label.get_text() for label in axes.get_yticklabels()],
+                    "annotations": [label.get_text() for label in axes.texts],
+                }
+            )
+        close_figure(figure)
+
+    monkeypatch.setattr(plt, "close", record_figure)
+    try:
+        logger.init_logging_writer()
+        assert agent_cfg.logger == "wandb"
+        assert wandb.run.config["env_cfg"]["seed"] == 42
+        assert wandb.run.config["train_cfg"]["wandb_project"] == "isaaclab-test"
+        resumed_train_cfg = dict(wandb.run.config["train_cfg"])
+        resumed_train_cfg["max_iterations"] = 480000
+        logger.writer.store_config(EnvCfg(seed=43), resumed_train_cfg)
+        assert wandb.run.config["train_cfg"]["max_iterations"] == 480000
+        assert wandb.run.config["env_cfg"]["seed"] == 43
+        logger.rewbuffer.append(1.0)
+        logger.lenbuffer.append(1)
+        log_args = dict(
+            start_it=249,
+            total_it=251,
+            collect_time=10.0,
+            learn_time=0.5,
+            loss_dict={"behavior": 0.5},
+            learning_rate=1e-4,
+            action_std=torch.tensor([0.1]),
+            rnd_weight=None,
+        )
+        initial_figures = plt.get_fignums()
+        logger.log(it=249, **log_args)
+        assert not rendered
+        logger.log(it=250, **log_args)
+        assert len(rendered) == 2
+        assert plt.get_fignums() == initial_figures
+        for actual, expected in zip(rendered, heatmaps.values()):
+            torch.testing.assert_close(actual["values"], expected["values"], equal_nan=True)
+            assert actual["x_labels"] == list(expected["x_labels"])
+            assert actual["y_labels"] == list(expected["y_labels"])
+        assert rendered[0]["annotations"] == ["25%", "—", "0%", "100%"]
+        assert rendered[1]["annotations"] == ["10.00%", "40.00%", "20.00%", "30.00%"]
+        assert len(list((tmp_path / "wandb/latest-run/files/media/images").rglob("*.png"))) == 2
+
+        # Nonzero ranks must skip rendering and collectives even on a heatmap iteration.
+        other_logger = Logger(str(tmp_path / "rank_1"), agent_cfg.to_dict(), EnvCfg(), 1, True, 2, 1, "cpu")
+        other_logger.git_status_repos = []
+        other_logger = RslRlWandbLogger(other_logger, env)
+        other_logger.init_logging_writer()
+        other_logger.log(it=250, **log_args)
+        assert other_logger.writer is None
+        assert len(rendered) == 2
+        logger.writer.flush()
+        events = EventAccumulator(str(tmp_path / "training")).Reload()
+        # Sending elapsed seconds as steps would advance W&B past subsequent iterations.
+        assert "Train/mean_reward/time" not in events.Tags()["scalars"]
+        scalar = events.Scalars("Loss/behavior")[0]
+        assert (scalar.step, scalar.value) == (249, 0.5)
+        checkpoint = tmp_path / "model_3.pt"
+        torch.save({"iteration": 3}, checkpoint)
+        logger.writer.save_model(str(checkpoint), 3)
+        assert (tmp_path / "wandb/latest-run/files/model_3.pt").is_file()
+    finally:
+        if logger.writer is not None:
+            logger.writer.close()
+        logger.stop_logging_writer()
+        wandb.finish()
