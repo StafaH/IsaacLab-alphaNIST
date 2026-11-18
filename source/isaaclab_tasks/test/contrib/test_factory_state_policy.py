@@ -3,7 +3,7 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""State PPO likelihood, normalization, storage, and executed-inference contracts."""
+"""State PPO likelihood, normalization, storage, and requested-inference contracts."""
 
 import math
 
@@ -85,19 +85,20 @@ def test_gaussian_cooldown_removes_gripper_likelihood_and_uses_rollout_mask_for_
     torch.testing.assert_close(distribution.std[:, :2], torch.tensor([[0.05, 2.0], [0.05, 2.0]]))
 
 
-def test_state_actor_export_matches_executed_commands_after_normalization(tmp_path) -> None:
-    """Raw controller flags survive normalization and exports retain caps/holding."""
+def test_state_actor_export_retains_unbounded_means_and_cooldown_after_normalization(tmp_path) -> None:
+    """Raw controller flags survive normalization; export holds cooldown commands without clipping."""
     actor, _, obs = _models()
     actor.update_normalization(obs)
     actor.eval()
     with torch.no_grad():
         projection = actor.mlp[-1]
         projection.bias[:7].fill_(100.0)
-        projection.bias[14] = -0.7
+        projection.bias[14] = -2.7
         requested = actor(obs)
     assert requested[1, 7] == 1.0 and requested[3, 7] == -1.0
-    expected = torch.tensor([7.0, 7.0, 6.5, 5.5, 10.5, 16.5, 3.15, -0.7]).repeat(4, 1)
+    expected = torch.tensor([100.0, 100.0, 100.0, 100.0, 100.0, 100.0, 100.0, -2.7]).repeat(4, 1)
     expected[1, 7], expected[3, 7] = 1.0, -1.0
+    torch.testing.assert_close(requested, expected)
     scripted = torch.jit.script(actor.as_jit())
     torch.testing.assert_close(scripted(obs["policy"], obs["perception"]), expected)
     exported = actor.as_onnx()

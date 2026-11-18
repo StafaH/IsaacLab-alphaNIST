@@ -19,16 +19,6 @@ if TYPE_CHECKING:
     from isaaclab.managers import RewardTermCfg
 
 
-FACTORY_ARM_POSITION_CAPS = (0.14, 0.14, 0.13, 0.11, 0.21, 0.33, 0.63)
-"""Calibrated relative joint-position command bounds [rad], in joint-number order."""
-FACTORY_ARM_ACTION_SCALES = (0.02, 0.02, 0.02, 0.02, 0.02, 0.02, 0.2)
-"""Relative joint-position increments [rad] per unit policy action."""
-FACTORY_DECISION_ACTION_CAPS = tuple(
-    cap / scale for cap, scale in zip(FACTORY_ARM_POSITION_CAPS, FACTORY_ARM_ACTION_SCALES, strict=True)
-) + (1.0,)
-"""Arm command bounds in policy units, followed by the gripper command bound."""
-
-
 def factory_gripper_controller_state(env: ManagerBasedRLEnv) -> torch.Tensor:
     """Return the accepted open flag and normalized cooldown, shape [N, 2]."""
     return env.action_manager.get_term("gripper_action").controller_state

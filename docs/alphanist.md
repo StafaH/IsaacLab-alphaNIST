@@ -190,14 +190,14 @@ likelihood, entropy, and KL calculations. PPO retains the rollout-time readiness
 flag for its update. Arm standard deviations depend on state and are bounded to
 `[0.05, 2.0]`; gripper standard deviation is a learned scalar.
 
-Executed arm increments are capped at `[0.14, 0.14, 0.13, 0.11, 0.21, 0.33, 0.63]`
-radians for the task's standard action scales. Gripper commands are capped to
-`[-1, 1]`. The environment clips out of place before managers record actions;
-PPO retains its original Gaussian samples and likelihoods. Action penalties apply
-to the arm, while accepted gripper switches have a separate penalty. Each
-episode's first accepted command is free. The arm keeps the vanilla relative
-target behavior. JIT/ONNX exports apply the same command bounds and gripper holding
-as task execution; eager stochastic actor output remains the requested sample.
+Action means and Gaussian samples remain unbounded in policy units. The
+`[0.05, 2.0]` bounds above apply to standard deviation, not action commands.
+The task uses the standard managed environment, without an execution-clipping
+subclass, and JIT/ONNX exports retain requested mean commands and gripper
+cooldown holding. Command limits are a separate task-execution capability.
+Action penalties apply to the arm, while accepted gripper switches have a
+separate penalty. Each episode's first accepted command is free. The arm keeps
+the vanilla relative target behavior.
 
 This is an opt-in policy capability, not a reproduction of the November 1
 reference experiment. The task retains the vanilla 20 assemblies, seven reset

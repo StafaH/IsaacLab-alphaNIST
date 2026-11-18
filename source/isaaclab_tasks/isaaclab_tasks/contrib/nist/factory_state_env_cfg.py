@@ -53,7 +53,6 @@ class FactoryStateEnvCfg(FactoryVariantEnvCfg):
     provides the control/policy capability without claiming reference-run reproduction.
     """
 
-    class_type: type | str = "isaaclab_tasks.contrib.nist.factory_state_env:FactoryStateEnv"
     observations: FactoryStateObservationsCfg = FactoryStateObservationsCfg()
     actions = RobotActionsCfg().rate_limited_gripper
     rewards: FactoryStateRewardsCfg = FactoryStateRewardsCfg()

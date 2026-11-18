@@ -68,7 +68,7 @@ gym.register(
 
 gym.register(
     id="IsaacContrib-Factory-State-Heteroscedastic-Franka",
-    entry_point="isaaclab_tasks.contrib.nist.factory_state_env:FactoryStateEnv",
+    entry_point="isaaclab.envs:ManagerBasedRLEnv",
     disable_env_checker=True,
     kwargs={
         "env_cfg_entry_point": "isaaclab_tasks.contrib.nist.factory_state_env_cfg:FactoryStateEnvCfg",
