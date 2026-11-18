@@ -69,20 +69,20 @@ no IsaacEye or Fovi code. Existing task IDs retain the same resolved recipes.
 # PPO learns motor actions from rewards and gaze from oracle supervision.
 uv run --extra alphanist isaaclab train \
   --task IsaacContrib-Factory-Variant-Camera-Franka --rl_library rsl_rl presets=foveated \
-  --num_envs 16 --max_iterations 2 --visualizer none --logger tensorboard \
+  --num_envs 16 --max_iterations 2 --logger tensorboard \
   env.observations.vision.tokens.params.reference="$ALPHANIST_DINO"
 
 # BC/DAgger learns motor actions from a frozen privileged teacher.
 uv run --extra alphanist isaaclab train \
   --task IsaacEye-AlphaNIST-Foveated-Franka --rl_library rsl_rl \
   --agent rsl_rl_dagger_cfg_entry_point --checkpoint "$ALPHANIST_TEACHER" \
-  --num_envs 16 --max_iterations 2 --visualizer none --logger tensorboard \
+  --num_envs 16 --max_iterations 2 --logger tensorboard \
   env.observations.vision.tokens.params.reference="$ALPHANIST_DINO"
 
 # Fresh privileged teacher in the same compact scene; no camera/DINO observations.
 uv run --extra alphanist isaaclab train --rl_library rsl_rl \
   --task IsaacEye-AlphaNIST-StateTeacher-Franka \
-  --num_envs 16 --max_iterations 2 --visualizer none --logger tensorboard
+  --num_envs 16 --max_iterations 2 --logger tensorboard
 ```
 
 For visual-policy resume, supply its checkpoint with `--checkpoint` and the matching
@@ -101,7 +101,7 @@ For distributed PPO training, launch the same CLI under torchrun:
 uv run --extra alphanist python -m torch.distributed.run \
   --standalone --nproc_per_node=2 -m isaaclab train \
   --task IsaacContrib-Factory-Variant-Camera-Franka --rl_library rsl_rl presets=foveated \
-  --distributed --num_envs 16 --max_iterations 2 --visualizer none --logger tensorboard \
+  --distributed --num_envs 16 --max_iterations 2 --logger tensorboard \
   env.observations.vision.tokens.params.reference="$ALPHANIST_DINO"
 ```
 
@@ -120,7 +120,7 @@ at 1 Hz instead:
 
 ```bash
 uv run isaaclab train --task IsaacContrib-Factory-Variant-Franka --rl_library rsl_rl \
-  presets=rate_limited_gripper --visualizer none
+  presets=rate_limited_gripper
 ```
 
 Change the rate with `env.actions.gripper_action.control_hz=2.0`. In Python, set
@@ -138,7 +138,7 @@ Add `joint_diagnostics` to sample arm joint statistics once per simulated second
 
 ```bash
 uv run isaaclab train --task IsaacContrib-Factory-Variant-Franka --rl_library rsl_rl \
-  presets=rate_limited_gripper,joint_diagnostics --visualizer none
+  presets=rate_limited_gripper,joint_diagnostics
 ```
 
 Both presets also apply to the static `IsaacContrib-Factory-Franka` task. The
