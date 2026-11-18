@@ -303,3 +303,107 @@ For example, using the supplied artifacts and the required converted robot asset
 Use the distributed launcher for the historical 16-GPU scale. These are
 from-scratch recipes and do not introduce historical checkpoint-continuation
 hooks or promise identical simulator RNG streams across runtime versions.
+
+Full-NIST state-only distribution experiments
+---------------------------------------------
+
+These tasks use ordinary PPO with privileged state and geometry for both actor
+and critic. They do not instantiate wrist cameras or train a visual student.
+``FactoryStateDecisionActor`` extends SimBa and reads the last two raw ``policy``
+features (accepted gripper command and remaining cooldown) before normalization.
+It refreshes the gripper decision mask for each rollout and minibatch. Its
+state/geometry exports apply the same command caps and hold the accepted gripper
+command during cooldown.
+
+The two registrations preserve these historical experiments:
+
+* ``IsaacContrib-Factory-State-Beta-Franka`` corresponds to
+  ``2026-11-01_07-36-03_allnist20_septfull_rankbanks163800_beta_16gpu4096_mb4_50k_s42_high04``
+  (W&B run ``39919cb3``). It uses bounded Beta arm actions, original reset states,
+  and the original nut success predicate (``nut_seating_target=None``).
+* ``IsaacContrib-Factory-State-Heteroscedastic-Franka`` corresponds to
+  ``2026-11-01_15-51-23_allnist20_septfull_floor20_heteroscedastic_endpoint_nutflips_16gpu4096_mb4_50k_s42_high05``
+  (W&B run ``934dfb65``). It uses state-dependent Gaussian arm deviations,
+  rod/peg endpoint and validated nut-face reset copies, and ``legacy_depth`` nut
+  seating. This is not a distribution-only ablation of the first experiment.
+
+Both use all 20 assets, seven reset phases, state shape ``[159]``, flat geometry
+shape ``[2304]``, initial action standard deviation 1, calibrated arm command
+caps, and the decision-aware 1 Hz Gaussian gripper. Both mix 20 percent uniform
+asset/phase-cell sampling with adaptive sampling; ``floor20`` does not mean a
+shared-decoder guidance floor here. PPO uses 32 steps, four minibatches, five
+epochs, 50,000 updates and seed 42. The archived runs used 16 GPUs with 4096
+environments per GPU. The remaining PPO settings inherit
+``FactoryVariantPPORunnerCfg``.
+
+The original nut rule checks authored alignment frames: lateral distance below
+2.5 mm, signed height below 1 mm without a lower bound, and summed absolute
+roll/pitch below 0.025 rad. ``legacy_depth`` keeps the authored assembly depth but
+measures the appropriate nut face, accepts either face and ignores yaw. It
+requires lateral face-center distance at most 0.5 mm, signed face gap between
+-0.5 mm and 1 mm, and nut-axis tilt at most 0.025 rad. Neither condition verifies
+thread engagement. Preserve the original predicate when reproducing the first
+run; changing it to ``legacy_depth`` defines a different experiment.
+
+External reset banks
+^^^^^^^^^^^^^^^^^^^^
+
+Download the following immutable ``v0`` artifacts from W&B project
+``nvr-srl/factory-state-control-analysis``. Each prefix has four artifacts with
+suffixes ``-node-00:v0`` through ``-node-03:v0``:
+
+.. list-table:: State-only reset artifacts
+   :header-rows: 1
+   :widths: 15 55 30
+
+   * - Recipe
+     - Artifact prefix
+     - Files in each rank directory
+   * - Beta
+     - ``fullnist-sept-state-banks-20261101-3f49c8``
+     - ``train_bank.pt``, ``manifest.json``
+   * - Heteroscedastic
+     - ``fullnist-beta-rodpeg-nutfaces-20261101-d4adf0``
+     - ``flip_train_bank.pt``, ``flip_manifest.json``
+
+For example, the first Beta artifact is
+``nvr-srl/factory-state-control-analysis/fullnist-sept-state-banks-20261101-3f49c8-node-00:v0``.
+Download all four node artifacts into the same recipe-specific root, preserving
+their ``rank_00`` through ``rank_15`` subdirectories. Node 0 contains ranks 0--3,
+node 1 ranks 4--7, and so on. No artifact names are embedded in the environment
+code, and training does not download artifacts automatically.
+
+Both recipes default to ``env.reset_bank_ranks_per_file=1``: global rank 7 reads
+``rank_07``. This selects a distinct reset pool for each GPU process; it does not
+require different assets on different ranks. Beta banks contain 163800 training
+states per rank (2620800 total); augmented banks contain 4205019 states in total,
+with varying counts per rank. The loader reads each manifest's ``train.count``
+and verifies the selected file against ``train.sha256``. Keep the manifest with
+its bank. Do not substitute the four-asset banks or the October shared-decoder
+banks.
+
+After supplying banks and the converted Franka USD and referenced assets, a
+single-GPU launch is::
+
+    uv run isaaclab train --rl_library rsl_rl \
+        --task IsaacContrib-Factory-State-Beta-Franka --num_envs 4096 \
+        env.reset_bank_root=/data/fullnist_original_banks \
+        env.scene.robot.spawn.usd_path=/data/franka/franka.usd
+
+    uv run isaaclab train --rl_library rsl_rl \
+        --task IsaacContrib-Factory-State-Heteroscedastic-Franka --num_envs 4096 \
+        env.reset_bank_root=/data/fullnist_augmented_banks \
+        env.scene.robot.spawn.usd_path=/data/franka/franka.usd
+
+For the archived scale, use ``uv run isaaclab train_multigpu`` with the same
+training arguments and torchrun settings for 16 total processes. For example,
+on each of four four-GPU nodes, supply ``--num_gpus 4 --nnodes 4 --node_rank N
+--master_addr HOST --master_port 29500``, replacing ``N`` with 0--3 and ``HOST``
+with the reachable rank-zero host. Every process must see its rank's bank at the
+configured root. Fewer GPUs or different bank mappings change reset exposure.
+
+With no ``env.reset_bank_root``, the accumulator collects fresh states; these do
+not reproduce the historical banks or their endpoint/nut-face augmentation.
+The registrations reproduce the training setup with supplied external assets,
+not exact checkpoint continuation, canonical parameter hashes, archived runtime
+versions, or simulator RNG streams.

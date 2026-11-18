@@ -656,11 +656,17 @@ For example:
     |                    |                         |                                                                             | ``early_handoff``,           |
     |                    |                         |                                                                             | ``supervision_floor``        |
     +--------------------+-------------------------+-----------------------------------------------------------------------------+------------------------------+
+    | |factory-peg|      | |state-beta-link|       | Full-NIST state PPO with Beta arm exploration and original reset banks      | **presets=** ``all_arm``     |
+    +--------------------+-------------------------+-----------------------------------------------------------------------------+------------------------------+
+    | |factory-peg|      | |state-hetero-link|     | Full-NIST state PPO with Gaussian arm exploration and augmented resets      | **presets=** ``all_arm``     |
+    +--------------------+-------------------------+-----------------------------------------------------------------------------+------------------------------+
 
 .. |factory-peg| image:: ../_static/tasks/factory/peg_insert.jpg
 .. |factory-gear| image:: ../_static/tasks/factory/gear_mesh.jpg
 .. |factory-nut| image:: ../_static/tasks/factory/nut_thread.jpg
 
+.. |state-beta-link| replace:: :isaaclab-source:`IsaacContrib-Factory-State-Beta-Franka <source/isaaclab_tasks/isaaclab_tasks/contrib/nist/factory_state_env_cfg.py>`
+.. |state-hetero-link| replace:: :isaaclab-source:`IsaacContrib-Factory-State-Heteroscedastic-Franka <source/isaaclab_tasks/isaaclab_tasks/contrib/nist/factory_state_env_cfg.py>`
 .. |shared-four-beta| replace:: :isaaclab-source:`IsaacContrib-Factory-Shared-FourAsset-Beta-Franka <source/isaaclab_tasks/isaaclab_tasks/contrib/nist/factory_shared_env_cfg.py>`
 .. |shared-symmetry-link| replace:: :isaaclab-source:`IsaacContrib-Factory-Shared-Symmetry-Franka <source/isaaclab_tasks/isaaclab_tasks/contrib/nist/factory_shared_env_cfg.py>`
 .. |shared-decision-link| replace:: :isaaclab-source:`IsaacContrib-Factory-Shared-Decision-Franka <source/isaaclab_tasks/isaaclab_tasks/contrib/nist/factory_shared_env_cfg.py>`
@@ -1716,6 +1722,14 @@ including disabling runtime perturbations used for training.
       - **rsl_rl** (PPO)
       - | **renderer=** ``isaacsim_rtx``, ``newton_renderer``, ``ovrtx``
           | **presets=** ``all_arm``
+    * - IsaacContrib-Factory-State-Beta-Franka
+      - Manager Based
+      - **rsl_rl** (PPO)
+      - **presets=** ``all_arm``
+    * - IsaacContrib-Factory-State-Heteroscedastic-Franka
+      - Manager Based
+      - **rsl_rl** (PPO)
+      - **presets=** ``all_arm``
     * - IsaacContrib-Factory-Variant-Depth-FourCamera-Reach-Franka
       - Manager Based
       - **rsl_rl** (DISTILLATION)

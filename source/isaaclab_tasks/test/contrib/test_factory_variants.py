@@ -2617,3 +2617,104 @@ def test_factory_four_asset_banks_use_one_file_per_rank(tmp_path) -> None:
     configure_factory_shared_bank(cfg, rank=7)
     assert cfg.events.reset_strategies.params["reset_bank_path"] == str(source)
     assert cfg.events.reset_strategies.params["state_table_size"] == 65520
+
+
+@pytest.mark.parametrize("recipe", ["Beta", "Heteroscedastic"])
+def test_factory_state_recipes_preserve_historical_control_and_bank_contracts(recipe: str, tmp_path) -> None:
+    """State recipes have no visual inputs and keep their distinct bank and nut-success contracts."""
+    import hashlib
+    import json
+
+    from isaaclab_tasks.contrib.nist.factory_shared_env import configure_factory_shared_bank
+    from isaaclab_tasks.contrib.nist.factory_shared_env_cfg import FACTORY_SHARED_RESET_PHASES
+    from isaaclab_tasks.utils import load_cfg_from_registry, resolve_presets
+
+    task = f"IsaacContrib-Factory-State-{recipe}-Franka"
+    cfg = resolve_presets(load_cfg_from_registry(task, "env_cfg_entry_point"))
+    cfg.validate()
+    agent = resolve_presets(load_cfg_from_registry(task, "rsl_rl_cfg_entry_point"))
+    assert cfg.scene.wrist_camera_1 is None and cfg.scene.wrist_camera_2 is None
+    assert set(vars(cfg.observations)) == {"policy", "perception"}
+    assert list(vars(cfg.observations.policy))[-2:] == ["joint_velocity_ratio", "gripper_controller"]
+    assert cfg.observations.perception.scene_point_cloud.params["held_num_points"] == 256
+    reset = cfg.events.reset_strategies.params
+    assert tuple(reset["reset_term"].params["terms"]["reset_strategies"].params["terms"]) == FACTORY_SHARED_RESET_PHASES
+    assert len(cfg.events.assembly_variants.params["variant_names"]) == 20
+    assert reset["uniform_cell_mix"] == 0.2
+    assert cfg.actions.gripper_action.control_hz == 1.0
+    assert cfg.rewards.gripper_switch.weight == -4.0e-4
+    expected_target = None if recipe == "Beta" else "legacy_depth"
+    assert cfg.terminations.progress_context.params["nut_seating_target"] == expected_target
+    assert agent.obs_groups == {"actor": ["policy", "perception"], "critic": ["policy", "perception"]}
+    assert agent.algorithm.class_name == "PPO"
+    assert agent.algorithm.num_mini_batches == 4 and agent.algorithm.num_learning_epochs == 5
+    assert agent.max_iterations == 50000 and agent.seed == 42 and agent.num_steps_per_env == 32
+    assert agent.actor.distribution_cfg.class_name.endswith(f":FactoryDecision{recipe}Distribution")
+    assert cfg.reset_bank_ranks_per_file == 1
+    cfg.reset_bank_root = str(tmp_path)
+    directory = tmp_path / "rank_07"
+    directory.mkdir()
+    bank_name = "train_bank.pt" if recipe == "Beta" else "flip_train_bank.pt"
+    manifest_name = "manifest.json" if recipe == "Beta" else "flip_manifest.json"
+    source = directory / bank_name
+    source.write_bytes(b"rank-specific reset states")
+    (directory / manifest_name).write_text(
+        json.dumps({"train": {"count": 28, "sha256": hashlib.sha256(source.read_bytes()).hexdigest()}})
+    )
+    configure_factory_shared_bank(cfg, rank=7)
+    assert reset["reset_bank_path"] == str(source) and reset["state_table_size"] == 28
+
+
+@pytest.mark.parametrize("recipe", ["Beta", "Heteroscedastic"])
+def test_factory_state_decision_actor_ppo_and_export(recipe: str) -> None:
+    """State-only PPO refreshes raw controller masks through normalization, shuffling and export."""
+    from rsl_rl.algorithms import PPO
+
+    from isaaclab_tasks.contrib.nist.mdp.decision_control import FACTORY_DECISION_ACTION_CAPS
+    from isaaclab_tasks.utils import load_cfg_from_registry, resolve_presets
+
+    cfg = resolve_presets(
+        load_cfg_from_registry(f"IsaacContrib-Factory-State-{recipe}-Franka", "rsl_rl_cfg_entry_point")
+    )
+    obs = TensorDict({"policy": torch.randn(4, 159), "perception": torch.randn(4, 2304)}, batch_size=[4])
+    obs["policy"][:, -2:] = torch.tensor([[0.0, 0.0], [1.0, 0.5], [1.0, 0.0], [0.0, 1.0]])
+    for model in (cfg.actor, cfg.critic):
+        model.hidden_dim = 16
+        model.num_blocks = 1
+        model.encoder_cfg = {"perception": SimBaModelCfg.MLPEncoderCfg(hidden_dims=[8], output_dim=8, activation="elu")}
+    cfg.num_steps_per_env = 2
+    cfg.algorithm.num_learning_epochs = 1
+    cfg.algorithm.num_mini_batches = 2
+    config = cfg.to_dict()
+    config["multi_gpu"] = None
+    algorithm = PPO.construct_algorithm(obs, SimpleNamespace(num_envs=4, num_actions=8), config, "cpu")
+    actor = algorithm.actor
+    actor(obs, stochastic_output=True)
+    torch.testing.assert_close(actor.output_std[:, :7], torch.ones(4, 7))
+    with torch.no_grad():
+        projection = next(child for child in reversed(list(actor.mlp.modules())) if isinstance(child, torch.nn.Linear))
+        projection.bias[:7].fill_(100.0)
+        projection.bias[14] = -0.7
+    actor.eval()
+    caps = torch.tensor(FACTORY_DECISION_ACTION_CAPS)
+    expected = actor(obs).clamp(-caps, caps)
+    assert expected[1, 7] == 1.0 and expected[3, 7] == -1.0
+    for exported in (torch.jit.script(actor.as_jit()), actor.as_onnx()):
+        torch.testing.assert_close(exported(obs["policy"], obs["perception"]), expected)
+    shuffled = obs[torch.tensor([3, 0, 2, 1])]
+    actions = actor(shuffled, stochastic_output=True)
+    parameters = tuple(value.detach().clone() for value in actor.output_distribution_params)
+    torch.testing.assert_close(actions[[0, 3], 7], torch.tensor([-1.0, 1.0]))
+    torch.testing.assert_close(parameters[-2].bool(), shuffled["policy"][:, -1:] <= 0.0)
+    previous_log_prob = actor.get_output_log_prob(actions).detach()
+    actor(shuffled, stochastic_output=True)
+    torch.testing.assert_close(actor.get_output_log_prob(actions), previous_log_prob)
+    torch.testing.assert_close(actor.get_kl_divergence(parameters, actor.output_distribution_params), torch.zeros(4))
+    # Return to moderate actions before checking finite PPO updates.
+    with torch.no_grad():
+        projection.bias[:7].zero_()
+        for _ in range(2):
+            algorithm.act(obs)
+            algorithm.process_env_step(obs, torch.arange(4, dtype=torch.float32), torch.zeros(4), {})
+        algorithm.compute_returns(obs)
+    assert all(np.isfinite(value) for value in algorithm.update().values())

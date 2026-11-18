@@ -18,6 +18,7 @@ from torch import nn
 from torch.distributions import Beta, Normal, kl_divergence
 
 from ...mdp.decision_control import FACTORY_DECISION_ACTION_CAPS
+from .models import SimBaModel
 from .shared_decoder_models import SharedDecoderActor
 
 
@@ -233,6 +234,28 @@ class FactoryDecisionBetaDistribution(Distribution):
             projection.bias[7:14].copy_(bias)
 
 
+class FactoryStateDecisionActor(SimBaModel):
+    """State-only SimBa actor with controller state in the last two policy features."""
+
+    def get_latent(
+        self, obs: TensorDict, masks: torch.Tensor | None = None, hidden_state: HiddenState = None
+    ) -> torch.Tensor:
+        """Refresh the decision mask from raw state before observation normalization."""
+        controller = obs["policy"][..., -2:]
+        if masks is not None:
+            controller = unpad_trajectories(controller, masks)
+        self.distribution.set_controller_state(controller[..., 1:] <= 0.0, 2.0 * controller[..., :1] - 1.0)
+        return super().get_latent(obs, masks, hidden_state)
+
+    def as_jit(self) -> nn.Module:
+        """Export state/geometry inference with command caps and gripper holding."""
+        return _FactoryStateDecisionExport(self)
+
+    def as_onnx(self, verbose: bool = False) -> nn.Module:
+        """Return the same inference wrapper with ONNX input metadata."""
+        return _FactoryStateDecisionExport(self, verbose)
+
+
 class FactoryDecisionActor(SharedDecoderActor):
     """Shared decoder whose last two proprioception values describe the gripper controller."""
 
@@ -299,6 +322,36 @@ class _FactoryDecisionExport(nn.Module):
     @property
     def input_names(self) -> list[str]:
         return ["proprio"] + self.image_groups
+
+    @property
+    def output_names(self) -> list[str]:
+        return ["actions"]
+
+
+class _FactoryStateDecisionExport(nn.Module):
+    def __init__(self, model: FactoryStateDecisionActor, verbose: bool = False) -> None:
+        super().__init__()
+        self.desired = SimBaModel.as_jit(model)
+        self.register_buffer("caps", torch.tensor(FACTORY_DECISION_ACTION_CAPS))
+        self.state_dim = model.obs_dim
+        self.geometry_shape = model.encoder_input_shapes["perception"]
+        self.verbose = verbose
+
+    def forward(self, state: torch.Tensor, geometry: torch.Tensor) -> torch.Tensor:
+        actions = self.desired(state, geometry).clamp(-self.caps, self.caps)
+        gripper = torch.where(state[..., -1:] <= 0.0, actions[..., 7:], 2.0 * state[..., -2:-1] - 1.0)
+        return torch.cat((actions[..., :7], gripper), dim=-1)
+
+    @torch.jit.export
+    def reset(self) -> None:
+        self.desired.reset()
+
+    def get_dummy_inputs(self) -> tuple[torch.Tensor, torch.Tensor]:
+        return torch.zeros(1, self.state_dim), torch.zeros(1, *self.geometry_shape)
+
+    @property
+    def input_names(self) -> list[str]:
+        return ["obs", "perception"]
 
     @property
     def output_names(self) -> list[str]:

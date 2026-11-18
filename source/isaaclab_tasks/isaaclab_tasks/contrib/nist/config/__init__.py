@@ -320,3 +320,16 @@ gym.register(
         "agent_preset_compatibility": {"rsl_rl_cfg_entry_point": ("early_handoff", "supervision_floor")},
     },
 )
+
+
+for _suffix in ("Beta", "Heteroscedastic"):
+    gym.register(
+        id=f"IsaacContrib-Factory-State-{_suffix}-Franka",
+        entry_point="isaaclab_tasks.contrib.nist.factory_shared_env:FactorySharedEnv",
+        disable_env_checker=True,
+        kwargs={
+            "env_cfg_entry_point": f"isaaclab_tasks.contrib.nist.factory_state_env_cfg:FactoryState{_suffix}EnvCfg",
+            "rsl_rl_cfg_entry_point": f"{agents.__name__}.rsl_rl_state_decision_cfg:FactoryState{_suffix}PPORunnerCfg",
+            "default_agent": "rsl_rl",
+        },
+    )
