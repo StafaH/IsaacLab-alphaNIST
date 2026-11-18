@@ -351,6 +351,8 @@ VARIANT_ACCUMULATOR_RESET = EventTerm(
             strategies=[BetaSamplingStrategyCfg(target=0.66, kappa=1.0, weight=1.0)],
             eps=1e-4,
         ),
+        # Append screened rod/peg endpoint copies after collecting this many source states.
+        "augment_endpoints": False,
         "reset_term": SCENE_RESET,
         "report": True,
     },

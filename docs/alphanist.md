@@ -1,3 +1,7 @@
+---
+orphan: true
+---
+
 # Foveated AlphaNIST research
 
 This repository is the primary AlphaNIST research workspace. IsaacEye's reusable sensors,
@@ -6,6 +10,8 @@ configs, policies and learning algorithms live in
 `source/isaaclab_tasks/isaaclab_tasks/contrib/nist`. Newton and MuJoCo Warp remain
 separate dependencies. The `alphanist` extra installs IsaacEye from that repository's
 standalone `source/isaaceye` package, without installing the unrelated Dex task stack.
+
+For optional rod/peg reset coverage, see [reset-bank endpoint augmentation](nist_reset_augmentation.md).
 
 ## Install
 
