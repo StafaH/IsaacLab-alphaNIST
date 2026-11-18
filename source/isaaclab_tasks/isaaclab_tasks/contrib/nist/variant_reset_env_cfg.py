@@ -353,6 +353,8 @@ VARIANT_ACCUMULATOR_RESET = EventTerm(
         ),
         # Append screened rod/peg endpoint copies after collecting this many source states.
         "augment_endpoints": False,
+        # Independently propose per-size nut-face flips, using the same acceptance filters.
+        "augment_nut_faces": False,
         "reset_term": SCENE_RESET,
         "report": True,
     },

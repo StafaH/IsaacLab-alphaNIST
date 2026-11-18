@@ -11,7 +11,7 @@ configs, policies and learning algorithms live in
 separate dependencies. The `alphanist` extra installs IsaacEye from that repository's
 standalone `source/isaaceye` package, without installing the unrelated Dex task stack.
 
-For optional rod/peg reset coverage, see [reset-bank endpoint augmentation](nist_reset_augmentation.md).
+For optional rod/peg and nut reset coverage, see [reset-bank symmetry augmentation](nist_reset_augmentation.md).
 
 ## Install
 

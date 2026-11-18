@@ -2,12 +2,13 @@
 orphan: true
 ---
 
-# NIST reset-bank endpoint augmentation
+# NIST reset-bank symmetry augmentation
 
 Factory variant tasks can augment a newly generated bank with opposite-end rod
 and peg states. Set `env.events.reset_strategies.params.augment_endpoints=true`.
-The default is false. Historical bank files, manifests and loading infrastructure
-are not required.
+The default is false. Nut-face augmentation is independently selectable with
+`env.events.reset_strategies.params.augment_nut_faces=true`, also false by default.
+Historical bank files, manifests and loading infrastructure are not required.
 
 For training in which either insertion end should succeed, also select the
 existing equivalent-end success criterion:
@@ -64,4 +65,68 @@ This is state-distribution augmentation, distinct from recognizing equivalent
 poses in the success definition or making policy observations symmetry invariant.
 Compare augmentation on/off with identical success, control and sampling
 settings, and evaluate each endpoint separately before claiming a training
-benefit. Nut-face augmentation is not included.
+benefit.
+
+## Nut-face augmentation
+
+Enable `env.events.reset_strategies.params.augment_nut_faces=true` to propose
+one face-flipped copy of each accepted M4, M8, M12 and M16 nut source state.
+It can be enabled alone or together with `augment_endpoints=true`; rods/pegs
+and nuts are disjoint groups, so each eligible source gets at most one copy.
+
+The per-size transforms match the reference experiment. Each rotates 180 degrees
+about a transverse axis through the authored center, with the local phase
+convention `Rz(phi) Rx(pi)`:
+
+| Nut | Center z [mm] | Phase phi [degrees] |
+| --- | --- | --- |
+| M4 | 6.4135 | 120 |
+| M8 | 12.590 | 300 |
+| M12 | 17.9995 | 120 |
+| M16 | 19.156 | 60 |
+
+These are approximate symmetries of the threaded collision geometry. The common
+screening path applies the existing collision/bounds checks to each live
+candidate before appending it. It preserves the nominal center and stored world
+COM velocity values, retains the source labels, and restores the live source
+pose after screening. Nominal center preservation does not imply identical mesh,
+COM position or inertia under a face flip.
+
+This flag changes only the reset distribution. Use a compatible face-independent
+nut-seating definition when either face should succeed. The state PPO task's
+`presets=face_independent_nuts` option supplies the reference legacy-depth
+criterion. For that task, combine the options as follows:
+
+```bash
+uv run isaaclab train --rl_library rsl_rl \
+  --task IsaacContrib-Factory-State-Heteroscedastic-Franka \
+  --num_envs 4096 --logger tensorboard presets=face_independent_nuts \
+  env.events.reset_strategies.params.augment_nut_faces=true \
+  env.events.reset_strategies.params.augment_endpoints=true
+```
+
+The same source-bank capacity, per-slot history and screening-cost rules apply
+to both flags. Copies are generated and screened during initial bank collection,
+then sampled at episode resets. There is no fresh flip applied at each policy
+step, and no guaranteed 50/50 face split under adaptive sampling. Geometric
+acceptance does not establish stable thread engagement or a training benefit.
+
+## Endpoint selection during progress evaluation
+
+Reset augmentation physically constructs additional starting states. The
+opposite-end selection in `SymmetricVariantProgress` is a separate calculation
+performed whenever the progress term is evaluated, normally once per policy
+step after physics and before the success reward is computed.
+
+The term expresses the part's local +z axis in the assembled target frame. If
+its z component is negative, it evaluates the opposite endpoint and reverses
+the alignment orientation for that comparison. It selects by axis direction,
+not by choosing the tip nearest the hole. A subsequent evaluation can select
+the other end as the part turns; no endpoint is permanently selected at reset.
+
+For a 50 mm rod flipped upside down, its authored root can be 50 mm above the
+target while the opposite end is at the insertion target. The progress term
+measures from that opposite end so the authored root location does not prevent
+success. It changes only the measurement frame and shared progress flags; it
+does not rotate or teleport the rod, change policy observations, or command the
+robot to insert a particular end.
