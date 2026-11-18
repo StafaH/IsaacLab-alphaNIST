@@ -241,6 +241,13 @@ for the lift-cube environment:
     | |reach-franka|          | |reach-franka-precise-link|  | Reach a tool pose within 2.5 mm / 1 degree and settle for 0.2 s             | **physics=** ``isaacsim_physx``,        |
     |                         |                              |                                                                             | ``newton_mjwarp``                       |
     +-------------------------+------------------------------+-----------------------------------------------------------------------------+-----------------------------------------+
+    | |reach-franka|          | |reach-nist-link|            | Reach with NIST dynamics, held relative commands and state-only history     | **physics=** ``isaacsim_physx``,        |
+    |                         |                              |                                                                             | ``newton_mjwarp``                       |
+    |                         |                              |                                                                             | **presets=** ``history``, ``minimal``,  |
+    |                         |                              |                                                                             | ``nist_scale``, ``previous_action``,    |
+    |                         |                              |                                                                             | ``privileged_critic``,                  |
+    |                         |                              |                                                                             | ``reference_scale``                     |
+    +-------------------------+------------------------------+-----------------------------------------------------------------------------+-----------------------------------------+
     | |reach-ur10|            | |reach-ur10-link|            | Move the end-effector to a sampled target pose with the UR10 robot          | **physics=** ``isaacsim_physx``,        |
     |                         |                              |                                                                             | ``newton_mjwarp``, ``ovphysx``          |
     +-------------------------+------------------------------+-----------------------------------------------------------------------------+-----------------------------------------+
@@ -508,6 +515,57 @@ The original ``Isaac-Reach-Franka`` task retains its existing behavior.
 .. |cabi_openarm_uni| image:: ../_static/tasks/manipulation/openarm_uni_open_drawer.jpg
 .. |g1_assemble_trocar| image:: ../_static/tasks/manipulation/g1_assemble_trocar.jpg
 
+NIST deployment reaching
+~~~~~~~~~~~~~~~~~~~~~~~~
+
+``IsaacContrib-Reach-Franka-NIST`` reuses NIST's Franka asset, arm gains, armature,
+limits, and gravity handling. The arm receives bounded relative joint increments
+at 25 Hz, with one absolute target held through the substeps. The gripper stays
+open. The NIST grasp TCP includes the 107 mm translation and 180-degree Y rotation.
+
+The default actor input has 79 values: five newest-first arm-position samples,
+five previous seven-action samples, and one target position plus rotation-6D pose
+in the robot base frame. Rotation-6D concatenates the first two rotation-matrix
+rows. Reset repeats the initial joint sample and zeros the action history.
+``presets=minimal`` and ``presets=previous_action`` select 16 and 23 inputs.
+``presets=reference_scale`` selects 0.02 rad per unit action on all seven joints;
+the default NIST scale uses 0.2 rad on joint 7 and 0.02 rad elsewhere.
+
+Here previous actions are normalized commands after clipping to [-1, 1] and
+before joint scaling, matching simulation and deployment preprocessing.
+``presets=privileged_critic`` adds pose errors and TCP speeds to a 91-value
+training-only critic group while keeping the actor at 79 inputs. Control metrics
+include normalized clipping, joint-limit clipping, and per-joint applied increments.
+
+The default policy is a normalized ``[256, 128, 64]`` ELU MLP with heteroscedastic
+Gaussian outputs. Agent presets include ``mlp_gaussian``, ``mlp_beta``,
+``simba_hetero`` and ``simba_beta``. TensorBoard/W&B record continuous and terminal
+Euclidean position and geodesic rotation errors; terminal values are captured
+before reset. W&B also receives terminal-error histograms. Default success requires
+position error below 2.5 mm, orientation error below 1 degree, linear speed below
+0.02 m/s, and angular speed below 0.1 rad/s continuously for 0.2 s. Training continues
+until timeout so settling can improve after first success. The NIST-matched task
+allows 20 s per episode because its bounded relative commands move more slowly
+than the original absolute-position Reach actions. Earlier 12 s runs remain separate
+baselines.
+To reproduce the former 5 mm / 2 degree criterion, set
+``env.commands.ee_pose.position_success_threshold=0.005`` and
+``env.commands.ee_pose.orientation_success_threshold=0.03490658503988659`` [rad].
+
+Newton uses an 800 Hz free-space MuJoCo solver with internal contacts, rather than
+the assembly scene's SDF collision pipeline and large contact buffers. The robot
+configuration matches NIST; this reaching scene does not qualify insertion contacts.
+
+.. code:: bash
+
+   uv run isaaclab train --rl_library rsl_rl --task IsaacContrib-Reach-Franka-NIST \
+       physics=newton_mjwarp --num_envs 1024 --logger wandb \
+       --log_project_name franka_dyn_Nov_12
+
+   uv run isaaclab train --rl_library rsl_rl --task IsaacContrib-Reach-Franka-NIST \
+       physics=newton_mjwarp presets=reference_scale agent.algorithm.desired_kl=0.02
+
+.. |reach-nist-link| replace:: :isaaclab-source:`IsaacContrib-Reach-Franka-NIST <source/isaaclab_tasks/isaaclab_tasks/contrib/nist/reach_env_cfg.py>`
 .. |reach-franka-precise-link| replace:: :isaaclab-source:`Isaac-Reach-Franka-Precise <source/isaaclab_tasks/isaaclab_tasks/core/reach/config/franka/franka_reach_precise_env_cfg.py>`
 .. |reach-franka-link| replace:: :isaaclab-source:`Isaac-Reach-Franka <source/isaaclab_tasks/isaaclab_tasks/core/reach/config/franka/franka_reach_env_cfg.py>`
 .. |reach-ur10-link| replace:: :isaaclab-source:`Isaac-Reach-UR10 <source/isaaclab_tasks/isaaclab_tasks/core/reach/config/ur_10/joint_pos_env_cfg.py>`
@@ -1811,6 +1869,11 @@ including disabling runtime perturbations used for training.
       - Manager Based
       -
       - **physics=** ``isaacsim_physx``, ``newton_mjwarp``
+    * - IsaacContrib-Reach-Franka-NIST
+      - Manager Based
+      - **rsl_rl** (PPO)
+      - | **physics=** ``isaacsim_physx``, ``newton_mjwarp``
+          | **presets=** ``history``, ``minimal``, ``nist_scale``, ``previous_action``, ``privileged_critic``, ``reference_scale``
     * - IsaacContrib-Reach-OpenArm
       - Manager Based
       - **rl_games** (PPO), **rsl_rl** (PPO), **skrl** (PPO)

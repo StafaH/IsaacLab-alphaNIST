@@ -282,3 +282,15 @@ for _suffix, _mixed_runner in (
     gym.spec(f"IsaacContrib-Factory-Variant-Depth-{_suffix}-Franka").kwargs[
         "rsl_rl_mixed_distillation_cfg_entry_point"
     ] = f"isaaclab_tasks.contrib.nist.factory_depth_experiments_cfg:{_mixed_runner}"
+
+
+gym.register(
+    id="IsaacContrib-Reach-Franka-NIST",
+    entry_point="isaaclab.envs:ManagerBasedRLEnv",
+    disable_env_checker=True,
+    kwargs={
+        "env_cfg_entry_point": "isaaclab_tasks.contrib.nist.reach_env_cfg:NistReachEnvCfg",
+        "rsl_rl_cfg_entry_point": "isaaclab_tasks.contrib.nist.config.agents.rsl_rl_reach_cfg:NistReachPPORunnerCfg",
+        "default_agent": "rsl_rl",
+    },
+)
