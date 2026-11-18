@@ -1,0 +1,33 @@
+{
+  "repositories": {
+    "Newton": {
+      "url": "git@github.com:ooctipus/Newton-alphaNIST.git",
+      "branch": "main",
+      "commit": "eb75a463e50a8cedfe03f14269e2930acfdc5872"
+    },
+    "mujoco_warp": {
+      "url": "git@github.com:ooctipus/Mujoco-warp-alphaNIST.git",
+      "branch": "main",
+      "commit": "9ed5b8b9c290ad19fcd571255bd97b684e5426e7"
+    },
+    "fovi-dex": {
+      "url": "ssh://git@gitlab-master.nvidia.com:12051/isaac-foveated-perception/fovi-dex.git",
+      "branch": "codex/alphanist-sensor-camera",
+      "commit": "41f6b16040ad08ad42c723d9d642db5e5fa530f9"
+    },
+    "rsl_rl": {
+      "url": "https://github.com/ooctipus/rsl_rl.git",
+      "branch": "ooctipus/distributed-normalization",
+      "commit": "b5eccc684bd85727b2f8889e8ecb9f7b1966b6d6"
+    }
+  },
+  "runtime_bundle": {
+    "url": "swift://pdx.s8k.io/AUTH_team-osmo/datasets/fovi-alpha-nist/bundles/f01fd23e0dcea6080052814d52a7e36736cb897e0baf152c56da17541ddb8848/bundle/",
+    "manifest_sha256": "15d23f12ea1f87e0e9a1d58a5d319690415179e91c71a93033607cc025fc7e51"
+  },
+  "research_source": "IsaacLab-alphaNIST (the current clean checkout is archived at bundle creation)",
+  "asset_roots": [
+    "https/omniverse-content-staging.s3-us-west-2.amazonaws.com/Assets/Isaac/6.1",
+    "https/omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/6.2"
+  ]
+}

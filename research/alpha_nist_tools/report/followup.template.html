@@ -1,0 +1,19 @@
+<section id="@@ID@@" class="training-followup">
+<h2>@@DATE@@ — grasp-gated BC and PPO</h2>
+<div class="callout"><strong>Training follow-up.</strong> Earlier sections and checkpoint videos remain historical snapshots. The run identities and continuation details below describe this acquisition.</div>
+<p>@@DESCRIPTION@@</p>
+@@PROGRESS@@
+<div class="panel scroll"><table><thead><tr><th>Measurement at capture</th><th>BC / DAgger</th><th>PPO</th></tr></thead><tbody>@@ROWS@@</tbody></table></div>
+<p class="small">Completed updates equal the zero-based logged iteration plus one. Environment steps count control transitions across all GPUs, excluding initialization and reset-bank generation. Per-run capture cutoffs and history coverage are recorded in the linked evidence. These runs have different experience budgets, reset distributions and logging windows; update numbers alone are not comparable.</p>
+<div class="panel"><figure><img src="@@CHART@@" alt="BC and PPO training reward against environment steps and elapsed training time, gaze switching and separate optimizer losses"><figcaption>Faint lines: captured training history. Bold lines: medians within equally spaced horizontal-axis bins, up to 160 bins per curve. Loss panels have separate scales and objectives. Elapsed time begins at each run's first logged update; it excludes setup.</figcaption></figure></div>
+@@GAZE_CHART@@
+<p>@@OBSERVATIONS@@</p>
+<h3>Adaptive reset curriculum</h3>
+<p>These heatmaps describe the training curriculum on the logging rank, not held-out evaluation. Each run has its own reset bank and adaptive sampling. Empty cells do not establish failure, and easy assembled starts can inflate aggregate success. Inspect gear-mesh columns together with reset probabilities before interpreting progress. @@PLAYBACK_NOTE@@</p>
+@@HEATMAPS@@
+@@PLAYBACK@@
+<details><summary>Frozen evidence and repeatable refresh</summary>
+<p><a href="@@CAPTURE@@">Complete bounded W&amp;B histories and configs</a> · <a href="@@RESULTS@@">Derived results and coverage</a> · <a href="@@MANIFEST@@">Run selection</a> · <a href="@@SCRIPT@@">Refresh script</a> · <a href="@@README@@">Refresh instructions</a></p>
+<p>Each refresh creates a timestamped capture and an immutable article revision. Previous prose, media, and revisions are retained. The report date remains 26 October; this section carries its own acquisition date.</p>
+</details>
+</section>

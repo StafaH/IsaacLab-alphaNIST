@@ -1,0 +1,72 @@
+<section id="browser-replay">
+<h2>__CAPTURE_DATE__ — standalone PPO replay</h2>
+<p><strong>__EPISODES__ episodes from PPO checkpoint __ITERATION__.</strong>
+Choose the task, reset type, and trial index independently. Each cell contains three distinct
+accepted starts from the original frozen reset bank, selected before observing outcomes.
+All twenty tasks and six reset categories are included; table-pick (<code>start_pick</code>) is excluded.</p>
+<p><a href="replay-index.html?task=gear_mesh_medium&amp;reset=start_grasped&amp;idx=0" target="_blank" rel="noopener">Open the interactive viewer in a full tab</a> ·
+<a href="historical-media.html">Earlier report and original videos</a></p>
+<iframe title="Interactive Alpha NIST PPO episode replay" loading="lazy"
+src="replay-index.html?task=gear_mesh_medium&amp;reset=start_grasped&amp;idx=0"
+style="width:100%;height:1000px;border:1px solid #46576d;border-radius:12px;background:#101720"></iframe>
+<p>The scene view can be orbited, panned, and zoomed independently. The observation view uses
+the recorded optical center, executed gaze orientation, exact training ray lookup, and lens mask.
+The browser renders a <strong>2K source by default</strong> (2048 × 2048 per cubemap face),
+then warps it to the recorded <strong>128 × 128</strong> retina. The 1K and 4K options remain available.
+This is simplified WebGL rasterization: lighting and edge filtering differ from the Warp images consumed during training.</p>
+<p>The actor controls both robot actions and camera gaze; the grasp-gated oracle supplies the learned
+gaze objective during training, not hard-coded tracking during playback. Each rollout begins with a cleared
+GRU and zero gaze offset and uses deterministic action means. Evaluation continues for <strong>14 s / 350 control steps</strong>
+without resetting on success, joint overspeed, out-of-bounds position, or excessive assembly contact. Invalid solver state
+still forces a hard stop; its invalid frame is not exported. Saved states are spaced by 0.04 s.
+The viewer marks the first training termination, retains all simultaneous causes and measurements, and offers
+<strong>Stop at training termination</strong>. Continuing does not reset the policy's recurrent state.
+After excessive contact, playback is labeled because subsequent motion may include penetration.</p>
+<h3>Paired comparison: normal resets versus timeout-only evaluation</h3>
+<p>Each column uses the same checkpoint and the same selected starts. “Normal resets” scores success at the first
+training termination; “ever success” allows recovery until timeout. “Sustained” requires consecutive successful
+samples spanning at least 1 s; the endpoint column requires success at 14 s. These are per-initial-state success rates,
+not successes per wall-clock second with repeated resets. The original success predicate uses XY &lt;2.5 mm,
+signed Z &lt;1 mm, and summed roll/pitch error &lt;0.025 rad; it ignores yaw and has no lower Z bound.</p>
+<div class="panel scroll">__RESET_COMPARISON__</div>
+<p><strong>__RECOVERY_NOTE__</strong></p>
+<p>__TERMINATION_NOTE__</p>
+<details><summary>Training reset criteria retained as playback annotations</summary>
+<ul>
+<li>Timeout: 350 control steps, or 14 s.</li>
+<li>Assembly success: XY distance below 2.5 mm, signed Z below 1 mm, and summed absolute roll/pitch error below 0.025 rad. No dwell requirement; yaw is ignored.</li>
+<li>Joint overspeed (<code>abnormal</code>): any arm joint exceeds its soft speed limit, 2.175 rad/s for joints 1–4 or 2.61 rad/s for joints 5–7.</li>
+<li>Assembly contact: largest filtered held-piece / fixed-piece contact force exceeds 50 N. This excludes the gripper's holding force.</li>
+<li>Out of bounds: held-piece root leaves environment-local X [0, 1] m, Y [−0.675, 0.675] m, or Z [−0.05, 1] m.</li>
+<li>Invalid solver state: nonfinite persistent MuJoCo solver values. This remains a hard stop during extended evaluation.</li>
+</ul>
+<p>All simultaneous reasons are retained. Progress and grasp-fixation terms update bookkeeping and do not independently reset an episode. Training settings are unchanged.</p>
+</details>
+<p><a href="replay-reset-comparison.json">Download all metrics, including per-task results, success before excessive contact,
+simultaneous failure flags, and solver hard stops</a>. Easy starts can already be assembled; the initially-unassembled row
+makes their contribution explicit. Success after excessive contact uses the same geometric predicate and should be
+interpreted alongside the playback warning.</p>
+<div class="callout"><strong>First training outcomes: __OUTCOMES__.</strong> These are fixed-start demonstrations, not a balanced estimate
+of the training curriculum's success rate. Easy assembly-path starts are included, and failures are retained.
+The grid reports <strong>normal / timeout-ever / sustained</strong> success counts, each out of three starts; links open that cell at trial idx 0.</div>
+<details><summary>All tasks and reset outcomes</summary><div class="panel scroll">__OUTCOME_TABLE__</div></details>
+<p><strong>Storage:</strong> __EPISODE_MB__ MB for all episode scripts (__FRAMES__ saved states);
+__TOTAL_MB__ MB for the complete standalone viewer, including shared geometry, ray lookup, and code.
+Increasing the browser source resolution adds no episode data. The earlier paired checkpoint-4000 capture
+used about 13 times less incremental storage than its report videos; no videos were generated for this expanded grid,
+so that ratio is not a new measurement for these episodes.</p>
+<details><summary>Capture evidence and repeatable refresh</summary>
+<p>Run <code>__RUN_ID__</code>; acquired __CAPTURE_UTC__.
+Checkpoint SHA-256: <code class="path">__CHECKPOINT_SHA__</code>.</p>
+<p><a href="replay-evaluation.json">Episode outcomes and initial states</a> ·
+<a href="replay-traces.json.gz">Compressed per-step diagnostics</a> ·
+<a href="replay-storage.json">Storage measurements</a> ·
+<a href="replay-audit.json">Grid and packet audit</a> ·
+<a href="replay-validation.json">Offline browser checks</a> ·
+<a href="replay-reset-bank.pt">Exact reset bank</a> ·
+<a href="replay-record_ppo_snapshot.py">Capture script</a> ·
+<a href="replay-REFRESH.txt">Refresh instructions</a></p>
+<p>Refreshing captures new episodes and creates an immutable report revision. It does not update the older
+training curves or relabel historical BC/PPO outcomes. Physics determinism is not guaranteed.</p>
+</details>
+</section>
