@@ -1,0 +1,35 @@
+# Copyright (c) 2022-2026, The Isaac Lab Project Developers (https://github.com/isaac-sim/IsaacLab/blob/main/CONTRIBUTORS.md).
+# All rights reserved.
+#
+# SPDX-License-Identifier: BSD-3-Clause
+
+[build-system]
+requires = ["setuptools>=70.0,<82.0.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "alpha-nist-research"
+version = "0.1.0"
+description = "AlphaNIST experiment, cluster, and playback tooling."
+readme = "README.md"
+license = {text = "BSD-3-Clause"}
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "viser==1.0.30",
+    "PyYAML",
+    "wandb",
+    "matplotlib",
+    "numpy<2.5",
+    "Pillow",
+    "psutil",
+    "nvidia-ml-py",
+    "beautifulsoup4",
+]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["alpha_nist_tools", "alpha_nist_tools.*"]
+
+[tool.setuptools.package-data]
+alpha_nist_tools = ["browser_replay_assets/*", "revisions.json"]
+"alpha_nist_tools.report" = ["*.json", "*.html", "*.txt"]
