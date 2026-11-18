@@ -19,6 +19,7 @@ from isaaclab_tasks.contrib.nist.utils import SamplerCfg, UniformSamplingStrateg
 from isaaclab_tasks.utils import PresetCfg, preset
 
 from . import mdp
+from .config.franka_factory_cfg import RobotActionsCfg
 from .factory_presets import (
     EndEffectorBodyCfg,
     FactoryAssemblyProfileCfg,
@@ -26,7 +27,6 @@ from .factory_presets import (
     GripperGraspOffsetCfg,
     HeldAssetAlignOffsetCfg,
     JointEffortNamesCfg,
-    RobotActionsCfg,
 )
 from .factory_scenes_cfg import FactorySceneCfg
 from .reset_env_cfg import ACCUMULATOR_RESET

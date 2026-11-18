@@ -1080,8 +1080,13 @@ def test_training_composition_keeps_state_and_backend_independent_of_vision():
     import isaaclab_newton
 
     import isaaclab_tasks.contrib.nist as nist
+    from isaaclab_tasks.contrib.nist import factory_presets
+    from isaaclab_tasks.contrib.nist.config import franka_factory_cfg
 
     task_root = Path(nist.__file__).parent
+    assert franka_factory_cfg.RobotActionsCfg.__module__ == franka_factory_cfg.__name__
+    assert not hasattr(factory_presets, "RobotActionsCfg")
+    assert not hasattr(franka_factory_cfg, "FrankaRateLimitedActionsCfg")
     assert not (task_root / "foveated").exists()
     renderer_root = Path(isaaclab_newton.__file__).parent / "renderers"
     assert not (renderer_root / "newton_variant_warp_renderer.py").exists()

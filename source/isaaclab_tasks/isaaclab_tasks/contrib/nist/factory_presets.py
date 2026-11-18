@@ -54,20 +54,6 @@ class RobotArticulationCfg(PresetCfg):
 
 
 @configclass
-class RobotActionsCfg(PresetCfg):
-    """Action term group bound to the active robot.
-
-    Each robot preset assigns an :func:`isaaclab.utils.configclass`-decorated
-    actions cfg (typically with ``arm_action`` and ``gripper_action`` fields)
-    to a class attribute named after the robot.
-    """
-
-    default: object = MISSING  # type: ignore[assignment]
-    rate_limited_gripper: object = MISSING
-    """Robot actions with configurable gripper command timing, selected explicitly."""
-
-
-@configclass
 class EndEffectorBodyCfg(PresetCfg):
     """End-effector body name per robot variant."""
 
