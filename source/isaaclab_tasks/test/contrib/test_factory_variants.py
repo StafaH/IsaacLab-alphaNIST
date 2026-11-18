@@ -2423,3 +2423,77 @@ def test_factory_accepted_gripper_switch_and_controller_observation(monkeypatch)
     reward.reset([0])
     action._raw_actions.fill_(1.0)
     torch.testing.assert_close(reward(env), torch.tensor([0.0, 1.0]))
+
+
+def test_factory_shared_environment_caps_before_manager_processing(monkeypatch) -> None:
+    """The runner's requested actions remain intact while managers receive capped commands."""
+    from isaaclab.envs import ManagerBasedRLEnv
+
+    from isaaclab_tasks.contrib.nist.factory_shared_env import FactorySharedEnv
+    from isaaclab_tasks.contrib.nist.mdp.decision_control import FACTORY_DECISION_ACTION_CAPS
+
+    env = FactorySharedEnv.__new__(FactorySharedEnv)
+    env._factory_action_caps = torch.tensor(FACTORY_DECISION_ACTION_CAPS)
+    monkeypatch.setattr(ManagerBasedRLEnv, "step", lambda self, action: action)
+    requested = torch.full((2, 8), 100.0)
+    executed = env.step(requested)
+    torch.testing.assert_close(executed, env._factory_action_caps.expand_as(requested))
+    torch.testing.assert_close(requested, torch.full_like(requested, 100.0))
+
+
+@pytest.mark.parametrize("recipe", ["Symmetry", "Decision"])
+def test_factory_shared_experiment_recipes_are_registered_and_opt_in(recipe: str) -> None:
+    """Both source-controlled recipes resolve without changing the existing Factory defaults."""
+    from isaaclab_tasks.contrib.nist.factory_shared_env_cfg import FACTORY_SHARED_RESET_PHASES
+    from isaaclab_tasks.utils.hydra import resolve_presets
+    from isaaclab_tasks.utils.parse_cfg import load_cfg_from_registry
+
+    task = f"IsaacContrib-Factory-Shared-{recipe}-Franka"
+    cfg = resolve_presets(load_cfg_from_registry(task, "env_cfg_entry_point"), selected=["newton_mjwarp"])
+    cfg.validate()
+    agent = load_cfg_from_registry(task, "rsl_rl_cfg_entry_point")
+    reset = cfg.events.reset_strategies.params
+    assert tuple(reset["reset_term"].params["terms"]["reset_strategies"].params["terms"]) == FACTORY_SHARED_RESET_PHASES
+    assert cfg.actions.gripper_action.control_hz == 1.0
+    assert cfg.scene.wrist_camera_1.width == cfg.scene.wrist_camera_2.width == 128
+    assert agent.algorithm.num_mini_batches == 16
+    assert agent.algorithm.alignment_decay == (recipe == "Symmetry")
+    assert reset["uniform_cell_mix"] == (0.0 if recipe == "Symmetry" else 0.2)
+    if recipe == "Decision":
+        assert cfg.observations.policy.gripper_controller is not None
+        assert cfg.observations.proprio.gripper_controller is not None
+        assert cfg.rewards.gripper_switch.weight == -4.0e-4
+        assert agent.algorithm.state_rollout_prob_floor == 0.1
+        assert cfg.action_caps is not None
+    assert FactorySharedDecoderPPORunnerCfg().algorithm.state_rollout_prob_floor is None
+    baseline = resolve_presets(FactoryDepthEnvCfg(), selected=["newton_mjwarp"])
+    assert baseline.actions.gripper_action.control_hz == float("inf")
+
+
+def test_factory_shared_bank_selection_checks_hash_and_preserves_rank_mapping(tmp_path) -> None:
+    """Four ranks share a source bank, with early rejection of a modified artifact."""
+    import hashlib
+    import json
+
+    from isaaclab_tasks.contrib.nist.factory_shared_env import configure_factory_shared_bank
+    from isaaclab_tasks.contrib.nist.factory_shared_env_cfg import FactorySharedDecisionEnvCfg
+
+    cfg = FactorySharedDecisionEnvCfg()
+    cfg.reset_bank_root = str(tmp_path)
+    directory = tmp_path / "rank_01"
+    directory.mkdir()
+    source = directory / "flip_train_bank.pt"
+    source.write_bytes(b"test bank content")
+    (directory / "flip_manifest.json").write_text(
+        json.dumps(
+            {
+                "train": {"count": 140, "sha256": hashlib.sha256(source.read_bytes()).hexdigest()},
+            }
+        )
+    )
+    configure_factory_shared_bank(cfg, rank=7)
+    assert cfg.events.reset_strategies.params["reset_bank_path"] == str(source)
+    assert cfg.events.reset_strategies.params["state_table_size"] == 140
+    source.write_bytes(b"changed bank content")
+    with pytest.raises(ValueError, match="checksum"):
+        configure_factory_shared_bank(cfg, rank=4)

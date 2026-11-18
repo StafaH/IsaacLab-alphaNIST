@@ -67,6 +67,30 @@ class FactorySharedDecoderPPORunnerCfg(FactoryDepthPPORunnerCfg):
 
 
 @configclass
+class FactorySharedSymmetryPPORunnerCfg(FactorySharedDecoderPPORunnerCfg):
+    """October full-NIST recipe with eager set encoders and decaying guidance."""
+
+    experiment_name = "factory_shared_symmetry_ppo"
+    max_iterations = 50000
+    save_interval = 500
+    seed = 42
+    obs_groups = {
+        "actor": ["proprio", "wrist_depth_1", "wrist_depth_2"],
+        "state_actor": ["policy", "perception", "alignment"],
+        "critic": ["policy", "perception", "alignment", "proprio"],
+    }
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        self.algorithm.num_mini_batches = 16
+        for model in (self.actor.state_model_cfg, self.critic):
+            model.encoder_cfg = {
+                "perception": SimBaModelCfg.PointSetEncoderCfg(point_counts=(256, 1920, 256)),
+                "alignment": SimBaModelCfg.SymmetryPoseEncoderCfg(),
+            }
+
+
+@configclass
 class FactoryDecisionDistributionCfg:
     """Seven state-dependent arm deviations and one learned gripper deviation."""
 
@@ -75,3 +99,21 @@ class FactoryDecisionDistributionCfg:
     )
     init_std: float = 1.0
     std_range: tuple[float, float] = (0.05, 2.0)
+
+
+@configclass
+class FactorySharedDecisionPPORunnerCfg(FactorySharedDecoderPPORunnerCfg):
+    """November full-NIST behavior, trained from scratch with a retained guidance floor."""
+
+    experiment_name = "factory_shared_decision_ppo"
+    max_iterations = 100000
+    save_interval = 500
+    seed = 42
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        self.actor.class_name = "isaaclab_tasks.contrib.nist.config.agents.decision_policy:FactoryDecisionActor"
+        self.actor.distribution_cfg = FactoryDecisionDistributionCfg()
+        self.algorithm.num_mini_batches = 16
+        self.algorithm.alignment_decay = False
+        self.algorithm.state_rollout_prob_floor = 0.1

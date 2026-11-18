@@ -636,11 +636,25 @@ For example:
     +--------------------+-------------------------+-----------------------------------------------------------------------------+------------------------------+
     | |factory-nut|      | |factory-nut-link|      | Thread the nut onto the first 2 threads of the bolt, using the Franka robot |                              |
     +--------------------+-------------------------+-----------------------------------------------------------------------------+------------------------------+
+    | |factory-peg|      | |shared-symmetry-link|  | Full-NIST assembly with structured state encoders and shared visual PPO     | **renderer=**                |
+    |                    |                         |                                                                             | ``isaacsim_rtx``,            |
+    |                    |                         |                                                                             | ``newton_renderer``,         |
+    |                    |                         |                                                                             | ``ovrtx``                    |
+    |                    |                         |                                                                             | **presets=** ``all_arm``     |
+    +--------------------+-------------------------+-----------------------------------------------------------------------------+------------------------------+
+    | |factory-peg|      | |shared-decision-link|  | Full-NIST assembly with decision-aware gripper PPO and retained guidance    | **renderer=**                |
+    |                    |                         |                                                                             | ``isaacsim_rtx``,            |
+    |                    |                         |                                                                             | ``newton_renderer``,         |
+    |                    |                         |                                                                             | ``ovrtx``                    |
+    |                    |                         |                                                                             | **presets=** ``all_arm``     |
+    +--------------------+-------------------------+-----------------------------------------------------------------------------+------------------------------+
 
 .. |factory-peg| image:: ../_static/tasks/factory/peg_insert.jpg
 .. |factory-gear| image:: ../_static/tasks/factory/gear_mesh.jpg
 .. |factory-nut| image:: ../_static/tasks/factory/nut_thread.jpg
 
+.. |shared-symmetry-link| replace:: :isaaclab-source:`IsaacContrib-Factory-Shared-Symmetry-Franka <source/isaaclab_tasks/isaaclab_tasks/contrib/nist/factory_shared_env_cfg.py>`
+.. |shared-decision-link| replace:: :isaaclab-source:`IsaacContrib-Factory-Shared-Decision-Franka <source/isaaclab_tasks/isaaclab_tasks/contrib/nist/factory_shared_env_cfg.py>`
 .. |factory-peg-link| replace:: :isaaclab-source:`IsaacContrib-Factory-PegInsert-Direct <source/isaaclab_tasks/isaaclab_tasks/contrib/factory/factory_env_cfg.py>`
 .. |factory-gear-link| replace:: :isaaclab-source:`IsaacContrib-Factory-GearMesh-Direct <source/isaaclab_tasks/isaaclab_tasks/contrib/factory/factory_env_cfg.py>`
 .. |factory-nut-link| replace:: :isaaclab-source:`IsaacContrib-Factory-NutThread-Direct <source/isaaclab_tasks/isaaclab_tasks/contrib/factory/factory_env_cfg.py>`
@@ -1678,6 +1692,16 @@ including disabling runtime perturbations used for training.
       - Direct
       - **rl_games** (PPO)
       -
+    * - IsaacContrib-Factory-Shared-Decision-Franka
+      - Manager Based
+      - **rsl_rl** (PPO)
+      - | **renderer=** ``isaacsim_rtx``, ``newton_renderer``, ``ovrtx``
+          | **presets=** ``all_arm``
+    * - IsaacContrib-Factory-Shared-Symmetry-Franka
+      - Manager Based
+      - **rsl_rl** (PPO)
+      - | **renderer=** ``isaacsim_rtx``, ``newton_renderer``, ``ovrtx``
+          | **presets=** ``all_arm``
     * - IsaacContrib-Factory-Variant-Depth-FourCamera-Reach-Franka
       - Manager Based
       - **rsl_rl** (DISTILLATION)

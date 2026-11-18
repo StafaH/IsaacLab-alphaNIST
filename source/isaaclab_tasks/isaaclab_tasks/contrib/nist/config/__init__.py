@@ -294,3 +294,16 @@ gym.register(
         "default_agent": "rsl_rl",
     },
 )
+
+
+for _suffix in ("Symmetry", "Decision"):
+    gym.register(
+        id=f"IsaacContrib-Factory-Shared-{_suffix}-Franka",
+        entry_point="isaaclab_tasks.contrib.nist.factory_shared_env:FactorySharedEnv",
+        disable_env_checker=True,
+        kwargs={
+            "env_cfg_entry_point": f"isaaclab_tasks.contrib.nist.factory_shared_env_cfg:FactoryShared{_suffix}EnvCfg",
+            "rsl_rl_cfg_entry_point": f"{agents.__name__}.rsl_rl_shared_decoder_cfg:FactoryShared{_suffix}PPORunnerCfg",
+            "default_agent": "rsl_rl",
+        },
+    )

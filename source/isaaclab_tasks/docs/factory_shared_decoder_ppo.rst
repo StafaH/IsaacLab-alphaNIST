@@ -129,3 +129,92 @@ between open and closed. A weight of -0.0004 reproduces the experimental switch
 cost. Ignored cooldown requests and the first command of an episode are free.
 The reward manager scales reward weights by the control interval, as for other
 reward terms.
+
+Full-NIST experiment recipes
+---------------------------
+
+Two opt-in tasks put the reusable October and November experiment behavior in
+tracked source. Both use the existing Newton MJWarp Factory physics configuration,
+20 NIST assets, seven ordered reset categories, a 25 Hz policy, a 1 Hz gripper,
+and two 128 x 128 wrist images with depth-validity channels and no image history.
+They do not change the existing Factory tasks.
+
+* ``IsaacContrib-Factory-Shared-Symmetry-Franka`` provides the October-style
+  structured point-set/symmetry-pose state and critic encoders, 85-value visual
+  proprioception, Gaussian exploration initialized at 0.3, and alignment/state
+  guidance decaying from updates 5000 through 35000. Its held-object geometry
+  budget is 1920 points, with eight axial samples, gear symmetries and explicit
+  validity. The runner uses eager encoders, 16 minibatches, five PPO epochs,
+  32-step rollouts, and a 50000-update budget.
+* ``IsaacContrib-Factory-Shared-Decision-Franka`` provides the November-style
+  flat geometry MLP state and critic encoders, 94-value visual proprioception,
+  decision-aware exploration and constant 0.1 latent alignment. It retains
+  state-controlled practice and state PPO weight after the original guidance
+  decay. Its runner starts from scratch with a 100000-update budget; the historical
+  checkpoint continuation, optimizer restore hooks and startup monkey patches
+  are not included.
+
+``FactorySharedEnv`` caps commands before the action manager stores them, so
+observation histories and rewards see the executed commands. The original Gaussian
+samples remain in PPO storage for likelihood calculations. Arm position-increment
+caps are [0.14, 0.14, 0.13, 0.11, 0.21, 0.33, 0.63] rad, divided by the original
+joint action scales to obtain policy-unit bounds; the gripper bound is 1.0.
+These caps do not guarantee joint velocity-limit compliance. The two-camera JIT
+and ONNX export wrappers use the same caps and gripper-holding rule. Deployments
+must provide the two controller-state observations with the same meaning.
+
+Reset banks and external artifacts
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The decision recipe uses 80% adaptive sampling plus 20% uniform-cell sampling.
+Its ``start_pick`` drop region spans x=[0, 0.5] m and y=[-0.5, 0.5] m and starts
+with the grasp-width gripper initialization. The symmetry recipe retains the
+small October pickup region and fully open initialization. Both retain the
+legacy-depth nut success criterion. Endpoint/nut-face augmentation is represented
+by the frozen bank data; fresh collection does not recreate that augmentation.
+
+To use the historical distributions, supply their frozen banks separately:
+
+.. code-block:: text
+
+    /data/factory_banks/
+        rank_00/
+        ...
+        rank_15/
+
+Each directory contains ``train_bank.pt`` and ``bank_manifest.json`` for the
+symmetry recipe, or ``flip_train_bank.pt`` and ``flip_manifest.json`` for the
+decision recipe. ``env.reset_bank_root`` selects the root. By default, global
+ranks 0--3 use ``rank_00``, ranks 4--7 use ``rank_01``, and so on. Configure this
+mapping with ``env.reset_bank_ranks_per_file``. The loader reads each bank's count
+and checks its SHA-256 before simulation; the reset accumulator also validates
+embedded labels, asset/joint layout, state dimensions and finite values.
+
+The November source banks were published as four W&B artifacts under
+``nvr-srl/factory-state-control-analysis`` named
+``fullnist-beta-rodpeg-nutfaces-20261101-d4adf0-node-00:v0`` through
+``fullnist-beta-rodpeg-nutfaces-20261101-d4adf0-node-03:v0``. Preserve their
+``rank_XX`` directories under a common root. The October banks require a copy of
+the original sixteen-bank dataset; its manifests and hashes were recorded with
+W&B run ``nvr-srl/factory-shared-decoder-ppo/b08252ed``. These datasets, the
+MuJoCo-converted Franka USD and its referenced assets are external dependencies,
+not files distributed by the task registration. Override
+``env.scene.robot.spawn.usd_path`` when using the converted local asset.
+
+For example, after supplying the matching banks and assets::
+
+    uv run isaaclab train --rl_library rsl_rl \
+        --task IsaacContrib-Factory-Shared-Decision-Franka --num_envs 1024 \
+        renderer=newton_renderer env.reset_bank_root=/data/factory_banks
+
+    uv run isaaclab train --rl_library rsl_rl \
+        --task IsaacContrib-Factory-Shared-Symmetry-Franka --num_envs 1024 \
+        renderer=newton_renderer env.reset_bank_root=/data/october_banks
+
+The historical jobs used 64 GPUs, 1024 environments per GPU and seed 42. Use the
+usual distributed launcher for that scale. The registered tasks preserve the
+experimental behavior, not a bit-for-bit replay of archived runtime versions,
+initialization hooks or simulator RNG streams. With no ``reset_bank_root``, the
+existing accumulator generates new states; those are useful for smoke tests but
+are not the historical reset datasets. Do not compare their training success
+rates as if they sampled the same starts.
