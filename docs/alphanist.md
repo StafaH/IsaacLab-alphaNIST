@@ -2,7 +2,7 @@
 
 This repository is the primary AlphaNIST research workspace. IsaacEye's reusable sensors,
 fixation helpers and DINO/fusion code remain in **fovi-dex**. AlphaNIST task
-configs, policies and backend adapters live in
+configs, policies and learning algorithms live in
 `source/isaaclab_tasks/isaaclab_tasks/contrib/nist`. Newton and MuJoCo Warp remain
 separate dependencies. The `alphanist` extra installs IsaacEye from that repository's
 standalone `source/isaaceye` package, without installing the unrelated Dex task stack.
@@ -20,14 +20,15 @@ and the optional Kit runtime require incompatible dependency versions.
 
 The source pins in `pyproject.toml` and `uv.lock` select the reviewed stack.
 IsaacEye is pinned to the migration that removes its AlphaNIST package and task
-entrypoint. IsaacLab owns the existing `IsaacEye-AlphaNIST-*` task IDs; there is
+entrypoint, plus the native SensorCamera ray-layout update (`41f6b160`). IsaacLab owns the existing `IsaacEye-AlphaNIST-*` task IDs; there is
 one registration owner and no task-name migration is required. Other fovi-dex tasks
 retain their implementations, shared dependencies and runtime setup. Advance the
 IsaacEye pin to the accepted upstream revision after human merge.
 
-The task-specific native renderer and recurrent PPO/DAgger adapters live here,
-so fovi-dex does not need a second IsaacLab compatibility path. The validated
-AlphaNIST runtime is native Warp; historical AlphaNIST OVRTX preview/export adapters
+The cameras use upstream Isaac Lab's standard Newton Warp renderer with SensorCamera
+(from PR #9058). Shared sensors own their native ray layouts in IsaacEye; no
+task-specific renderer or compatibility adapter is required. Recurrent PPO/DAgger
+algorithms live with the task recipes. The validated AlphaNIST runtime is native Warp; historical AlphaNIST OVRTX preview/export adapters
 are not part of this migration. Other tasks' RTX/OVRTX implementations stay in fovi-dex.
 
 Provide an Isaac Sim asset root through `ISAACSIM_ASSET_ROOT`, and a local DINOv3
