@@ -33,6 +33,9 @@ class variant_reset_accumulator(ManagerTermBase):
 
     All envs share a single table of validated states stored in
     env-origin-relative coordinates, so any env can be reset to any stored state.
+    ``uniform_cell_mix`` reserves a fraction of reset probability for uniform
+    coverage of populated assembly/phase cells, then uniform states within each
+    cell. Zero preserves the success-guided, marginally balanced curriculum.
     """
 
     def __init__(self, cfg, env):
@@ -72,6 +75,10 @@ class variant_reset_accumulator(ManagerTermBase):
         self.monitor_success_rate: torch.Tensor | None = None
         self.success_monitor = None
         self._sampler: Sampler | None = None
+        self._uniform_cell_mix = float(cfg.params.get("uniform_cell_mix", 0.0))
+        if not 0.0 <= self._uniform_cell_mix <= 1.0:
+            raise ValueError("uniform_cell_mix must be between zero and one.")
+        self._uniform_cell_probabilities: torch.Tensor | None = None
 
     def __call__(
         self,
@@ -87,6 +94,7 @@ class variant_reset_accumulator(ManagerTermBase):
         variant_context: str = "assembly_variants",
         report: bool = False,
         monitor_exclude_terms: list[str] | tuple[str, ...] = (),
+        uniform_cell_mix: float = 0.0,
     ):
         if env_ids is None or isinstance(env_ids, slice):
             env_ids = torch.arange(env.num_envs, device=env.device)[env_ids if env_ids is not None else slice(None)]
@@ -245,6 +253,18 @@ class variant_reset_accumulator(ManagerTermBase):
         self.cell_probabilities.copy_(cell_probabilities)
         cell_scale = cell_probabilities.flatten().div_(raw_cell_probabilities.clamp_min(tiny))
         probabilities.mul_(cell_scale[self.state_cell_indices]).div_(probabilities.sum())
+        if self._uniform_cell_mix:
+            if self._uniform_cell_probabilities is None:
+                counts = torch.bincount(self.state_cell_indices, minlength=self._num_cells)
+                uniform = counts[self.state_cell_indices].to(probabilities.dtype).reciprocal_()
+                self._uniform_cell_probabilities = uniform.div_(torch.count_nonzero(counts))
+            probabilities.mul_(1.0 - self._uniform_cell_mix).add_(
+                self._uniform_cell_probabilities, alpha=self._uniform_cell_mix
+            )
+            # Publish the distribution actually used for resets, including the coverage mixture.
+            effective_cells = torch.zeros_like(raw_cell_probabilities)
+            effective_cells.scatter_add_(0, self.state_cell_indices, probabilities)
+            self.cell_probabilities.copy_(effective_cells.view_as(self.cell_probabilities))
         return probabilities, self._sampler.sample(probabilities, num_samples)
 
     def _update_cell_success_rate(self) -> None:
