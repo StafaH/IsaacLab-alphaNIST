@@ -896,46 +896,9 @@ def test_visual_success_accepts_equivalent_ends_without_relaxing_tolerances(axis
     torch.testing.assert_close(env.extras["successes"], expected)
 
 
-def test_native_source_appearance_overrides_descendant_materials(tmp_path):
-    """Kitless imports retain task colors even when asset meshes bind their own material."""
-    import newton
-
-    from pxr import Usd, UsdGeom, UsdShade
-
-    from isaaclab.sim import PreviewSurfaceCfg, UsdFileCfg, use_stage
-
-    from isaaclab_tasks.contrib.nist.config.franka_factory_training_env_cfg import _spawn_nist_colored_asset
-
-    source = Usd.Stage.CreateNew(str(tmp_path / "part.usda"))
-    root = UsdGeom.Xform.Define(source, "/Part").GetPrim()
-    source.SetDefaultPrim(root)
-    cube = UsdGeom.Cube.Define(source, "/Part/Visual").GetPrim()
-    material = UsdShade.Material.Define(source, "/Part/Blue")
-    shader = UsdShade.Shader.Define(source, "/Part/Blue/Surface")
-    shader.CreateIdAttr("UsdPreviewSurface")
-    from pxr import Sdf
-
-    shader.CreateInput("diffuseColor", Sdf.ValueTypeNames.Color3f).Set((0.0, 0.0, 1.0))
-    material.CreateSurfaceOutput().ConnectToSource(shader.ConnectableAPI(), "surface")
-    UsdShade.MaterialBindingAPI.Apply(cube).Bind(material)
-    source.GetRootLayer().Save()
-    stage = Usd.Stage.CreateInMemory()
-    cfg = UsdFileCfg(
-        usd_path=str(tmp_path / "part.usda"),
-        visual_material=PreviewSurfaceCfg(diffuse_color=(0.25, 0.5, 0.75)),
-        visual_material_path="/World/NistColors/held_asset",
-    )
-    with use_stage(stage):
-        _spawn_nist_colored_asset("/World/Part", cfg)
-    builder = newton.ModelBuilder()
-    builder.add_usd(stage)
-    assert builder.shape_count > 0
-    np.testing.assert_allclose(
-        builder.shape_color, np.tile((0.53709873, 0.73535698, 0.88082502), (builder.shape_count, 1))
-    )
-
-
 def test_teacher_preserves_privileged_actor_and_visual_reset_distribution():
+    from isaaclab.sim import UsdFileCfg
+
     from isaaclab_tasks.contrib.nist.config.agents.rsl_rl_ppo_cfg import (
         FactoryStateTeacherPPORunnerCfg,
         FactoryVariantPPORunnerCfg,
@@ -947,6 +910,14 @@ def test_teacher_preserves_privileged_actor_and_visual_reset_distribution():
     visual = FactoryFoveatedOracleEnvCfg()
     agent = FactoryStateTeacherPPORunnerCfg()
     original = FactoryVariantPPORunnerCfg()
+    default_spawn = UsdFileCfg(usd_path="unused.usd")
+
+    for name in ("table", "nistboard", "fixed_asset", "held_asset"):
+        spawn = getattr(teacher.scene, name).spawn
+        sources = spawn.assets_cfg if name in ("fixed_asset", "held_asset") else (spawn,)
+        for source in sources:
+            assert source.func == default_spawn.func
+            assert source.visual_material_path == "material"
     assert teacher.scene.eye is None
     assert not hasattr(teacher.observations, "vision")
     assert not hasattr(teacher.actions, "gaze")

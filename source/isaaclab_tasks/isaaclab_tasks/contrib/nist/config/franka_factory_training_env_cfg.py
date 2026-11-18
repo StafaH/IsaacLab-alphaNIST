@@ -13,7 +13,6 @@ from isaaclab.managers import EventTermCfg as EventTerm
 from isaaclab.managers import TerminationTermCfg as DoneTerm
 from isaaclab.sensors import ContactSensorCfg
 from isaaclab.sim import PreviewSurfaceCfg
-from isaaclab.sim.utils import clone
 from isaaclab.utils.configclass import configclass
 
 from ..assembly_keypoints import NIST_BOARD_CFG
@@ -21,22 +20,6 @@ from ..factory_variant_env_cfg import FactoryVariantEnvCfg, FactoryVariantEventC
 from ..factory_variant_scene_cfg import FactoryVariantSceneCfg
 from ..mdp.grasp import GraspFixationContext, update_grasp_fixation
 from ..mdp.terminations import SymmetricVariantProgress
-
-
-@clone
-def _spawn_nist_colored_asset(prim_path, cfg, **kwargs):
-    """Bind the task appearance on source geometry before native replication."""
-    from pxr import UsdShade
-
-    from isaaclab.sim import spawn_from_usd, spawn_preview_surface
-
-    prim = spawn_from_usd(prim_path, cfg.replace(visual_material=None), **kwargs)
-    stage = prim.GetStage()
-    if not stage.GetPrimAtPath(cfg.visual_material_path):
-        spawn_preview_surface(cfg.visual_material_path, cfg.visual_material)
-    material = UsdShade.Material.Get(stage, cfg.visual_material_path)
-    UsdShade.MaterialBindingAPI.Apply(prim).Bind(material, bindingStrength=UsdShade.Tokens.strongerThanDescendants)
-    return prim
 
 
 @configclass
@@ -82,6 +65,7 @@ class FrankaFactoryTrainingEnvCfg(FactoryVariantEnvCfg):
         board = self.scene.nistboard
         center_offset = Rotation.from_quat(board.init_state.rot).apply(NIST_BOARD_CFG.nist_board_center.pos)
         board.init_state.pos = tuple(np.asarray((0.65, 0.0, 0.0206)) - center_offset)
+        # Keep task appearance in configuration; shared USD spawning owns material binding.
         appearances = (
             ("table", (0.36, 0.32, 0.27)),
             ("nistboard", (0.15, 0.18, 0.22)),
@@ -92,9 +76,7 @@ class FrankaFactoryTrainingEnvCfg(FactoryVariantEnvCfg):
             spawn = getattr(self.scene, name).spawn
             spawners = spawn.assets_cfg if name in ("fixed_asset", "held_asset") else (spawn,)
             for source in spawners:
-                source.func = _spawn_nist_colored_asset
                 source.visual_material = PreviewSurfaceCfg(diffuse_color=color, roughness=0.8)
-                source.visual_material_path = f"/World/NistColors/{name}"
         reset = self.events.reset_strategies.params
         reset["state_table_size"] = 2000
         terms = reset["reset_term"].params["terms"]
