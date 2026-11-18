@@ -6,6 +6,7 @@
 __all__ = [
     "RateLimitedBinaryJointPositionAction",
     "RateLimitedBinaryJointPositionActionCfg",
+    "log_joint_control_stats",
     "DifficultyScheduler",
     "initial_final_interpolate_fn",
     "reset_fixed_asset_uniform",
@@ -61,6 +62,8 @@ from isaaclab_tasks.contrib.nist.utils.variant_event_combinators import (
 
 from .actions import RateLimitedBinaryJointPositionAction
 from .actions_cfg import RateLimitedBinaryJointPositionActionCfg
+from .diagnostics import log_joint_control_stats
+
 from .assembly_variants import (
     AssemblyVariantContext,
     assembly_variant_context,

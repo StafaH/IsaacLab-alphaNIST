@@ -112,7 +112,7 @@ simulator stack; old environment-count recommendations do not establish safe cap
 Research setup, calibration, Osmo, camera tuning, browser replay and report tools
 are integrated by the following research-tools PR in this stack.
 
-## Optional gripper timing
+## Optional gripper timing and joint diagnostics
 
 The standard Factory tasks accept gripper commands every policy step. Select
 `rate_limited_gripper` to keep the standard arm action and accept gripper commands
@@ -133,3 +133,29 @@ cooldown as an `(N, 2)` tensor; zero cooldown means the next command can be acce
 The flag describes accepted commands rather than measured finger positions. This
 preset does not add policy observations or change the policy distribution/rewards;
 policies intended for a slow gripper should account for its controller state.
+
+Add `joint_diagnostics` to sample arm joint statistics once per simulated second:
+
+```bash
+uv run isaaclab train --task IsaacContrib-Factory-Variant-Franka --rl_library rsl_rl \
+  presets=rate_limited_gripper,joint_diagnostics --visualizer none
+```
+
+Both presets also apply to the static `IsaacContrib-Factory-Franka` task. The
+gripper preset applies where the task uses `RobotActionsCfg`; foveated recipes
+with their own gaze-action configuration keep that configuration.
+
+Diagnostics report `JointVel/rms_<joint>` [rad/s], normalized RMS utilization,
+maximum utilization, and the fraction above each soft velocity limit. Torque
+metrics report applied and computed RMS torque [N*m] and the fraction where they
+differ by more than `1e-6`. With implicit actuators these are estimates, not
+measured torques. Values summarize the environment population at the event time,
+not every state between samples. They stay on the device until consumed by the
+logger. Diagnostics add tensor reductions only when selected; no per-step host
+synchronization is added by the diagnostic term.
+
+To change the sampling interval, use, for example,
+`env.events.joint_control_stats.interval_range_s=[0.2,0.2]`. The logger may aggregate
+or repeat the most recent event sample at its own cadence. Higher sampling rates
+increase reduction and logging costs. Existing reset, reward, success, and assembly
+settings are unaffected by these options.

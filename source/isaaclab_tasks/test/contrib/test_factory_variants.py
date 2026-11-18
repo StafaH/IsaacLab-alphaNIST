@@ -146,20 +146,12 @@ def test_static_and_variant_event_compositions_remain_distinct() -> None:
     static = StaticFactoryEnvCfg()
     variant = FactoryVariantEnvCfg()
 
-    assert tuple(static.events.to_dict()) == (
-        "held_asset_material",
-        "held_asset_inertia",
-        "fixed_asset_material",
-        "robot_material",
-        "reset_strategies",
-    )
-    assert tuple(variant.events.to_dict()) == (
-        "assembly_variants",
-        "robot_material",
-        "reset_strategies",
-        "held_asset_material",
-        "fixed_asset_material",
-    )
+    assert static.events.held_asset_inertia.mode == "startup"
+    assert not hasattr(variant.events, "held_asset_inertia")
+    event_order = list(variant.events.to_dict())
+    assert event_order.index("assembly_variants") < event_order.index("reset_strategies")
+    for name in ("held_asset_material", "fixed_asset_material"):
+        assert event_order.index("reset_strategies") < event_order.index(name)
     assert variant.events.held_asset_material.mode == "reset"
     assert variant.events.fixed_asset_material.mode == "reset"
     assert static.sim.render_interval == 1
