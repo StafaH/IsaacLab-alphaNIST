@@ -5,8 +5,7 @@
 
 """Uniform preview cameras using exactly the training sensor and lens models."""
 
-from isaaclab_tasks.contrib.nist.foveated.config import BASLER_CALIBRATION
-from isaaclab_tasks.contrib.nist.foveated.uniform import BASLER_WRIST_CALIBRATION
+from isaaclab_tasks.contrib.nist.config.camera_cfg import BASLER_CALIBRATION, BASLER_WRIST_CALIBRATION
 
 PREVIEW_LENSES = {
     "basler_fisheye": BASLER_CALIBRATION,

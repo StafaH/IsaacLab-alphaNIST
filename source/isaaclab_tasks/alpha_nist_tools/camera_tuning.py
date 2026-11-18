@@ -17,15 +17,15 @@ import numpy as np
 import torch
 from scipy.spatial.transform import Rotation
 
-from isaaclab_tasks.contrib.nist.foveated.camera import (
+from isaaclab_tasks.contrib.nist.mdp.assembly_variants import assembly_variant_context
+from isaaclab_tasks.contrib.nist.mdp.vision import goal_position_w
+from isaaclab_tasks.contrib.nist.utils.camera import (
     apply_mount_pose,
     look_at_opengl,
     opengl_to_viser,
     pose_document,
     viser_to_opengl,
 )
-from isaaclab_tasks.contrib.nist.foveated.observations import goal_position_w
-from isaaclab_tasks.contrib.nist.mdp.assembly_variants import assembly_variant_context
 
 PREVIEW_RENDERERS = ("newton",)
 
@@ -84,7 +84,7 @@ def apply_native_foveation(eye, strength):
     from isaaceye.sensors.native_grid import grid_sample_indices, native_grid_directions
     from isaaceye.sensors.pooling import build_lowres_coords
 
-    from isaaclab_tasks.contrib.nist.foveated.preview import foveation_cmf
+    from isaaclab_tasks.contrib.nist.utils.camera import foveation_cmf
 
     cmf = foveation_cmf(strength)
     if math.isclose(eye.cfg.cmf_a, cmf, rel_tol=1e-12):
@@ -132,7 +132,7 @@ class CameraTuner:
             self.renderer = "ovrtx_simple_diffuse_mdl"
         self.resolution = int(pose.get("preview_resolution", 128))
         self.foveation = 0.0 if uniform else float(pose.get("preview_foveation_strength", 1.0))
-        from isaaclab_tasks.contrib.nist.foveated.preview import foveation_cmf
+        from isaaclab_tasks.contrib.nist.utils.camera import foveation_cmf
 
         foveation_cmf(self.foveation)
         if self.renderer not in PREVIEW_RENDERERS or self.resolution not in (128, 256):

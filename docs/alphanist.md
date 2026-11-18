@@ -61,8 +61,8 @@ The camera-free compact scene/reset configuration lives in
 `config/camera_cfg.py`; `config/franka_factory_camera_env_cfg.py` composes each rig
 and its observations onto that shared task. Recurrent models, storage, and PPO/DAgger
 implementations live with their recipes in `config/agents/`. Task terms live in
-`mdp/`, camera tools in `utils/camera.py`, and native variant renderer adaptation in
-`isaaclab_newton.renderers.newton_variant_warp_renderer`. The state teacher imports
+`mdp/`, camera tools in `utils/camera.py`, and native rendering in
+`isaaclab_newton.renderers.newton_warp_renderer`. The state teacher imports
 no IsaacEye or Fovi code. Existing task IDs retain the same resolved recipes.
 
 ```bash

@@ -5,6 +5,9 @@
 
 import hashlib
 import json
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 import alpha_nist_tools.bootstrap as bootstrap
@@ -12,6 +15,21 @@ import pytest
 from alpha_nist_tools.bootstrap import install
 from alpha_nist_tools.osmo import workflow_spec
 from alpha_nist_tools.tasks import DEFAULT_TASK, UNIFORM_TASKS, validate_calibration, validate_recipe
+
+
+@pytest.mark.kitless
+@pytest.mark.parametrize("module", ["train", "play", "tune", "report.record_ppo_snapshot"])
+def test_research_commands_expose_help_without_launching_simulation(module):
+    """Research entrypoints remain usable after task and renderer modules move."""
+    result = subprocess.run(
+        [sys.executable, "-m", f"alpha_nist_tools.{module}", "--help"],
+        capture_output=True,
+        text=True,
+        env={**os.environ, "WANDB_MODE": "offline"},
+        timeout=60,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "usage:" in result.stdout.lower()
 
 
 def test_camera_calibration_cannot_be_reused_for_different_camera_task():
@@ -108,7 +126,7 @@ def test_submission_rejects_calibration_from_another_curriculum():
 def test_research_curriculum_changes_existing_sampler_without_replacing_task():
     from alpha_nist_tools.train import configure_curriculum
 
-    from isaaclab_tasks.contrib.nist.foveated.config import FactoryFoveatedOracleEnvCfg
+    from isaaclab_tasks.contrib.nist.config.franka_factory_camera_env_cfg import FactoryFoveatedOracleEnvCfg
 
     cfg = FactoryFoveatedOracleEnvCfg()
     sampler = cfg.events.reset_strategies.params["sampling"]

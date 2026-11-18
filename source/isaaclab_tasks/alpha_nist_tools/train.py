@@ -33,7 +33,7 @@ def main():
 
     from isaaclab_rl.entrypoints.backends.train_rsl_rl import run
 
-    import isaaclab_tasks.contrib.nist.foveated  # noqa: F401
+    import isaaclab_tasks  # noqa: F401
     from isaaclab_tasks.utils import load_cfg_from_registry
 
     parser = argparse.ArgumentParser(add_help=False)

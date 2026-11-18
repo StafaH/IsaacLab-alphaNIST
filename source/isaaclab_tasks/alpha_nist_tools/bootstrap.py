@@ -115,8 +115,9 @@ def install(bundle, runtime):
         [
             python,
             "-c",
-            "from rsl_rl.algorithms import PPO; from isaaclab_tasks.contrib.nist.foveated.ppo import NistOraclePPO; "
-            "assert not hasattr(PPO, 'compute_auxiliary_loss'); print('Unmodified RSL-RL and IsaacEye adapter loaded')",
+            "from rsl_rl.algorithms import PPO; "
+            "from isaaclab_tasks.contrib.nist.config.agents.ppo import NistOraclePPO; "
+            "assert not hasattr(PPO, 'compute_auxiliary_loss'); print('Unmodified RSL-RL and IsaacLab adapter loaded')",
         ]
     )
     return python, env

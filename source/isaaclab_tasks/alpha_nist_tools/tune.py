@@ -18,8 +18,7 @@ import viser
 from isaaclab.app import add_launcher_args, launch_simulation
 
 import isaaclab_tasks  # noqa: F401
-import isaaclab_tasks.contrib.nist.foveated  # noqa: F401
-from isaaclab_tasks.contrib.nist.foveated.camera import apply_mount_pose, load_pose
+from isaaclab_tasks.contrib.nist.utils.camera import apply_mount_pose, load_pose
 from isaaclab_tasks.utils import load_cfg_from_registry, resolve_presets
 
 from .camera_tuning import PREVIEW_RENDERERS, CameraTuner

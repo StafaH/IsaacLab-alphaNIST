@@ -34,10 +34,10 @@ from isaaclab.utils.io import load_yaml
 from isaaclab_rl.rsl_rl import RslRlVecEnvWrapper
 
 import isaaclab_tasks  # noqa: F401
-import isaaclab_tasks.contrib.nist.foveated  # noqa: F401
-from isaaclab_tasks.contrib.nist.foveated.agents import FactoryFoveatedOraclePPORunnerCfg
-from isaaclab_tasks.contrib.nist.foveated.models import FoveatedRecurrentModel
-from isaaclab_tasks.contrib.nist.foveated.observations import fixation_position_w, grasp_fixation_context
+from isaaclab_tasks.contrib.nist.config.agents.rsl_rl_visual_cfg import FactoryFoveatedOraclePPORunnerCfg
+from isaaclab_tasks.contrib.nist.config.agents.visual_models import VisualRecurrentModel
+from isaaclab_tasks.contrib.nist.mdp.grasp import grasp_fixation_context
+from isaaclab_tasks.contrib.nist.mdp.vision import fixation_position_w
 from isaaclab_tasks.utils import load_cfg_from_registry, resolve_presets
 
 from alpha_nist_tools.report.saved_config import load_saved_field
@@ -64,14 +64,14 @@ class Recorder:
         right /= np.linalg.norm(right)
         up = np.cross(backward, right)
         quat = Rotation.from_matrix(np.column_stack([right, up, backward])).as_quat()
-        transforms = np.zeros((1, env.num_envs, 7), dtype=np.float32)
-        transforms[0, :, :3] = env.scene.env_origins.cpu().numpy() + pos
-        transforms[0, :, 3:] = quat
+        transforms = np.zeros((env.num_envs, 7), dtype=np.float32)
+        transforms[:, :3] = env.scene.env_origins.cpu().numpy() + pos
+        transforms[:, 3:] = quat
         self.transforms = wp.array(transforms, dtype=wp.transformf, device=env.device)
         self.rays = newton.sensors.SensorCamera.compute_camera_rays_pinhole(
             self.width, self.height, camera_fov=0.85, device=env.device
-        ).reshape((1, self.height, self.width, 2))
-        self.pixels = wp.empty((env.num_envs, 1, self.height, self.width), dtype=wp.uint32, device=env.device)
+        ).reshape((self.height, self.width, 1, 2))
+        self.pixels = wp.empty((env.num_envs, self.height, self.width), dtype=wp.uint32, device=env.device)
         self.font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 17)
         self.small = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 14)
         self.active = [True] * len(cases)
@@ -132,7 +132,7 @@ class Recorder:
             self.transforms,
             self.rays,
             color_image=self.pixels,
-            clear_data=newton.sensors.SensorTiledCamera.ClearData(clear_color=0xFFEEEEEE),
+            clear_data=newton.sensors.SensorCamera.ClearData(clear_color=0xFFEEEEEE),
         )
         overview = wp.to_torch(self.pixels).view(torch.uint8).reshape(self.env.num_envs, self.height, self.width, 4)
         overview = overview[indices, :, :, :3].cpu().numpy()
@@ -314,7 +314,7 @@ def main():  # noqa: C901 - Linear capture protocol preserves initialization/cle
                 raise ValueError("Frozen bank selects different gear/reset starts")
             shutil.copy2(args.reset_bank, args.output / "reset-bank.pt")
             shutil.copy2(args.checkpoint.parent / "params/agent.yaml", args.output / "agent.yaml")
-            model = FoveatedRecurrentModel(
+            model = VisualRecurrentModel(
                 obs, {"play": ["proprio", "vision"]}, "play", env.num_actions, **copy.deepcopy(model_cfg)
             )
             model = model.to(env.device).eval()

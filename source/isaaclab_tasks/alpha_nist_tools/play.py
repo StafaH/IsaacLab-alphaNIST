@@ -27,7 +27,6 @@ from isaaclab.utils.math import combine_frame_transforms, quat_apply
 from isaaclab_rl.rsl_rl import RslRlVecEnvWrapper
 
 import isaaclab_tasks  # noqa: F401
-import isaaclab_tasks.contrib.nist.foveated  # noqa: F401
 from isaaclab_tasks.contrib.nist.config.agents.rsl_rl_ppo_cfg import FactoryVariantPPORunnerCfg
 from isaaclab_tasks.contrib.nist.mdp.assembly_variants import assembly_variant_context
 from isaaclab_tasks.utils import load_cfg_from_registry, resolve_presets
@@ -99,14 +98,14 @@ def main() -> None:
         groups = ["policy", "perception"]
         state_key = "actor_state_dict"
     else:
-        from isaaclab_tasks.contrib.nist.foveated.agents import (
+        from isaaclab_tasks.contrib.nist.config.agents.rsl_rl_visual_cfg import (
             FactoryFoveatedOracleDaggerRunnerCfg,
-            FactoryFoveatedPPORunnerCfg,
-            FoveatedRecurrentModelCfg,
+            FactoryVisualPPORunnerCfg,
+            VisualRecurrentModelCfg,
         )
 
         role = "actor" if visual_ppo else "student"
-        default = FactoryFoveatedPPORunnerCfg().actor if visual_ppo else FoveatedRecurrentModelCfg()
+        default = FactoryVisualPPORunnerCfg().actor if visual_ppo else VisualRecurrentModelCfg()
         if learned_gaze and role == "student":
             default = FactoryFoveatedOracleDaggerRunnerCfg().student
         model_cfg = visual_model_config(saved_agent.get(role), default)
@@ -131,10 +130,8 @@ def main() -> None:
                     model.reset()
                     resets += env.num_envs
                 if not args.state_only and step in (0, args.steps - 1):
-                    from isaaclab_tasks.contrib.nist.foveated.observations import (
-                        fixation_position_w,
-                        grasp_fixation_context,
-                    )
+                    from isaaclab_tasks.contrib.nist.mdp.grasp import grasp_fixation_context
+                    from isaaclab_tasks.contrib.nist.mdp.vision import fixation_position_w
 
                     eye = raw_env.unwrapped.scene["eye"]
                     images = eye.data.output[eye.cfg.data_types[0]]
@@ -216,7 +213,7 @@ def main() -> None:
                             )
                             raise RuntimeError(f"Wrist camera no longer matches its rigid hand mount: {error} m")
                     if not args.state_only:
-                        from isaaclab_tasks.contrib.nist.foveated.observations import grasp_fixation_context
+                        from isaaclab_tasks.contrib.nist.mdp.grasp import grasp_fixation_context
 
                         gate = grasp_fixation_context(raw_env.unwrapped)
                         fixation_trace.append(
