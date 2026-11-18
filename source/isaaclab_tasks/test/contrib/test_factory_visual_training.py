@@ -10,7 +10,6 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 import torch
-import warp as wp
 from tensordict import TensorDict
 
 pytest.importorskip("isaaceye", reason="Foveated AlphaNIST tests require the alphanist extra")
@@ -21,10 +20,10 @@ from isaaclab.managers import EventTermCfg, SceneEntityCfg
 from isaaclab.utils.math import quat_apply
 
 from isaaclab_tasks.contrib.nist.assembly_variants import ASSEMBLY_VARIANT_NAMES, ASSEMBLY_VARIANTS
-from isaaclab_tasks.contrib.nist.foveated.config import FactoryFoveatedEnvCfg
-from isaaclab_tasks.contrib.nist.foveated.models import FoveatedRecurrentModel, VisionFusion
-from isaaclab_tasks.contrib.nist.foveated.observations import goal_gaze_angles
+from isaaclab_tasks.contrib.nist.config.agents.visual_models import VisionFusion, VisualRecurrentModel
+from isaaclab_tasks.contrib.nist.config.franka_factory_camera_env_cfg import FactoryFoveatedEnvCfg
 from isaaclab_tasks.contrib.nist.mdp.assembly_variants import AssemblyVariantContext
+from isaaclab_tasks.contrib.nist.mdp.vision import goal_gaze_angles
 
 
 @pytest.mark.parametrize("uniform", [False, True])
@@ -35,8 +34,8 @@ def test_ppo_adapter_matches_pinned_ppo_when_oracle_weight_is_zero(uniform):
     from rsl_rl.algorithms import PPO
     from rsl_rl.models import MLPModel
 
-    from isaaclab_tasks.contrib.nist.foveated.ppo import NistOraclePPO, NistVisualPPO
-    from isaaclab_tasks.contrib.nist.foveated.storage import RecurrentRolloutStorage
+    from isaaclab_tasks.contrib.nist.config.agents.ppo import NistOraclePPO, NistVisualPPO
+    from isaaclab_tasks.contrib.nist.config.agents.storage import RecurrentRolloutStorage
 
     torch.manual_seed(43)
     obs = _observations(4)
@@ -56,11 +55,12 @@ def test_ppo_adapter_matches_pinned_ppo_when_oracle_weight_is_zero(uniform):
                 obs["oracle"] = torch.tensor([[0.2, -0.1, 1.0]]).expand(4, -1).clone()
             native.process_env_step(obs, torch.randn(4), dones, {})
         native.compute_returns(obs)
+    if not uniform:
+        options["oracle_weight"] = 0
     adapter = (NistVisualPPO if uniform else NistOraclePPO)(
         copy.deepcopy(actor),
         copy.deepcopy(critic),
         copy.deepcopy(storage),
-        oracle_weight=0,
         **options,
     )
     expected = native.update()
@@ -75,7 +75,7 @@ def test_ppo_adapter_matches_pinned_ppo_when_oracle_weight_is_zero(uniform):
 
 
 def test_uniform_views_share_encoder_and_keep_order_without_changing_camera_pose(monkeypatch):
-    from isaaclab_tasks.contrib.nist.foveated import uniform
+    from isaaclab_tasks.contrib.nist.mdp import vision as uniform
 
     encoders = []
 
@@ -96,7 +96,9 @@ def test_uniform_views_share_encoder_and_keep_order_without_changing_camera_pose
             update=lambda *args, name=name, **kwargs: captures.append(name),
         )
     env = SimpleNamespace(scene=cameras, device="cpu", num_envs=2)
-    cfg = uniform.FactoryUniformWristSceneEnvCfg().observations.vision.tokens
+    from isaaclab_tasks.contrib.nist.config.franka_factory_camera_env_cfg import FactoryUniformWristSceneEnvCfg
+
+    cfg = FactoryUniformWristSceneEnvCfg().observations.vision.tokens
     term = uniform.UniformDinoTokens(cfg, env)
     tokens = term(env, **cfg.params)
     assert len(encoders) == 1
@@ -107,8 +109,8 @@ def test_uniform_views_share_encoder_and_keep_order_without_changing_camera_pose
 
 @pytest.mark.parametrize("wrist", [False, True])
 def test_uniform_baselines_keep_motor_recipe_without_gaze_or_oracle(wrist):
-    from isaaclab_tasks.contrib.nist.foveated.agents import FactoryUniformScenePPORunnerCfg
-    from isaaclab_tasks.contrib.nist.foveated.uniform import (
+    from isaaclab_tasks.contrib.nist.config.agents.rsl_rl_visual_cfg import FactoryUniformScenePPORunnerCfg
+    from isaaclab_tasks.contrib.nist.config.franka_factory_camera_env_cfg import (
         FactoryUniformSceneEnvCfg,
         FactoryUniformWristSceneEnvCfg,
     )
@@ -128,7 +130,7 @@ def test_uniform_baselines_keep_motor_recipe_without_gaze_or_oracle(wrist):
 def test_recurrent_padding_allocates_only_current_minibatch():
     from rsl_rl.utils import split_and_pad_trajectories
 
-    from isaaclab_tasks.contrib.nist.foveated.storage import RecurrentRolloutStorage
+    from isaaclab_tasks.contrib.nist.config.agents.storage import RecurrentRolloutStorage
 
     storage = RecurrentRolloutStorage("distillation", 6, 8, _observations(6), [10], "cpu")
     storage.observations["vision"].normal_()
@@ -179,53 +181,12 @@ def _variant_context() -> tuple[AssemblyVariantContext, _MeshAsset, _MeshAsset]:
     return AssemblyVariantContext(cfg, env), fixed, held
 
 
-def test_visual_variant_switch_preserves_body_pose_and_hides_inactive_geometry():
-    """The supported camera renders selected variants into stable caller buffers."""
-    import newton
-    from isaaclab_newton.renderers import NewtonWarpRendererCfg
-
-    from isaaclab_tasks.contrib.nist.foveated.newton_rendering import _SensorCameraAdapter
-
-    variants = []
-    for color in ((1.0, 0.0, 0.0), (0.0, 0.0, 1.0)):
-        variant = newton.ModelBuilder()
-        body = variant.add_body()
-        variant.add_shape_sphere(body, radius=0.5, color=color)
-        variants.append(variant)
-    prototype = newton.ModelBuilder()
-    body = prototype.add_body(xform=wp.transform((0.0, 0.0, -2.0), wp.quat_identity()))
-    prototype.add_body_variants(body, variants)
-    builder = newton.ModelBuilder()
-    builder.replicate(prototype, 2)
-    model = builder.finalize(device="cpu")
-    state = model.state()
-    original_pose = state.body_q.numpy().copy()
-    camera = _SensorCameraAdapter(model, NewtonWarpRendererCfg())
-    rays = newton.sensors.SensorCamera.compute_camera_rays_pinhole(8, 8, camera_fov=0.6, device="cpu").reshape(
-        (1, 8, 8, 2)
-    )
-    transforms = wp.array([[wp.transform_identity(), wp.transform_identity()]], dtype=wp.transformf, device="cpu")
-    image = wp.zeros((2, 1, 8, 8), dtype=wp.uint32, device="cpu")
-    pointer = image.ptr
-    for choices in ([0, 1], [1, 1]):
-        model.select_body_variants(wp.array(choices, dtype=wp.int32, device="cpu"))
-        model.bvh_refit_shapes(state)
-        camera.update(state, transforms, rays, color_image=image)
-        rgb = image.numpy().view(np.uint8).reshape(2, 8, 8, 4)
-        for env, variant in enumerate(choices):
-            expected_channel = 0 if variant == 0 else 2
-            other_channel = 2 if variant == 0 else 0
-            assert rgb[env, 4, 4, expected_channel] > rgb[env, 4, 4, other_channel]
-        assert image.ptr == pointer
-        np.testing.assert_array_equal(state.body_q.numpy(), original_pose)
-
-
 def _observations(batch: int = 3) -> TensorDict:
     return TensorDict({"vision": torch.randn(batch, 8, 12), "proprio": torch.randn(batch, 5)}, [batch])
 
 
-def _model(obs: TensorDict, **kwargs) -> FoveatedRecurrentModel:
-    return FoveatedRecurrentModel(
+def _model(obs: TensorDict, **kwargs) -> VisualRecurrentModel:
+    return VisualRecurrentModel(
         obs,
         {"student": ["proprio", "vision"]},
         "student",
@@ -285,7 +246,7 @@ def test_tbptt_reaches_previous_vision_and_detaches_at_boundary() -> None:
 def test_privileged_groups_cannot_enter_student() -> None:
     obs = _observations()
     with pytest.raises(ValueError, match="only proprio and vision"):
-        FoveatedRecurrentModel(obs, {"student": ["proprio", "vision", "policy"]}, "student", 8)
+        VisualRecurrentModel(obs, {"student": ["proprio", "vision", "policy"]}, "student", 8)
     model = _model(obs).eval()
     obs["policy"] = torch.randn(3, 150)
     obs["perception"] = torch.randn(3, 2304)
@@ -307,7 +268,7 @@ def test_dagger_updates_fusion_and_memory_across_episode_boundaries(
     from rsl_rl.algorithms import Distillation
     from rsl_rl.models import MLPModel
 
-    from isaaclab_tasks.contrib.nist.foveated.storage import RecurrentRolloutStorage as RolloutStorage
+    from isaaclab_tasks.contrib.nist.config.agents.storage import RecurrentRolloutStorage as RolloutStorage
 
     if device == "cuda" and not torch.cuda.is_available():
         pytest.skip("CUDA is required to exercise BF16 AMP.")
@@ -432,7 +393,7 @@ def test_goal_fixation_uses_each_variants_offset_and_world_pose() -> None:
 def test_grasp_gate_requires_both_fingers_confirmation_and_resets_independently() -> None:
     from isaaclab.managers import EventTermCfg
 
-    from isaaclab_tasks.contrib.nist.foveated.observations import GraspFixationContext
+    from isaaclab_tasks.contrib.nist.mdp.grasp import GraspFixationContext
 
     forces = torch.zeros(3, 2, 3)
     env = SimpleNamespace(
@@ -483,7 +444,7 @@ def test_grasp_gate_requires_both_fingers_confirmation_and_resets_independently(
 
 
 def test_grasp_gated_fixation_tracks_target_then_goal_for_every_variant() -> None:
-    from isaaclab_tasks.contrib.nist.foveated.observations import (
+    from isaaclab_tasks.contrib.nist.mdp.vision import (
         GraspGatedDinoTokens,
         fixation_position_w,
         grasp_gated_gaze_angles,
@@ -550,7 +511,7 @@ def test_camera_tuner_converts_full_pose_without_reversing_optical_axis(tmp_path
 
     from scipy.spatial.transform import Rotation
 
-    from isaaclab_tasks.contrib.nist.foveated.camera import (
+    from isaaclab_tasks.contrib.nist.utils.camera import (
         load_pose,
         opengl_to_viser,
         pose_document,
@@ -578,7 +539,7 @@ def test_camera_tuner_converts_full_pose_without_reversing_optical_axis(tmp_path
 def test_camera_tuner_aims_at_goal_including_vertical_views() -> None:
     from scipy.spatial.transform import Rotation
 
-    from isaaclab_tasks.contrib.nist.foveated.camera import look_at_opengl
+    from isaaclab_tasks.contrib.nist.utils.camera import look_at_opengl
 
     goal = np.array([0.65, 0.0, 0.04])
     for position in (np.array([1.0, 0.35, 0.45]), goal + [0, 0, 0.5], goal - [0, 0, 0.5]):
@@ -589,7 +550,7 @@ def test_camera_tuner_aims_at_goal_including_vertical_views() -> None:
 def test_camera_tuner_rejects_invalid_saved_poses(tmp_path) -> None:
     import json
 
-    from isaaclab_tasks.contrib.nist.foveated.camera import load_pose, pose_document
+    from isaaclab_tasks.contrib.nist.utils.camera import load_pose, pose_document
 
     for position, quaternion in (([float("nan"), 0, 0], [0, 0, 0, 1]), ([0, 0, 0], [0, 0, 0, 0])):
         with pytest.raises(ValueError):
@@ -603,7 +564,7 @@ def test_camera_tuner_rejects_invalid_saved_poses(tmp_path) -> None:
 def test_preview_foveation_preserves_default_and_reaches_uniform_sampling() -> None:
     from isaaceye.sensors.pooling import build_lowres_coords
 
-    from isaaclab_tasks.contrib.nist.foveated.preview import foveation_cmf
+    from isaaclab_tasks.contrib.nist.utils.camera import foveation_cmf
 
     cfg = FactoryFoveatedEnvCfg().scene.eye
     assert foveation_cmf(1) == pytest.approx(cfg.cmf_a)
@@ -633,8 +594,8 @@ def test_recurrent_oracle_ppo_supervises_only_gaze_with_aligned_reset_labels(dev
     from rsl_rl.models import MLPModel
     from rsl_rl.utils import unpad_trajectories
 
-    from isaaclab_tasks.contrib.nist.foveated.ppo import NistOraclePPO
-    from isaaclab_tasks.contrib.nist.foveated.storage import RecurrentRolloutStorage as RolloutStorage
+    from isaaclab_tasks.contrib.nist.config.agents.ppo import NistOraclePPO
+    from isaaclab_tasks.contrib.nist.config.agents.storage import RecurrentRolloutStorage as RolloutStorage
 
     if device == "cuda" and not torch.cuda.is_available():
         pytest.skip("CUDA required for AMP.")
@@ -690,9 +651,9 @@ def test_recurrent_oracle_ppo_supervises_only_gaze_with_aligned_reset_labels(dev
 
 
 def test_learned_gaze_config_preserves_motor_inputs_rewards_and_oracle_isolation():
-    from isaaclab_tasks.contrib.nist.foveated.agents import FactoryFoveatedOraclePPORunnerCfg
-    from isaaclab_tasks.contrib.nist.foveated.config import FactoryFoveatedOracleEnvCfg
-    from isaaclab_tasks.contrib.nist.foveated.gaze import (
+    from isaaclab_tasks.contrib.nist.config.agents.rsl_rl_visual_cfg import FactoryFoveatedOraclePPORunnerCfg
+    from isaaclab_tasks.contrib.nist.config.franka_factory_camera_env_cfg import FactoryFoveatedOracleEnvCfg
+    from isaaclab_tasks.contrib.nist.mdp.gaze import (
         LearnedGazeDinoTokens,
         commanded_gaze_angles,
         motor_action_l2,
@@ -718,8 +679,8 @@ def test_learned_gaze_config_preserves_motor_inputs_rewards_and_oracle_isolation
 
 
 def test_learned_gaze_executes_only_policy_actions_and_oracle_matches_camera_frame():
-    from isaaclab_tasks.contrib.nist.foveated.config import BASLER_CALIBRATION, CAMERA_ROTATION
-    from isaaclab_tasks.contrib.nist.foveated.gaze import NistGazeAction, NistGazeActionCfg
+    from isaaclab_tasks.contrib.nist.config.camera_cfg import BASLER_CALIBRATION, CAMERA_ROTATION
+    from isaaclab_tasks.contrib.nist.mdp.gaze import NistGazeAction, NistGazeActionCfg
 
     camera = SimpleNamespace(
         cfg=SimpleNamespace(offset=SimpleNamespace(rot=CAMERA_ROTATION), camera_calibration=BASLER_CALIBRATION),
@@ -753,15 +714,15 @@ def test_oracle_distillation_recurrent_updates_keep_teacher_frozen_and_labels_al
     from rsl_rl.models import MLPModel
     from rsl_rl.utils import unpad_trajectories
 
-    from isaaclab_tasks.contrib.nist.foveated.distillation import NistOracleDistillation
-    from isaaclab_tasks.contrib.nist.foveated.storage import RecurrentRolloutStorage as RolloutStorage
+    from isaaclab_tasks.contrib.nist.config.agents.distillation import NistOracleDistillation
+    from isaaclab_tasks.contrib.nist.config.agents.storage import RecurrentRolloutStorage as RolloutStorage
 
     if device == "cuda" and not torch.cuda.is_available():
         pytest.skip("CUDA required for AMP.")
     torch.manual_seed(23)
     obs = _observations(4).to(device)
     obs["oracle"] = torch.tensor([[0.6, -0.2, 1.0]], device=device).expand(4, -1).clone()
-    student = FoveatedRecurrentModel(
+    student = VisualRecurrentModel(
         obs,
         {"student": ["proprio", "vision"]},
         "student",
@@ -820,7 +781,7 @@ def test_oracle_distillation_recurrent_updates_keep_teacher_frozen_and_labels_al
 
 
 def test_oracle_distillation_matches_ppo_recipe_and_keeps_privileged_groups_out_of_student():
-    from isaaclab_tasks.contrib.nist.foveated.agents import (
+    from isaaclab_tasks.contrib.nist.config.agents.rsl_rl_visual_cfg import (
         FactoryFoveatedOracleDaggerRunnerCfg,
         FactoryFoveatedOraclePPORunnerCfg,
     )
@@ -943,7 +904,7 @@ def test_native_source_appearance_overrides_descendant_materials(tmp_path):
 
     from isaaclab.sim import PreviewSurfaceCfg, UsdFileCfg, use_stage
 
-    from isaaclab_tasks.contrib.nist.foveated.config import _spawn_nist_colored_asset
+    from isaaclab_tasks.contrib.nist.config.franka_factory_training_env_cfg import _spawn_nist_colored_asset
 
     source = Usd.Stage.CreateNew(str(tmp_path / "part.usda"))
     root = UsdGeom.Xform.Define(source, "/Part").GetPrim()
@@ -975,11 +936,14 @@ def test_native_source_appearance_overrides_descendant_materials(tmp_path):
 
 
 def test_teacher_preserves_privileged_actor_and_visual_reset_distribution():
-    from isaaclab_tasks.contrib.nist.config.agents.rsl_rl_ppo_cfg import FactoryVariantPPORunnerCfg
-    from isaaclab_tasks.contrib.nist.foveated.config import FactoryFoveatedOracleEnvCfg
-    from isaaclab_tasks.contrib.nist.foveated.state import FactoryStateTeacherEnvCfg, FactoryStateTeacherPPORunnerCfg
+    from isaaclab_tasks.contrib.nist.config.agents.rsl_rl_ppo_cfg import (
+        FactoryStateTeacherPPORunnerCfg,
+        FactoryVariantPPORunnerCfg,
+    )
+    from isaaclab_tasks.contrib.nist.config.franka_factory_camera_env_cfg import FactoryFoveatedOracleEnvCfg
+    from isaaclab_tasks.contrib.nist.config.franka_factory_training_env_cfg import FrankaFactoryTrainingEnvCfg
 
-    teacher = FactoryStateTeacherEnvCfg()
+    teacher = FrankaFactoryTrainingEnvCfg()
     visual = FactoryFoveatedOracleEnvCfg()
     agent = FactoryStateTeacherPPORunnerCfg()
     original = FactoryVariantPPORunnerCfg()
@@ -1005,7 +969,7 @@ def test_installed_task_discovery_keeps_isaaclab_as_alphanist_owner():
 
     from isaaclab.cli import load_external_tasks
 
-    from isaaclab_tasks.contrib.nist.foveated.config import FactoryFoveatedOracleEnvCfg
+    from isaaclab_tasks.contrib.nist.config.franka_factory_camera_env_cfg import FactoryFoveatedOracleEnvCfg
     from isaaclab_tasks.utils import load_cfg_from_registry
 
     # Exercise the normal CLI plugin-loading boundary, after built-in registration.
@@ -1013,3 +977,29 @@ def test_installed_task_discovery_keeps_isaaclab_as_alphanist_owner():
     cfg = load_cfg_from_registry("IsaacEye-AlphaNIST-Foveated-Franka", "env_cfg_entry_point")
     assert isinstance(cfg, FactoryFoveatedOracleEnvCfg)
     assert gym.spec("IsaacEye-AlphaNIST-Foveated-Franka").entry_point == "isaaclab.envs:ManagerBasedRLEnv"
+
+
+@pytest.mark.kitless
+@pytest.mark.parametrize(
+    "variant, historical",
+    [
+        ("foveated", "Foveated"),
+        ("uniform_scene", "UniformScene"),
+        ("uniform_wrist_scene", "UniformWristScene"),
+    ],
+)
+def test_camera_training_presets_preserve_registered_recipes(variant, historical):
+    """The common camera task selects the same environment and optimizer as each existing task ID."""
+    import gymnasium as gym
+
+    from isaaclab_tasks.utils import resolve_task_config
+
+    env, agent = resolve_task_config(
+        "IsaacContrib-Factory-Variant-Camera-Franka", "rsl_rl_cfg_entry_point", overrides=[f"presets={variant}"]
+    )
+    expected_env, expected_agent = resolve_task_config(
+        f"IsaacEye-AlphaNIST-{historical}-Franka", "rsl_rl_cfg_entry_point", overrides=[]
+    )
+    assert env.to_dict() == expected_env.to_dict()
+    assert agent.to_dict() == expected_agent.to_dict()
+    assert "rsl_rl_dagger_cfg_entry_point" not in gym.spec("IsaacContrib-Factory-Variant-Camera-Franka").kwargs

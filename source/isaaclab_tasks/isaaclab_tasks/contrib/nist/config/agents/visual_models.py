@@ -61,7 +61,7 @@ class VisionFusion(nn.Module):
         return self.readout(torch.cat((tokens[:, 0], spatial), dim=-1))
 
 
-class FoveatedRecurrentModel(RNNModel):
+class VisualRecurrentModel(RNNModel):
     """Frozen DINO tokens, trainable fusion, GRU memory and a SimBa action head.
 
     Only proprioception is empirically normalized. Privileged state and task

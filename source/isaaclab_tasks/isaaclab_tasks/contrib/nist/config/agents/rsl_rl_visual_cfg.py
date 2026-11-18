@@ -13,12 +13,14 @@ from isaaclab_rl.rsl_rl import (
     RslRlMLPModelCfg,
 )
 
-from isaaclab_tasks.contrib.nist.config.agents.rsl_rl_ppo_cfg import FactoryVariantPPORunnerCfg
+from isaaclab_tasks.utils import PresetCfg
+
+from .rsl_rl_ppo_cfg import FactoryPpoAlgorithmCfg, FactoryVariantPPORunnerCfg
 
 
 @configclass
-class FoveatedRecurrentModelCfg:
-    class_name: str = "isaaclab_tasks.contrib.nist.foveated.models:FoveatedRecurrentModel"
+class VisualRecurrentModelCfg:
+    class_name: str = "isaaclab_tasks.contrib.nist.config.agents.visual_models:VisualRecurrentModel"
     fusion_dim: int = 128
     fusion_width: int = 256
     fusion_heads: int = 4
@@ -43,7 +45,7 @@ class FactoryFoveatedDaggerRunnerCfg(RslRlDistillationRunnerCfg):
     save_interval = 100
     experiment_name = "nist_foveated_dagger"
     obs_groups = {"student": ["proprio", "vision"], "teacher": ["policy", "perception"]}
-    student = FoveatedRecurrentModelCfg(use_mixed_precision=True)
+    student = VisualRecurrentModelCfg(use_mixed_precision=True)
     teacher = FactoryVariantPPORunnerCfg().actor
     algorithm = RslRlDistillationAlgorithmCfg(
         num_learning_epochs=1,
@@ -60,57 +62,46 @@ class FactoryFoveatedDaggerRunnerCfg(RslRlDistillationRunnerCfg):
 
 
 @configclass
-class FactoryFoveatedPPORunnerCfg(FactoryVariantPPORunnerCfg):
+class FactoryVisualPPORunnerCfg(FactoryVariantPPORunnerCfg):
     logger = "wandb"
     wandb_project = "fovi-alpha-nist"
-    experiment_name = "nist_foveated_ppo"
+    experiment_name = "nist_visual_ppo"
     obs_groups = {"actor": ["proprio", "vision"], "critic": ["policy", "perception"]}
-    actor = FoveatedRecurrentModelCfg(
-        distribution_cfg=RslRlMLPModelCfg.GaussianDistributionCfg(init_std=0.3, std_type="scalar")
-    )
-
-
-@configclass
-class NistOraclePpoAlgorithmCfg:
-    """Resolved Alpha NIST PPO settings with gaze-only supervision."""
-
-    class_name: str = "isaaclab_tasks.contrib.nist.foveated.ppo:NistOraclePPO"
-    value_loss_coef: float = 1.0
-    use_clipped_value_loss: bool = True
-    clip_param: float = 0.2
-    entropy_coef: float = 6e-3
-    num_learning_epochs: int = 5
-    num_mini_batches: int = 4
-    learning_rate: float = 1e-4
-    schedule: str = "fixed"
-    gamma: float = 0.995
-    lam: float = 0.90
-    desired_kl: float = 0.01
-    max_grad_norm: float = 1.0
-    rnd_cfg: dict | None = None
-    symmetry_cfg: dict | None = None
-    oracle_weight: float = 1.0
-    oracle_std: float = 1e-4
-
-
-@configclass
-class FactoryFoveatedOraclePPORunnerCfg(FactoryFoveatedPPORunnerCfg):
-    experiment_name = "nist_foveated_oracle_ppo"
-    algorithm = NistOraclePpoAlgorithmCfg()
-    actor = FoveatedRecurrentModelCfg(
+    actor = VisualRecurrentModelCfg(
         use_mixed_precision=True,
         distribution_cfg=RslRlMLPModelCfg.GaussianDistributionCfg(init_std=0.3, std_type="scalar"),
     )
 
 
 @configclass
-class FactoryUniformScenePPORunnerCfg(FactoryFoveatedOraclePPORunnerCfg):
+class NistVisualPpoAlgorithmCfg(FactoryPpoAlgorithmCfg):
+    """Shared recurrent visual PPO settings for the pinned Factory training library."""
+
+    class_name: str = "isaaclab_tasks.contrib.nist.config.agents.ppo:NistVisualPPO"
+    schedule: str = "fixed"
+    rnd_cfg: dict | None = None
+    symmetry_cfg: dict | None = None
+
+
+@configclass
+class NistOraclePpoAlgorithmCfg(NistVisualPpoAlgorithmCfg):
+    class_name: str = "isaaclab_tasks.contrib.nist.config.agents.ppo:NistOraclePPO"
+    oracle_weight: float = 1.0
+    oracle_std: float = 1e-4
+
+
+@configclass
+class FactoryFoveatedOraclePPORunnerCfg(FactoryVisualPPORunnerCfg):
+    experiment_name = "nist_foveated_oracle_ppo"
+    algorithm = NistOraclePpoAlgorithmCfg()
+
+
+@configclass
+class FactoryUniformScenePPORunnerCfg(FactoryVisualPPORunnerCfg):
     """Match the recurrent PPO optimizer while removing camera actions and supervision."""
 
     experiment_name = "nist_uniform_scene_ppo"
-    algorithm = NistOraclePpoAlgorithmCfg(
-        class_name="isaaclab_tasks.contrib.nist.foveated.ppo:NistVisualPPO", oracle_weight=0.0
-    )
+    algorithm = NistVisualPpoAlgorithmCfg()
 
 
 @configclass
@@ -120,7 +111,7 @@ class FactoryUniformWristScenePPORunnerCfg(FactoryUniformScenePPORunnerCfg):
 
 @configclass
 class NistOracleDistillationAlgorithmCfg(RslRlDistillationAlgorithmCfg):
-    class_name: str = "isaaclab_tasks.contrib.nist.foveated.distillation:NistOracleDistillation"
+    class_name: str = "isaaclab_tasks.contrib.nist.config.agents.distillation:NistOracleDistillation"
     num_learning_epochs: int = 5
     num_mini_batches: int = 4
     gradient_length: int = 32
@@ -141,3 +132,11 @@ class FactoryFoveatedOracleDaggerRunnerCfg(FactoryFoveatedDaggerRunnerCfg):
     init_at_random_ep_len = True
     student = FactoryFoveatedOraclePPORunnerCfg().actor
     algorithm = NistOracleDistillationAlgorithmCfg()
+
+
+@configclass
+class FactoryCameraPPORunnerCfg(PresetCfg):
+    foveated = FactoryFoveatedOraclePPORunnerCfg()
+    uniform_scene = FactoryUniformScenePPORunnerCfg()
+    uniform_wrist_scene = FactoryUniformWristScenePPORunnerCfg()
+    default = foveated

@@ -4,12 +4,13 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 
-"""AlphaNIST rendering through Newton's native body-variant camera."""
+"""Rendering through Newton's native body-variant camera."""
 
 import newton
-from isaaclab_newton.renderers.newton_warp_renderer import NewtonWarpRenderer
 
 from isaaclab.renderers import RenderBufferKind
+
+from isaaclab_newton.renderers.newton_warp_renderer import NewtonWarpRenderer
 
 
 class _SensorCameraAdapter:
@@ -63,7 +64,7 @@ class _SensorCameraAdapter:
         )
 
 
-class NistVariantNewtonRenderer(NewtonWarpRenderer):
+class NewtonVariantWarpRenderer(NewtonWarpRenderer):
     """Render native selected variants without maintaining a second visual model."""
 
     def initialize(self):

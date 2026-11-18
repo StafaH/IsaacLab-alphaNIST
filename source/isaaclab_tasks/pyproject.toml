@@ -41,7 +41,7 @@ where = ["."]
 include = ["isaaclab_tasks", "isaaclab_tasks.*"]
 
 [tool.setuptools.package-data]
-"isaaclab_tasks.contrib.nist.foveated" = ["RSL_RL_LICENSE"]
+"isaaclab_tasks.contrib.nist.config.agents" = ["RSL_RL_LICENSE"]
 "*" = ["*.pyi"]
 
 "isaaclab_tasks.contrib.nist" = ["assets/**/*", "checkpoints/*.pt"]

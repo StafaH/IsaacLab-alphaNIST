@@ -6,6 +6,7 @@
 """Portable camera extrinsics and electronic fixation for AlphaNIST."""
 
 import json
+import math
 from pathlib import Path
 
 import numpy as np
@@ -14,7 +15,7 @@ from scipy.spatial.transform import Rotation
 
 from isaaclab.utils.math import matrix_from_quat
 
-from .observations import goal_position_w
+from ..mdp.vision import goal_position_w
 
 _CV_TO_GL = Rotation.from_rotvec([np.pi, 0, 0])
 
@@ -92,3 +93,14 @@ def apply_mount_pose(env, position, quaternion_xyzw, track_goal: bool, *, eye=No
     eye.set_calibrated_angles(angles)
     if render:
         eye.update(0.0, force_recompute=True)
+
+
+def foveation_cmf(strength: float, default_cmf: float = 0.0075) -> float:
+    """Map preview strength to CMF: zero is uniform, one is the task default."""
+    if not math.isfinite(strength) or not 0 <= strength <= 2:
+        raise ValueError("Foveation strength must be between 0 and 2.")
+    # A finite uniform limit keeps the existing analytic LUT inverse valid.
+    # Its deviation from uniform angular sampling is within float32 rounding.
+    if strength == 0:
+        return 1e8
+    return 0.5 / math.expm1(strength * math.log1p(0.5 / default_cmf))

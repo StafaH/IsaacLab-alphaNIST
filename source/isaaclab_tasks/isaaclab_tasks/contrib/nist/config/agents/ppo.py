@@ -30,37 +30,18 @@ from rsl_rl.utils import resolve_callable, resolve_obs_groups, unpad_trajectorie
 from .storage import RecurrentRolloutStorage
 
 
-class NistOraclePPO(PPO):
-    """Optimize robot PPO and the grasp-gated gaze oracle in one backward pass."""
+class NistVisualPPO(PPO):
+    """Memory-bounded recurrent PPO shared by all AlphaNIST camera variants."""
 
-    def __init__(self, *args, oracle_weight=1.0, oracle_std=1e-4, **kwargs):
-        if not math.isfinite(oracle_weight) or oracle_weight < 0:
-            raise ValueError("oracle_weight must be finite and nonnegative.")
-        if not math.isfinite(oracle_std) or oracle_std <= 0:
-            raise ValueError("oracle_std must be finite and positive.")
+    def __init__(self, *args, **kwargs):
         if kwargs.get("schedule", "adaptive") != "fixed":
-            raise ValueError("Oracle gaze supervision requires a fixed learning rate.")
+            raise ValueError("Visual PPO requires a fixed learning rate.")
         if kwargs.get("rnd_cfg") is not None or kwargs.get("symmetry_cfg") is not None:
-            raise ValueError("AlphaNIST oracle PPO does not support RND or symmetry augmentation.")
+            raise ValueError("AlphaNIST visual PPO does not support RND or symmetry augmentation.")
         super().__init__(*args, **kwargs)
-        self.oracle_weight = oracle_weight
-        self.oracle_std = oracle_std
 
     def compute_auxiliary_loss(self, batch: RolloutStorage.Batch) -> tuple[torch.Tensor, dict[str, float]]:
-        labels = batch.observations["oracle"]
-        if batch.masks is not None:
-            labels = unpad_trajectories(labels, batch.masks)
-        labels = labels.reshape(-1, 3)
-        loss = gaze_loss(
-            self.actor.output_mean[..., -2:].reshape(-1, 2).float(),
-            self.actor.output_std[..., -2:].reshape(-1, 2).float(),
-            labels,
-            self.oracle_std,
-        )
-        return self.oracle_weight * loss, {
-            "oracle": loss.detach().item(),
-            "oracle_valid": (labels[:, 2] > 0.5).float().mean().item(),
-        }
+        return self.actor.output_mean.new_zeros(()), {}
 
     def update(self) -> dict[str, float]:
         losses = self._update()
@@ -134,7 +115,7 @@ class NistOraclePPO(PPO):
         return losses
 
     @staticmethod
-    def construct_algorithm(obs, env, cfg: dict, device: str) -> NistOraclePPO:
+    def construct_algorithm(obs, env, cfg: dict, device: str) -> NistVisualPPO:
         """Inject bounded storage without patching the RSL-RL runner or factory."""
         alg_class = resolve_callable(cfg["algorithm"].pop("class_name"))
         actor_class = resolve_callable(cfg["actor"].pop("class_name"))
@@ -164,8 +145,30 @@ class NistOraclePPO(PPO):
         return algorithm
 
 
-class NistVisualPPO(NistOraclePPO):
-    """Reuse bounded recurrent PPO with motor actions and no oracle observations."""
+class NistOraclePPO(NistVisualPPO):
+    """Add gaze supervision to the shared visual PPO update."""
 
-    def compute_auxiliary_loss(self, batch):
-        return self.actor.output_mean.new_zeros(()), {}
+    def __init__(self, *args, oracle_weight=1.0, oracle_std=1e-4, **kwargs):
+        if not math.isfinite(oracle_weight) or oracle_weight < 0:
+            raise ValueError("oracle_weight must be finite and nonnegative.")
+        if not math.isfinite(oracle_std) or oracle_std <= 0:
+            raise ValueError("oracle_std must be finite and positive.")
+        super().__init__(*args, **kwargs)
+        self.oracle_weight = oracle_weight
+        self.oracle_std = oracle_std
+
+    def compute_auxiliary_loss(self, batch: RolloutStorage.Batch) -> tuple[torch.Tensor, dict[str, float]]:
+        labels = batch.observations["oracle"]
+        if batch.masks is not None:
+            labels = unpad_trajectories(labels, batch.masks)
+        labels = labels.reshape(-1, 3)
+        loss = gaze_loss(
+            self.actor.output_mean[..., -2:].reshape(-1, 2).float(),
+            self.actor.output_std[..., -2:].reshape(-1, 2).float(),
+            labels,
+            self.oracle_std,
+        )
+        return self.oracle_weight * loss, {
+            "oracle": loss.detach().item(),
+            "oracle_valid": (labels[:, 2] > 0.5).float().mean().item(),
+        }

@@ -16,7 +16,8 @@ from isaaclab.managers import ActionTerm, ActionTermCfg
 from isaaclab.utils.configclass import configclass
 from isaaclab.utils.math import quat_apply_inverse
 
-from .observations import GoalDinoTokens, fixation_position_w, grasp_fixation_context
+from .grasp import grasp_fixation_context
+from .vision import GoalDinoTokens, fixation_position_w
 
 
 class NistGazeAction(ActionTerm):

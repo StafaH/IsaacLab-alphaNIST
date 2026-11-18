@@ -3,7 +3,7 @@
 This repository is the primary AlphaNIST research workspace. IsaacEye's reusable sensors,
 fixation helpers and DINO/fusion code remain in **fovi-dex**. AlphaNIST task
 configs, policies and backend adapters live in
-`source/isaaclab_tasks/isaaclab_tasks/contrib/nist/foveated`. Newton and MuJoCo Warp remain
+`source/isaaclab_tasks/isaaclab_tasks/contrib/nist`. Newton and MuJoCo Warp remain
 separate dependencies. The `alphanist` extra installs IsaacEye from that repository's
 standalone `source/isaaceye` package, without installing the unrelated Dex task stack.
 
@@ -50,23 +50,36 @@ packaging tools described below retain its verified assets and Fovi wheel.
 
 ## Train, resume and compare
 
-The module launcher registers the local AlphaNIST tasks before resolving CLI
-configuration. The default task is `IsaacEye-AlphaNIST-Foveated-Franka`.
+The standard Isaac Lab CLI discovers all task IDs. The common camera task,
+`IsaacContrib-Factory-Variant-Camera-Franka`, composes matching environment and PPO
+recipes through `presets=foveated` (default), `presets=uniform_scene`, or
+`presets=uniform_wrist_scene`. DAgger is available on the existing foveated task ID.
+
+The camera-free compact scene/reset configuration lives in
+`config/franka_factory_training_env_cfg.py`. Camera rigs and calibration live in
+`config/camera_cfg.py`; `config/franka_factory_camera_env_cfg.py` composes each rig
+and its observations onto that shared task. Recurrent models, storage, and PPO/DAgger
+implementations live with their recipes in `config/agents/`. Task terms live in
+`mdp/`, camera tools in `utils/camera.py`, and native variant renderer adaptation in
+`isaaclab_newton.renderers.newton_variant_warp_renderer`. The state teacher imports
+no IsaacEye or Fovi code. Existing task IDs retain the same resolved recipes.
 
 ```bash
 # PPO learns motor actions from rewards and gaze from oracle supervision.
-uv run --extra alphanist python -m isaaclab_tasks.contrib.nist.foveated.train \
+uv run --extra alphanist isaaclab train \
+  --task IsaacContrib-Factory-Variant-Camera-Franka --rl_library rsl_rl presets=foveated \
   --num_envs 16 --max_iterations 2 --visualizer none --logger tensorboard \
   env.observations.vision.tokens.params.reference="$ALPHANIST_DINO"
 
 # BC/DAgger learns motor actions from a frozen privileged teacher.
-uv run --extra alphanist python -m isaaclab_tasks.contrib.nist.foveated.train \
+uv run --extra alphanist isaaclab train \
+  --task IsaacEye-AlphaNIST-Foveated-Franka --rl_library rsl_rl \
   --agent rsl_rl_dagger_cfg_entry_point --checkpoint "$ALPHANIST_TEACHER" \
   --num_envs 16 --max_iterations 2 --visualizer none --logger tensorboard \
   env.observations.vision.tokens.params.reference="$ALPHANIST_DINO"
 
 # Fresh privileged teacher in the same compact scene; no camera/DINO observations.
-uv run --extra alphanist python -m isaaclab_tasks.contrib.nist.foveated.train \
+uv run --extra alphanist isaaclab train --rl_library rsl_rl \
   --task IsaacEye-AlphaNIST-StateTeacher-Franka \
   --num_envs 16 --max_iterations 2 --visualizer none --logger tensorboard
 ```
@@ -76,15 +89,17 @@ agent recipe. `--max_iterations` specifies additional updates. Checkpoint observ
 and action dimensions must remain compatible. Historical policies require further
 training to learn the corrected grasp-recovery and symmetry-aware success behavior.
 
-Select `--task IsaacEye-AlphaNIST-UniformScene-Franka` or
-`--task IsaacEye-AlphaNIST-UniformWristScene-Franka` on the PPO command for matched
-uniform camera comparisons. These baselines have motor actions only; BC is not registered.
+Select `presets=uniform_scene` or `presets=uniform_wrist_scene` on the common camera
+PPO command for matched uniform comparisons. The existing
+`IsaacEye-AlphaNIST-UniformScene-Franka` and `IsaacEye-AlphaNIST-UniformWristScene-Franka`
+IDs remain available. These baselines have motor actions only; BC is not registered.
 
-For distributed training, replace the Python module invocation with:
+For distributed PPO training, launch the same CLI under torchrun:
 
 ```bash
 uv run --extra alphanist python -m torch.distributed.run \
-  --standalone --nproc_per_node=2 -m isaaclab_tasks.contrib.nist.foveated.train \
+  --standalone --nproc_per_node=2 -m isaaclab train \
+  --task IsaacContrib-Factory-Variant-Camera-Franka --rl_library rsl_rl presets=foveated \
   --distributed --num_envs 16 --max_iterations 2 --visualizer none --logger tensorboard \
   env.observations.vision.tokens.params.reference="$ALPHANIST_DINO"
 ```
