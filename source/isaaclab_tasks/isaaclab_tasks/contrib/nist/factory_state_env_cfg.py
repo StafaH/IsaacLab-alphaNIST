@@ -83,7 +83,6 @@ class FactoryStateEnvCfg(FactoryVariantEnvCfg):
     equivalent-end insertion criteria. Historical reset banks are not required.
     """
 
-    class_type: type | str = "isaaclab_tasks.contrib.nist.factory_state_env:FactoryStateEnv"
     observations: FactoryStateObservationsCfg = FactoryStateObservationsCfg()
     actions = RobotActionsCfg().rate_limited_gripper
     rewards: FactoryStateRewardsCfg = FactoryStateRewardsCfg()

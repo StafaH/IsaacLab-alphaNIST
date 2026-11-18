@@ -19,8 +19,13 @@ Authenticate Git for the private GitHub repositories and NVIDIA GitLab, then run
 uv sync --extra alphanist --extra wandb
 ```
 
-The `alphanist` and `isaacsim` extras cannot be combined: the native DINO recipe
-and the optional Kit runtime require incompatible dependency versions.
+To install the optional Isaac Sim runtime alongside perception, add `--extra isaacsim`
+to the install command. This also works with `--extra alphanist-research`. The root
+dependency overrides select a newer Click compatible with the Hugging Face stack;
+Isaac Sim 6.2 headless PhysX stepping, RTX camera output, and DINO inference were
+validated together with Click 8.5.1. This compatibility check does not establish
+AlphaNIST training parity on Isaac Sim; the recipes below retain their native Warp
+physics and renderer selections.
 
 The source pins in `pyproject.toml` and `uv.lock` select the reviewed stack.
 IsaacEye is pinned to the migration that removes its AlphaNIST package and task
@@ -65,8 +70,8 @@ The camera-free compact scene/reset configuration lives in
 `config/camera_cfg.py`; `config/franka_factory_camera_env_cfg.py` composes each rig
 and its observations onto that shared task. Recurrent models, storage, and PPO/DAgger
 implementations live with their recipes in `config/agents/`. Task terms live in
-`mdp/`, camera tools in `utils/camera.py`, and native variant renderer adaptation in
-`isaaclab_newton.renderers.newton_variant_warp_renderer`. The state teacher imports
+`mdp/`, camera tools in `utils/camera.py`, and native rendering in
+`isaaclab_newton.renderers.newton_warp_renderer`. The state teacher imports
 no IsaacEye or Fovi code. Existing task IDs retain the same resolved recipes.
 
 ```bash
@@ -112,9 +117,6 @@ uv run --extra alphanist python -m torch.distributed.run \
 Environment counts are per GPU and divisible by four. Use a reset bank large enough
 to cover every reset-label/assembly cell. Regenerate memory calibrations for this
 simulator stack; old environment-count recommendations do not establish safe capacity.
-
-Research setup, calibration, Osmo, camera tuning, browser replay and report tools
-are integrated by the following research-tools PR in this stack.
 
 ## Optional gripper timing and joint diagnostics
 
@@ -188,14 +190,14 @@ likelihood, entropy, and KL calculations. PPO retains the rollout-time readiness
 flag for its update. Arm standard deviations depend on state and are bounded to
 `[0.05, 2.0]`; gripper standard deviation is a learned scalar.
 
-Executed arm increments are capped at `[0.14, 0.14, 0.13, 0.11, 0.21, 0.33, 0.63]`
-radians for the task's standard action scales. Gripper commands are capped to
-`[-1, 1]`. The environment clips out of place before managers record actions;
-PPO retains its original Gaussian samples and likelihoods. Action penalties apply
-to the arm, while accepted gripper switches have a separate penalty. Each
-episode's first accepted command is free. The arm keeps the vanilla relative
-target behavior. JIT/ONNX exports apply the same command bounds and gripper holding
-as task execution; eager stochastic actor output remains the requested sample.
+Action means and Gaussian samples remain unbounded in policy units. The
+`[0.05, 2.0]` bounds above apply to standard deviation, not action commands.
+The task uses the standard managed environment, without an execution-clipping
+subclass, and JIT/ONNX exports retain requested mean commands and gripper
+cooldown holding. Command limits are a separate task-execution capability.
+Action penalties apply to the arm, while accepted gripper switches have a
+separate penalty. Each episode's first accepted command is free. The arm keeps
+the vanilla relative target behavior.
 
 This is an opt-in policy capability, not a reproduction of the November 1
 reference experiment. The task retains the vanilla 20 assemblies, seven reset
@@ -259,3 +261,113 @@ has joint angular error 0.030 but reference tilt approximately 0.0212 radians,
 so only the reference accepts it. Matching those rod/peg criteria is separate
 work; this preset does not establish full reference-task parity or training
 performance. Reset flip augmentation is also separate.
+
+## Research development and reproducible runtimes
+
+Research code lives in `research/alpha_nist_tools` and its tests in
+`research/tests`. Install the research extra for these
+commands; it includes the `alphanist` extra and the preview/report dependencies:
+
+```bash
+uv sync --extra alphanist-research
+uv run --no-sync python -m alpha_nist_tools.checkout --workspace ..
+```
+
+Keep this IsaacLab checkout in the new workspace next to the dependency checkouts.
+`checkout` uses `alpha_nist_tools/revisions.json` and refuses to alter existing
+checkouts at different revisions. The primary IsaacLab revision is the clean,
+committed checkout used when building the bundle; it is recorded in the resulting
+manifest. There is no separate research-tool checkout or runtime package.
+
+The research launcher makes the softened SGS curriculum explicit: `kappa=0.25`,
+`eps=0.25`. These defaults apply to research training, calibration and Osmo; override
+both flags to run a different experiment. The resolved sampler settings are saved
+in the native training configuration, and calibration records include them.
+
+```bash
+uv run --no-sync python -m alpha_nist_tools.train \
+  --sgs-kappa 0.25 --sgs-eps 0.25 \
+  --num_envs 16 --max_iterations 2 --visualizer none --logger tensorboard \
+  env.observations.vision.tokens.params.reference="$ALPHANIST_DINO"
+```
+
+All task, teacher, DAgger, resume and distributed options from the preceding section
+also work with `alpha_nist_tools.train`. Native task launchers retain their upstream
+defaults; use the research launcher to select the softened curriculum.
+
+Commit source changes before packaging. The builder verifies the asset bundle,
+exports this checkout's locked Python requirements, and archives the current
+IsaacLab and recorded external dependency sources. Bootstrap builds/installs
+Newton, MuJoCo Warp, RSL-RL and IsaacEye from those source archives. Only assets,
+weights, the bootstrap binary and the verified Fovi wheel are retained from the
+historical bundle; historical simulator wheels and requirements are discarded.
+
+```bash
+uv run --no-sync python -m alpha_nist_tools.prepare \
+  --runtime-bundle artifacts/legacy-runtime --output ../bundles/alphanist-team
+# Add --checkpoint /absolute/path/model.pt to include resume.pt.
+uv run --no-sync python -m alpha_nist_tools.bootstrap \
+  --bundle ../bundles/alphanist-team --runtime ../runtimes/alphanist-team
+```
+
+Bootstrap verifies every input checksum and writes `runtime.json` with source
+revisions, bundle identity and the merged asset root. Runtime directories must be
+new. Run calibration with that runtime's Python and an allocated GPU UUID:
+
+```bash
+../runtimes/alphanist-team/.venv/bin/python -m alpha_nist_tools.calibrate \
+  --bundle ../bundles/alphanist-team --recipe ppo --gpu-uuid "$GPU_UUID" \
+  --output ../calibration/team-ppo
+```
+
+For BC, use `--recipe bc --checkpoint "$ALPHANIST_TEACHER"`. Calibrate each task,
+recipe, initialization and curriculum independently. Selection requires a sustained
+64-update run with normal episode lengths and distributed memory headroom. For a
+bounded diagnostic, add `--counts 16 --probe-iterations 64`; this produces
+measurements, not an approved environment-count selection. `--episode-steps` is a
+reset-stress diagnostic only and cannot approve production counts.
+
+Generate a reviewable Osmo spec using `selection.json` from this exact bundle:
+
+```bash
+uv run --no-sync python -m alpha_nist_tools.osmo \
+  --bundle ../bundles/alphanist-team --recipe ppo --name alphanist-team-ppo \
+  --storage-url "$BUNDLE_STORAGE_URL" --spec ../jobs/team-ppo.yaml \
+  --calibration ../calibration/team-ppo/selection.json \
+  --nodes 2 --gpus-per-node 4 --envs-per-gpu "$ENVS_PER_GPU"
+```
+
+The selected environment count, task, recipe, checkpoint and SGS settings must
+match the calibration. Add `--submit` to upload and launch. Use `--nodes 8` and
+`--gpus-per-node 4` for the current 32-GPU topology, after calibration on its GPUs.
+Resume requires a bundle prepared with `--checkpoint` and launch `--resume`.
+
+## Playback, camera tuning and browser reports
+
+```bash
+uv run --no-sync python -m alpha_nist_tools.play \
+  --checkpoint "$POLICY_CHECKPOINT" --dino_checkpoint "$ALPHANIST_DINO" \
+  --num_envs 4 --steps 100 --reset_every 25 --visualizer none \
+  --output ../replays/team-smoke
+uv run --no-sync python -m alpha_nist_tools.tune \
+  --num_envs 4 --output ../camera-tuning/team
+# Add --uniform for uniform cameras, or --smoke for bounded preview captures.
+```
+
+Playback restores saved model dimensions, resets recurrent state and saves retinal
+snapshots. Uniform policies require the corresponding explicit `--task` selector.
+The Viser tuner uses native Newton geometry and camera output, including the active
+assembly variant; save its camera pose for subsequent captures.
+
+`python -m alpha_nist_tools.report.record_ppo_snapshot --help` documents frozen
+reset-bank recording, termination auditing and browser replay export. It accepts
+`--checkpoint`, `--dino_checkpoint`, `--reset_bank`, `--run_id`, `--output`, and
+`--task`. Browser assets and report templates ship with the `alpha-nist-research` package.
+For browser UI checks, run `npm ci` in `research/`; its `build:replay`
+script rebuilds the bundled viewer. The `scripts/check_*.cjs` utilities inspect a
+generated capture with Playwright installed in the development environment. Run research unit checks with:
+
+```bash
+uv run --extra alphanist-research --extra test python -m pytest \
+  research/tests -q
+```

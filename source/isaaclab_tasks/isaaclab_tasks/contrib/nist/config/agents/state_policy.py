@@ -16,7 +16,6 @@ from tensordict import TensorDict
 from torch import nn
 from torch.distributions import Normal, kl_divergence
 
-from ...mdp.decision_control import FACTORY_DECISION_ACTION_CAPS
 from .models import SimBaModel
 
 
@@ -25,8 +24,8 @@ class FactoryDecisionHeteroscedasticDistribution(Distribution):
 
     The network emits seven means, seven log standard deviations, and one gripper mean.
     The gripper has one learned log standard deviation. Cooldown steps hold its accepted
-    command and exclude it from likelihood, entropy, and KL. Action clipping is handled
-    by the environment, preserving the likelihood of the requested Gaussian arm actions.
+    command and exclude it from likelihood, entropy, and KL. Requested actions remain
+    unbounded; standard-deviation bounds control exploration rather than command limits.
     """
 
     def __init__(self, output_dim: int, init_std: float = 1.0, std_range: tuple[float, float] = (0.05, 2.0)) -> None:
@@ -133,7 +132,7 @@ class FactoryStateDecisionActor(SimBaModel):
         return super().get_latent(obs, masks, hidden_state)
 
     def as_jit(self) -> nn.Module:
-        """Export executed commands with the same caps and cooldown holding as the task."""
+        """Export requested mean commands with the accepted gripper held during cooldown."""
         return _FactoryStateExport(self)
 
     def as_onnx(self, verbose: bool = False) -> nn.Module:
@@ -150,14 +149,13 @@ class _FactoryStateExport(nn.Module):
     def __init__(self, model: FactoryStateDecisionActor, verbose: bool = False) -> None:
         super().__init__()
         self.desired = SimBaModel.as_jit(model)
-        self.register_buffer("caps", next(model.parameters()).detach().new_tensor(FACTORY_DECISION_ACTION_CAPS))
         self.state_dim = model.obs_dim
         self.geometry_shape = model.encoder_input_shapes["perception"]
         self.verbose = verbose
 
     def forward(self, policy: torch.Tensor, perception: torch.Tensor) -> torch.Tensor:
-        """Convert requested means into the capped commands executed by the environment."""
-        actions = self.desired(policy, perception).clamp(-self.caps, self.caps)
+        """Return unbounded requested means, holding the gripper command during cooldown."""
+        actions = self.desired(policy, perception)
         gripper = torch.where(policy[..., -1:] <= 0.0, actions[..., 7:], 2.0 * policy[..., -2:-1] - 1.0)
         return torch.cat((actions[..., :7], gripper), dim=-1)
 
@@ -166,7 +164,8 @@ class _FactoryStateExport(nn.Module):
         self.desired.reset()
 
     def get_dummy_inputs(self) -> tuple[torch.Tensor, torch.Tensor]:
-        return self.caps.new_zeros((1, self.state_dim)), self.caps.new_zeros((1, *self.geometry_shape))
+        parameter = next(self.desired.parameters())
+        return parameter.new_zeros((1, self.state_dim)), parameter.new_zeros((1, *self.geometry_shape))
 
     @property
     def input_names(self) -> list[str]:
