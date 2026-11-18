@@ -182,6 +182,9 @@ class DirectMARLEnv(gym.Env):
         ) and (self.cfg.sim.render_interval % self.cfg.decimation != 0)
         self.sim.backend_manager.set_decimation(1 if render_within_step else self.cfg.decimation)
         self._physics_handles_decimation = not render_within_step and self.sim.backend_manager.handles_decimation()
+        # export after asset initialization, before startup events
+        if self.cfg.scene.export_usd_path is not None:
+            self.scene.export_to_usd(self.cfg.scene.export_usd_path)
 
         # check if debug visualization is has been implemented by the environment
         source_code = inspect.getsource(self._set_debug_vis_impl)
