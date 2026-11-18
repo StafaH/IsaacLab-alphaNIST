@@ -1,0 +1,1 @@
+* Added opt-in NIST joint velocity and torque diagnostics sampled once per simulated second without explicit host synchronization, caching joint mappings, log keys, and reduction workspace between samples.

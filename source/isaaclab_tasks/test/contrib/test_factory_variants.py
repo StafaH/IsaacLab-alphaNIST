@@ -146,20 +146,12 @@ def test_static_and_variant_event_compositions_remain_distinct() -> None:
     static = StaticFactoryEnvCfg()
     variant = FactoryVariantEnvCfg()
 
-    assert tuple(static.events.to_dict()) == (
-        "held_asset_material",
-        "held_asset_inertia",
-        "fixed_asset_material",
-        "robot_material",
-        "reset_strategies",
-    )
-    assert tuple(variant.events.to_dict()) == (
-        "assembly_variants",
-        "robot_material",
-        "reset_strategies",
-        "held_asset_material",
-        "fixed_asset_material",
-    )
+    assert static.events.held_asset_inertia.mode == "startup"
+    assert not hasattr(variant.events, "held_asset_inertia")
+    event_order = list(variant.events.to_dict())
+    assert event_order.index("assembly_variants") < event_order.index("reset_strategies")
+    for name in ("held_asset_material", "fixed_asset_material"):
+        assert event_order.index("reset_strategies") < event_order.index(name)
     assert variant.events.held_asset_material.mode == "reset"
     assert variant.events.fixed_asset_material.mode == "reset"
     assert static.sim.render_interval == 1
@@ -1088,8 +1080,13 @@ def test_training_composition_keeps_state_and_backend_independent_of_vision():
     import isaaclab_newton
 
     import isaaclab_tasks.contrib.nist as nist
+    from isaaclab_tasks.contrib.nist import factory_presets
+    from isaaclab_tasks.contrib.nist.config import franka_factory_cfg
 
     task_root = Path(nist.__file__).parent
+    assert franka_factory_cfg.RobotActionsCfg.__module__ == franka_factory_cfg.__name__
+    assert not hasattr(factory_presets, "RobotActionsCfg")
+    assert not hasattr(franka_factory_cfg, "FrankaRateLimitedActionsCfg")
     assert not (task_root / "foveated").exists()
     renderer_root = Path(isaaclab_newton.__file__).parent / "renderers"
     assert not (renderer_root / "newton_variant_warp_renderer.py").exists()

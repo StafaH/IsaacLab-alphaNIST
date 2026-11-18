@@ -3,11 +3,10 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Franka Panda robot bindings.
+"""Franka Panda defaults and action presets for Factory tasks.
 
-The task ships a single robot, so these bind the ``default`` of each robot preset
-rather than a named variant -- ``IsaacContrib-Factory-Franka`` needs no
-``presets=franka`` to select it.
+The task ships one robot, so its defaults need no ``presets=franka`` selector.
+Action choices are declared together in :class:`RobotActionsCfg`.
 """
 
 from __future__ import annotations
@@ -16,7 +15,7 @@ __all__: list[str] = []
 
 from isaaclab.utils import configclass
 
-from isaaclab_tasks.utils import preset
+from isaaclab_tasks.utils import PresetCfg, preset
 
 from .. import mdp
 from ..assembly_keypoints import PANDA_HAND
@@ -27,7 +26,6 @@ from ..factory_presets import (
     GripperJointNamesCfg,
     IKJointNamesCfg,
     JointEffortNamesCfg,
-    RobotActionsCfg,
     RobotArticulationCfg,
 )
 
@@ -62,4 +60,17 @@ class FrankaActionsCfg:
     )
 
 
-RobotActionsCfg.default = FrankaActionsCfg()
+@configclass
+class RobotActionsCfg(PresetCfg):
+    """Declare Franka action choices here, without patching a separate preset registry."""
+
+    default = FrankaActionsCfg()
+    rate_limited_gripper = default.replace(
+        gripper_action=mdp.RateLimitedBinaryJointPositionActionCfg(
+            asset_name="robot",
+            joint_names=["panda_finger.*"],
+            open_command_expr={"panda_finger_.*": 0.04},
+            close_command_expr={"panda_finger_.*": 0.0},
+            control_hz=1.0,
+        ),
+    )

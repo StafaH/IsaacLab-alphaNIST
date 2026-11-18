@@ -19,6 +19,7 @@ from isaaclab_tasks.contrib.nist.utils import SamplerCfg, UniformSamplingStrateg
 from isaaclab_tasks.utils import PresetCfg, preset
 
 from . import mdp
+from .config.franka_factory_cfg import RobotActionsCfg
 from .factory_presets import (
     EndEffectorBodyCfg,
     FactoryAssemblyProfileCfg,
@@ -26,7 +27,6 @@ from .factory_presets import (
     GripperGraspOffsetCfg,
     HeldAssetAlignOffsetCfg,
     JointEffortNamesCfg,
-    RobotActionsCfg,
 )
 from .factory_scenes_cfg import FactorySceneCfg
 from .reset_env_cfg import ACCUMULATOR_RESET
@@ -137,6 +137,16 @@ NEWTON_SOLVER_RESET_REWARD = RewTerm(
     weight=1.0,
 )
 NEWTON_SOLVER_RESET_TERMINATION = DoneTerm(func="isaaclab_tasks.contrib.nist.mdp.terminations:solver_reset_required")
+JOINT_CONTROL_DIAGNOSTICS_EVENT = preset(
+    default=None,
+    joint_diagnostics=EventTerm(
+        func="isaaclab_tasks.contrib.nist.mdp.diagnostics:log_joint_control_stats",
+        mode="interval",
+        interval_range_s=(1.0, 1.0),
+        is_global_time=True,
+        params={"asset_cfg": SceneEntityCfg("robot", joint_names="panda_joint[1-7]")},
+    ),
+)
 
 
 @configclass
@@ -148,6 +158,7 @@ class FactoryEventCfg:
     fixed_asset_material = FIXED_ASSET_MATERIAL_EVENT
     robot_material = ROBOT_MATERIAL_EVENT
     reset_strategies = ACCUMULATOR_RESET
+    joint_control_stats = JOINT_CONTROL_DIAGNOSTICS_EVENT
 
 
 @configclass

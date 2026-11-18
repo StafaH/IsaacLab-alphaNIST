@@ -17,6 +17,7 @@ from .assembly_variants import ASSEMBLY_VARIANT_NAMES
 from .factory_env_cfg import (
     FIXED_ASSET_MATERIAL_EVENT,
     HELD_ASSET_MATERIAL_EVENT,
+    JOINT_CONTROL_DIAGNOSTICS_EVENT,
     NEWTON_SOLVER_RESET_REWARD,
     NEWTON_SOLVER_RESET_TERMINATION,
     ROBOT_MATERIAL_EVENT,
@@ -102,6 +103,7 @@ class FactoryVariantEventCfg:
     )
     robot_material = ROBOT_MATERIAL_EVENT
     reset_strategies = VARIANT_ACCUMULATOR_RESET
+    joint_control_stats = JOINT_CONTROL_DIAGNOSTICS_EVENT
     # Native selection restores member materials; randomize the selected rows afterwards.
     held_asset_material = HELD_ASSET_MATERIAL_EVENT.replace(mode="reset")
     fixed_asset_material = FIXED_ASSET_MATERIAL_EVENT.replace(mode="reset")

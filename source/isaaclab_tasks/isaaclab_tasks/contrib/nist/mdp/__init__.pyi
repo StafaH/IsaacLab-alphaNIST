@@ -4,6 +4,9 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 __all__ = [
+    "RateLimitedBinaryJointPositionAction",
+    "RateLimitedBinaryJointPositionActionCfg",
+    "log_joint_control_stats",
     "DifficultyScheduler",
     "initial_final_interpolate_fn",
     "reset_fixed_asset_uniform",
@@ -56,6 +59,10 @@ from isaaclab_tasks.contrib.nist.utils.variant_event_combinators import (
     PreparedTermChoice,
     variant_reset_accumulator,
 )
+
+from .actions import RateLimitedBinaryJointPositionAction
+from .actions_cfg import RateLimitedBinaryJointPositionActionCfg
+from .diagnostics import log_joint_control_stats
 
 from .assembly_variants import (
     AssemblyVariantContext,
