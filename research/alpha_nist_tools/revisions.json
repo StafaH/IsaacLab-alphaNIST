@@ -12,8 +12,8 @@
     },
     "fovi-dex": {
       "url": "ssh://git@gitlab-master.nvidia.com:12051/isaac-foveated-perception/fovi-dex.git",
-      "branch": "nblauch/alphanist-move-to-team",
-      "commit": "51217f3e8b333fec5b375fc151252832c0e3aea4"
+      "branch": "codex/alphanist-sensor-camera",
+      "commit": "41f6b16040ad08ad42c723d9d642db5e5fa530f9"
     },
     "rsl_rl": {
       "url": "https://github.com/ooctipus/rsl_rl.git",
