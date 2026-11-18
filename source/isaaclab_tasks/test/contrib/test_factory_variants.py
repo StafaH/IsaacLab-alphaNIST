@@ -259,7 +259,10 @@ def test_factory_depth_ppo_uses_images_only_for_actor() -> None:
 
 
 def _shared_decoder_algorithm(
-    alignment_coef: float = 0.1, separate_decoder: bool = False, alignment_decay: bool = True
+    alignment_coef: float = 0.1,
+    separate_decoder: bool = False,
+    alignment_decay: bool = True,
+    decision_aware: bool = False,
 ) -> tuple[SharedDecoderPPO, TensorDict]:
     torch.manual_seed(42)
     obs = TensorDict(
@@ -273,6 +276,12 @@ def _shared_decoder_algorithm(
         batch_size=[4],
     )
     cfg = FactorySharedDecoderPPORunnerCfg()
+    if decision_aware:
+        from isaaclab_tasks.contrib.nist.config.agents.rsl_rl_shared_decoder_cfg import FactoryDecisionDistributionCfg
+
+        cfg.actor.class_name = "isaaclab_tasks.contrib.nist.config.agents.decision_policy:FactoryDecisionActor"
+        cfg.actor.distribution_cfg = FactoryDecisionDistributionCfg()
+        obs["proprio"][:, -2:] = torch.tensor([[1.0, 0.0], [1.0, 0.5], [0.0, 0.0], [0.0, 0.5]])
     cfg.actor.latent_dim = 8
     cfg.actor.hidden_dim = 16
     cfg.actor.num_blocks = 1
@@ -294,7 +303,9 @@ def _shared_decoder_algorithm(
     cfg.algorithm.schedule_end = 3
     config = cfg.to_dict()
     config["multi_gpu"] = None
-    algorithm = SharedDecoderPPO.construct_algorithm(obs, SimpleNamespace(num_envs=4, num_actions=2), config, "cpu")
+    algorithm = SharedDecoderPPO.construct_algorithm(
+        obs, SimpleNamespace(num_envs=4, num_actions=8 if decision_aware else 2), config, "cpu"
+    )
     algorithm._state_episode_mask = torch.tensor([False, False, True, True])
     return algorithm, obs
 
@@ -2307,3 +2318,108 @@ def test_factory_shared_guidance_floor_clamps_the_original_curve(weight: float) 
     algorithm.schedule_updates = algorithm.schedule_start + progress * duration
     assert algorithm.state_rollout_prob == pytest.approx(max(0.1, 0.5 * weight))
     assert algorithm.state_rollout_prob / algorithm.state_rollout_prob_initial == pytest.approx(max(0.2, weight))
+
+
+def test_factory_decision_distribution_masks_only_unavailable_gripper_decisions() -> None:
+    """Likelihoods, entropy, KL and gradients use the rollout controller's decision mask."""
+    from torch.distributions import Normal, kl_divergence
+
+    from isaaclab_tasks.contrib.nist.config.agents.decision_policy import FactoryDecisionHeteroscedasticDistribution
+
+    distribution = FactoryDecisionHeteroscedasticDistribution(8)
+    ready = torch.tensor([[True], [False]])
+    held = torch.tensor([[-1.0], [1.0]])
+    distribution.set_controller_state(ready, held)
+    output = torch.zeros(2, 15, requires_grad=True)
+    with torch.no_grad():
+        output[:, 7:14] = torch.tensor([-100.0, 100.0, 0.0, 0.0, 0.0, 0.0, 0.0])
+    distribution.update(output)
+    samples = distribution.sample()
+    assert samples[1, 7] == 1.0
+    torch.testing.assert_close(distribution.std[:, :2], torch.tensor([[0.05, 2.0], [0.05, 2.0]]))
+    assert distribution.std[1, 7] == 0.0
+    old = tuple(value.detach().clone() for value in distribution.params)
+    reference = Normal(old[0], old[1])
+    mask = torch.cat((torch.ones(2, 7), ready.float()), -1)
+    torch.testing.assert_close(distribution.log_prob(samples), (reference.log_prob(samples) * mask).sum(-1))
+    torch.testing.assert_close(distribution.entropy, (reference.entropy() * mask).sum(-1))
+    (-distribution.log_prob(samples).mean()).backward()
+    assert output.grad[1, 14] == 0.0
+    assert output.grad[1, :7].abs().sum() > 0.0
+    changed = output.detach().clone()
+    changed[:, 14] = 2.0
+    distribution.update(changed)
+    current = distribution.params
+    expected = (kl_divergence(reference, Normal(current[0], current[1])) * mask).sum(-1)
+    torch.testing.assert_close(distribution.kl_divergence(old, current), expected)
+    assert expected[0] > 0.0 and expected[1] == 0.0
+
+
+def test_factory_decision_actor_rollout_and_export_preserve_controller_semantics() -> None:
+    """PPO minibatches retain readiness, and exported actions use the same caps and held gripper."""
+    from isaaclab_tasks.contrib.nist.mdp.decision_control import FACTORY_DECISION_ACTION_CAPS
+
+    algorithm, obs = _shared_decoder_algorithm(decision_aware=True)
+    actor = algorithm.actor
+    actor(obs, stochastic_output=True)
+    torch.testing.assert_close(actor.output_std[:, :7], torch.ones(4, 7))
+    torch.testing.assert_close(actor(obs)[:, :7], torch.zeros(4, 7))
+    with torch.no_grad():
+        projection = next(child for child in reversed(list(actor.mlp.modules())) if isinstance(child, torch.nn.Linear))
+        projection.bias[:7].fill_(100.0)
+        projection.bias[14] = -0.7
+    actor.eval()
+    caps = torch.tensor(FACTORY_DECISION_ACTION_CAPS)
+    expected = actor(obs).clamp(-caps, caps)
+    assert expected[1, 7] == 1.0 and expected[3, 7] == -1.0
+    visual = obs.select("proprio", "wrist_depth_1", "wrist_depth_2")
+    for exported in (torch.jit.script(actor.as_jit()), actor.as_onnx()):
+        torch.testing.assert_close(exported(*visual.values()), expected)
+    # The actor's observation path must refresh readiness for shuffled minibatches.
+    shuffled = obs[torch.tensor([3, 0, 2, 1])]
+    actions = actor(shuffled, stochastic_output=True)
+    parameters = tuple(value.detach().clone() for value in actor.output_distribution_params)
+    previous_log_prob = actor.get_output_log_prob(actions).detach()
+    actor(shuffled, stochastic_output=True)
+    torch.testing.assert_close(actor.get_output_log_prob(actions), previous_log_prob)
+    torch.testing.assert_close(actor.get_kl_divergence(parameters, actor.output_distribution_params), torch.zeros(4))
+
+    for _ in range(2):
+        with torch.no_grad():
+            algorithm.act(obs)
+            algorithm.process_env_step(obs, torch.arange(4, dtype=torch.float32), torch.zeros(4), {})
+    with torch.no_grad():
+        algorithm.compute_returns(obs)
+    metrics = algorithm.update()
+    assert all(np.isfinite(value) for value in metrics.values())
+
+
+def test_factory_accepted_gripper_switch_and_controller_observation(monkeypatch) -> None:
+    """Cooldown requests do not change accepted state or incur a switch cost; reset is per episode."""
+    from isaaclab.envs.mdp.actions.binary_joint_actions import BinaryJointPositionAction
+    from isaaclab.managers import RewardTermCfg
+
+    from isaaclab_tasks.contrib.nist.mdp.actions import RateLimitedBinaryJointPositionAction
+    from isaaclab_tasks.contrib.nist.mdp.decision_control import FactoryAcceptedGripperSwitch
+
+    action = RateLimitedBinaryJointPositionAction.__new__(RateLimitedBinaryJointPositionAction)
+    action._hold_steps = 2.0
+    action._steps_since_update = torch.tensor([2.0, 2.0])
+    action._held_raw_actions = torch.zeros(2, 1)
+    action._raw_actions = torch.zeros(2, 1)
+    monkeypatch.setattr(
+        BinaryJointPositionAction, "process_actions", lambda self, values: self._raw_actions.copy_(values)
+    )
+    env = SimpleNamespace(num_envs=2, device="cpu", action_manager=SimpleNamespace(get_term=lambda name: action))
+    reward = FactoryAcceptedGripperSwitch(RewardTermCfg(func=FactoryAcceptedGripperSwitch), env)
+    torch.testing.assert_close(action.controller_state[:, 1], torch.zeros(2))
+    action.process_actions(torch.ones(2, 1))
+    torch.testing.assert_close(reward(env), torch.zeros(2))
+    torch.testing.assert_close(action.controller_state[:, 1], torch.full((2,), 0.5))
+    action.process_actions(-torch.ones(2, 1))
+    torch.testing.assert_close(reward(env), torch.zeros(2))
+    action.process_actions(-torch.ones(2, 1))
+    torch.testing.assert_close(reward(env), torch.ones(2))
+    reward.reset([0])
+    action._raw_actions.fill_(1.0)
+    torch.testing.assert_close(reward(env), torch.tensor([0.0, 1.0]))

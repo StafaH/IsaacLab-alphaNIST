@@ -64,3 +64,14 @@ class FactorySharedDecoderPPORunnerCfg(FactoryDepthPPORunnerCfg):
         self.critic.class_name = "isaaclab_tasks.contrib.nist.config.agents.shared_decoder_models:SharedDecoderCritic"
         for encoder in self.actor.visual_model_cfg.encoder_cfg.values():
             encoder.pooling = "spatial_softmax"
+
+
+@configclass
+class FactoryDecisionDistributionCfg:
+    """Seven state-dependent arm deviations and one learned gripper deviation."""
+
+    class_name: str = (
+        "isaaclab_tasks.contrib.nist.config.agents.decision_policy:FactoryDecisionHeteroscedasticDistribution"
+    )
+    init_std: float = 1.0
+    std_range: tuple[float, float] = (0.05, 2.0)

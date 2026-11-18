@@ -59,6 +59,16 @@ class RateLimitedBinaryJointPositionAction(BinaryJointPositionAction):
         self._steps_since_update += 1.0
         super().process_actions(self._held_raw_actions)
 
+    @property
+    def controller_state(self) -> torch.Tensor:
+        """Accepted open flag and normalized remaining cooldown, shape [N, 2].
+
+        A zero cooldown means the next policy command can be accepted. This is controller state,
+        independent of the measured finger position.
+        """
+        remaining = ((self._hold_steps - self._steps_since_update) / self._hold_steps).clamp(0.0, 1.0)
+        return torch.cat(((self.raw_actions >= 0.0).float(), remaining[:, None]), dim=-1)
+
     def reset(self, env_ids: Sequence[int] | None = None) -> None:
         super().reset(env_ids)
         if env_ids is None:

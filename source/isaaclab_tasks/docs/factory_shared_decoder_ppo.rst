@@ -102,3 +102,30 @@ practice. For cosine weight
 yields ``state_weight=max(0.2, w)``. The same setting can be used on the original
 shared-decoder runner. It differs from setting ``state_rollout_prob_final=0.1``,
 which changes the entire curve to ``0.1 + 0.4*w``.
+
+Decision-aware control
+-----------------------
+
+``FactoryDecisionHeteroscedasticDistribution`` predicts seven arm means and
+seven log standard deviations, with hard standard-deviation bounds [0.05, 2.0]
+and initial standard deviation 1.0. The gripper has an observation-dependent mean
+and one learned, observation-independent log standard deviation with the same bounds.
+All initial action means are zero. This head has a different parameter layout
+from RSL-RL's generic heteroscedastic head; checkpoints are not interchangeable.
+
+The final two values in ``proprio`` are the accepted open-command flag and the
+normalized remaining cooldown from
+``RateLimitedBinaryJointPositionAction.controller_state``. They describe the
+controller, not measured finger positions. Seven current arm velocities divided
+by their soft velocity limits precede these values. The actor reads the raw
+controller values before normalizing proprioception. During cooldown, it returns
+the accepted signed gripper command and masks that dimension out of log probability,
+entropy and KL. PPO minibatches obtain the same readiness from their stored observations.
+
+The reusable ``factory_arm_action_l2`` and ``factory_arm_action_rate_l2`` terms
+regularize only the seven arm commands, capping each squared-norm penalty at 5000.
+``FactoryAcceptedGripperSwitch`` returns one when the accepted command changes
+between open and closed. A weight of -0.0004 reproduces the experimental switch
+cost. Ignored cooldown requests and the first command of an episode are free.
+The reward manager scales reward weights by the control interval, as for other
+reward terms.
