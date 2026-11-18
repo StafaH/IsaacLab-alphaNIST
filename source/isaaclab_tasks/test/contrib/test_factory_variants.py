@@ -1075,3 +1075,58 @@ def test_accumulator_exposes_only_the_requested_metric_schema() -> None:
     source = inspect.getsource(variant_reset_accumulator.__call__)
     metrics = set(re.findall(r"Metrics/[A-Za-z_/]+", source))
     assert metrics == {"Metrics/ResetSuccessRate", "Metrics/ResetProbs", "Metrics/success_rate"}
+
+
+@pytest.mark.kitless
+def test_training_composition_keeps_state_and_backend_independent_of_vision():
+    """State recipes stay usable without perception, and backend code cannot depend on task recipes."""
+    import ast
+    import subprocess
+    import sys
+    import textwrap
+
+    import isaaclab_newton
+
+    import isaaclab_tasks.contrib.nist as nist
+
+    task_root = Path(nist.__file__).parent
+    assert not (task_root / "foveated").exists()
+    renderer_root = Path(isaaclab_newton.__file__).parent / "renderers"
+    assert not (renderer_root / "newton_variant_warp_renderer.py").exists()
+    renderer = renderer_root / "newton_warp_renderer.py"
+    for node in ast.walk(ast.parse(renderer.read_text())):
+        if isinstance(node, ast.ImportFrom):
+            assert not (node.module or "").startswith("isaaclab_tasks")
+        elif isinstance(node, ast.Import):
+            assert not any(alias.name.startswith("isaaclab_tasks") for alias in node.names)
+
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            textwrap.dedent("""
+            import importlib.abc
+            import sys
+
+            class NoPerception(importlib.abc.MetaPathFinder):
+                def find_spec(self, fullname, path=None, target=None):
+                    if fullname.split(".")[0] in {"isaaceye", "fovi"}:
+                        raise AssertionError(f"State training imported perception: {fullname}")
+
+            sys.meta_path.insert(0, NoPerception())
+            from isaaclab_tasks.utils import resolve_task_config
+
+            env, agent = resolve_task_config(
+                "IsaacEye-AlphaNIST-StateTeacher-Franka", "rsl_rl_cfg_entry_point", overrides=[]
+            )
+            assert env.scene.eye is None
+            assert not hasattr(env.observations, "vision")
+            assert env.num_rerenders_on_reset == 0
+            assert agent.num_steps_per_env == 32
+        """),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr

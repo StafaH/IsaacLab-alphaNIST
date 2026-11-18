@@ -65,3 +65,67 @@ gym.register(
         "rsl_rl_cfg_entry_point": f"{agents.__name__}.rsl_rl_ppo_cfg:FactoryVariantPPORunnerCfg",
     },
 )
+
+
+gym.register(
+    id="IsaacEye-AlphaNIST-StateTeacher-Franka",
+    entry_point="isaaclab.envs:ManagerBasedRLEnv",
+    disable_env_checker=True,
+    kwargs={
+        "env_cfg_entry_point": f"{__name__}.franka_factory_training_env_cfg:FrankaFactoryTrainingEnvCfg",
+        "rsl_rl_cfg_entry_point": f"{agents.__name__}.rsl_rl_ppo_cfg:FactoryStateTeacherPPORunnerCfg",
+        "rsl_rl_ppo_cfg_entry_point": f"{agents.__name__}.rsl_rl_ppo_cfg:FactoryStateTeacherPPORunnerCfg",
+        "default_agent": "rsl_rl",
+    },
+)
+
+for _name in ("Scene", "WristScene"):
+    gym.register(
+        id=f"IsaacEye-AlphaNIST-Uniform{_name}-Franka",
+        entry_point="isaaclab.envs:ManagerBasedRLEnv",
+        disable_env_checker=True,
+        kwargs={
+            "env_cfg_entry_point": f"{__name__}.franka_factory_camera_env_cfg:FactoryUniform{_name}EnvCfg",
+            "rsl_rl_cfg_entry_point": f"{agents.__name__}.rsl_rl_visual_cfg:FactoryUniform{_name}PPORunnerCfg",
+            "rsl_rl_ppo_cfg_entry_point": f"{agents.__name__}.rsl_rl_visual_cfg:FactoryUniform{_name}PPORunnerCfg",
+            "default_agent": "rsl_rl",
+        },
+    )
+
+gym.register(
+    id="IsaacEye-AlphaNIST-Foveated-Franka",
+    entry_point="isaaclab.envs:ManagerBasedRLEnv",
+    disable_env_checker=True,
+    kwargs={
+        "env_cfg_entry_point": f"{__name__}.franka_factory_camera_env_cfg:FactoryFoveatedOracleEnvCfg",
+        "rsl_rl_cfg_entry_point": f"{agents.__name__}.rsl_rl_visual_cfg:FactoryFoveatedOraclePPORunnerCfg",
+        "rsl_rl_ppo_cfg_entry_point": f"{agents.__name__}.rsl_rl_visual_cfg:FactoryFoveatedOraclePPORunnerCfg",
+        "rsl_rl_dagger_cfg_entry_point": f"{agents.__name__}.rsl_rl_visual_cfg:FactoryFoveatedOracleDaggerRunnerCfg",
+        "default_agent": "rsl_rl",
+    },
+)
+
+# Keep the historical hard-coded fixation recipe explicit, for old checkpoints.
+gym.register(
+    id="IsaacEye-AlphaNIST-FixedGaze-Franka",
+    entry_point="isaaclab.envs:ManagerBasedRLEnv",
+    disable_env_checker=True,
+    kwargs={
+        "env_cfg_entry_point": f"{__name__}.franka_factory_camera_env_cfg:FactoryFoveatedEnvCfg",
+        "rsl_rl_cfg_entry_point": f"{agents.__name__}.rsl_rl_visual_cfg:FactoryFoveatedDaggerRunnerCfg",
+        "default_agent": "rsl_rl",
+    },
+)
+
+
+gym.register(
+    id="IsaacContrib-Factory-Variant-Camera-Franka",
+    entry_point="isaaclab.envs:ManagerBasedRLEnv",
+    disable_env_checker=True,
+    kwargs={
+        "env_cfg_entry_point": f"{__name__}.franka_factory_camera_env_cfg:FactoryCameraEnvCfg",
+        "rsl_rl_cfg_entry_point": f"{agents.__name__}.rsl_rl_visual_cfg:FactoryCameraPPORunnerCfg",
+        "rsl_rl_ppo_cfg_entry_point": f"{agents.__name__}.rsl_rl_visual_cfg:FactoryCameraPPORunnerCfg",
+        "default_agent": "rsl_rl",
+    },
+)

@@ -1,0 +1,109 @@
+# Copyright (c) 2026, The Isaac Lab Project Developers (https://github.com/isaac-sim/IsaacLab/blob/main/CONTRIBUTORS.md).
+# All rights reserved.
+#
+# SPDX-License-Identifier: BSD-3-Clause
+
+
+"""Frozen visual observations for the uniform and foveated AlphaNIST variants."""
+
+from __future__ import annotations
+
+import torch
+from isaaceye.learning.dino import FrozenDino
+
+from isaaclab.envs import ManagerBasedRLEnv
+from isaaclab.managers import ManagerTermBase, ObservationTermCfg
+from isaaclab.utils.math import quat_apply_inverse
+
+from .assembly_variants import assembly_variant_context
+from .grasp import grasp_fixation_context
+
+
+def goal_position_w(env: ManagerBasedRLEnv) -> torch.Tensor:
+    """Return each active assembly's destination keypoint in world coordinates [m]."""
+    return assembly_variant_context(env).apply("fixed_tip", env.scene["fixed_asset"])[0]
+
+
+def goal_gaze_angles(env: ManagerBasedRLEnv) -> torch.Tensor:
+    """Return commanded camera tilt/pan [rad] relative to its fixed OpenGL base."""
+    return _gaze_angles(env, goal_position_w(env))
+
+
+def fixation_position_w(env: ManagerBasedRLEnv) -> torch.Tensor:
+    """Return the assembly goal while holding, otherwise the piece's grasp center [m]."""
+    target = assembly_variant_context(env).apply("held_grasp_middle", env.scene["held_asset"])[0]
+    return torch.where(grasp_fixation_context(env).grasped[:, None], goal_position_w(env), target)
+
+
+def grasp_gated_gaze_angles(env: ManagerBasedRLEnv) -> torch.Tensor:
+    """Return piece/goal camera tilt/pan [rad] using the confirmed holding state."""
+    return _gaze_angles(env, fixation_position_w(env))
+
+
+def _gaze_angles(env: ManagerBasedRLEnv, position_w: torch.Tensor) -> torch.Tensor:
+    camera = env.scene["eye"]
+    base = torch.tensor(camera.cfg.offset.rot, device=env.device).expand(env.num_envs, -1)
+    direction = quat_apply_inverse(base, position_w - camera.get_world_positions())
+    # Convert OpenGL right/up/back to the calibrated ROS right/down/forward frame.
+    x, y, z = (direction * direction.new_tensor((1, -1, -1))).unbind(-1)
+    return torch.stack((-torch.atan2(y, torch.sqrt(x.square() + z.square())), -torch.atan2(x, z)), -1)
+
+
+class GoalDinoTokens(ManagerTermBase):
+    """Rotate the virtual camera before encoding the current retinal image.
+
+    Fixation uses privileged goal geometry, while the motor actor receives only
+    the resulting image tokens and the commanded gaze angles. The source-camera
+    optical center and calibrated visibility mask stay fixed.
+    """
+
+    gaze_angles = staticmethod(goal_gaze_angles)
+
+    def __init__(self, cfg: ObservationTermCfg, env: ManagerBasedRLEnv) -> None:
+        super().__init__(cfg, env)
+        self.camera = env.scene["eye"]
+        self.encoder = (
+            FrozenDino(
+                reference=cfg.params["reference"],
+                checksum=cfg.params["checksum"],
+                batch_size=cfg.params["batch_size"],
+            )
+            .to(env.device)
+            .eval()
+        )
+
+    def __call__(self, env: ManagerBasedRLEnv, reference: str, checksum: str | None, batch_size: int) -> torch.Tensor:
+        self.camera.set_calibrated_angles(self.gaze_angles(env))
+        # Also refresh after selective resets, at the same physics timestamp.
+        self.camera.update(0.0, force_recompute=True)
+        image = self.camera.data.output[self.camera.cfg.data_types[0]]
+        return self.encoder(image.torch if hasattr(image, "torch") else image)
+
+
+class GraspGatedDinoTokens(GoalDinoTokens):
+    """Encode the moving piece until grasp confirmation, then the assembly goal."""
+
+    gaze_angles = staticmethod(grasp_gated_gaze_angles)
+
+
+class UniformDinoTokens(ManagerTermBase):
+    """Share one frozen encoder across views, keeping scene-then-wrist token order."""
+
+    def __init__(self, cfg, env):
+        super().__init__(cfg, env)
+        self.cameras = [env.scene[name] for name in cfg.params["camera_names"]]
+        self.encoder = (
+            FrozenDino(**{key: cfg.params[key] for key in ("reference", "checksum", "batch_size")})
+            .to(env.device)
+            .eval()
+        )
+
+    def __call__(self, env, reference: str, checksum: str | None, batch_size: int, camera_names: tuple):
+        # Force a capture after selective resets at the same physics timestamp.
+        # Body-attached Camera poses are resolved by the native sensor backend.
+        tokens = []
+        for camera in self.cameras:
+            camera.update(0.0, force_recompute=True)
+            image = camera.data.output["rgb"]
+            tokens.append(self.encoder(image.torch if hasattr(image, "torch") else image))
+        return torch.cat(tokens, dim=1)

@@ -94,3 +94,13 @@ class FactoryVariantPPORunnerCfg(FactoryPPORunnerCfg):
             )
         },
     )
+
+
+@configclass
+class FactoryStateTeacherPPORunnerCfg(FactoryVariantPPORunnerCfg):
+    """Original SimBa/state-history PPO recipe, with experiment logging."""
+
+    logger = "wandb"
+    wandb_project = "fovi-alpha-nist"
+    experiment_name = "nist_state_teacher_ppo"
+    save_interval = 100

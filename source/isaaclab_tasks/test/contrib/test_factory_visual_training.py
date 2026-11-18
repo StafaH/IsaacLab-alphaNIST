@@ -1,0 +1,976 @@
+# Copyright (c) 2026, The Isaac Lab Project Developers (https://github.com/isaac-sim/IsaacLab/blob/main/CONTRIBUTORS.md).
+# All rights reserved.
+#
+# SPDX-License-Identifier: BSD-3-Clause
+
+"""Visual actor temporal behavior, teacher isolation and multi-task fixation."""
+
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+import torch
+from tensordict import TensorDict
+
+pytest.importorskip("isaaceye", reason="Foveated AlphaNIST tests require the alphanist extra")
+
+from isaaceye.learning.fusion import LanguageVisionFusion
+
+from isaaclab.managers import EventTermCfg, SceneEntityCfg
+from isaaclab.utils.math import quat_apply
+
+from isaaclab_tasks.contrib.nist.assembly_variants import ASSEMBLY_VARIANT_NAMES, ASSEMBLY_VARIANTS
+from isaaclab_tasks.contrib.nist.config.agents.visual_models import VisionFusion, VisualRecurrentModel
+from isaaclab_tasks.contrib.nist.config.franka_factory_camera_env_cfg import FactoryFoveatedEnvCfg
+from isaaclab_tasks.contrib.nist.mdp.assembly_variants import AssemblyVariantContext
+from isaaclab_tasks.contrib.nist.mdp.vision import goal_gaze_angles
+
+
+@pytest.mark.parametrize("uniform", [False, True])
+def test_ppo_adapter_matches_pinned_ppo_when_oracle_weight_is_zero(uniform):
+    """Extraction must preserve the motor optimizer and normalization behavior."""
+    import copy
+
+    from rsl_rl.algorithms import PPO
+    from rsl_rl.models import MLPModel
+
+    from isaaclab_tasks.contrib.nist.config.agents.ppo import NistOraclePPO, NistVisualPPO
+    from isaaclab_tasks.contrib.nist.config.agents.storage import RecurrentRolloutStorage
+
+    torch.manual_seed(43)
+    obs = _observations(4)
+    if not uniform:
+        obs["oracle"] = torch.tensor([[0.2, -0.1, 1.0]]).expand(4, -1).clone()
+    actor = _model(obs, distribution_cfg={"class_name": "GaussianDistribution", "init_std": 0.3})
+    critic = MLPModel(obs, {"critic": ["proprio"]}, "critic", 1, hidden_dims=[16], obs_normalization=True)
+    storage = RecurrentRolloutStorage("rl", 4, 8, obs, [8], "cpu")
+    options = dict(schedule="fixed", num_mini_batches=2, num_learning_epochs=2, device="cpu")
+    native = PPO(actor, critic, storage, **options)
+    with torch.inference_mode():
+        for step in range(8):
+            native.act(obs)
+            dones = torch.tensor([step == 1, step == 3, step == 5, False])
+            obs = _observations(4)
+            if not uniform:
+                obs["oracle"] = torch.tensor([[0.2, -0.1, 1.0]]).expand(4, -1).clone()
+            native.process_env_step(obs, torch.randn(4), dones, {})
+        native.compute_returns(obs)
+    if not uniform:
+        options["oracle_weight"] = 0
+    adapter = (NistVisualPPO if uniform else NistOraclePPO)(
+        copy.deepcopy(actor),
+        copy.deepcopy(critic),
+        copy.deepcopy(storage),
+        **options,
+    )
+    expected = native.update()
+    actual = adapter.update()
+    if uniform:
+        assert "oracle" not in actual
+    for key in expected:
+        assert actual[key] == pytest.approx(expected[key], rel=1e-6, abs=1e-7)
+    for source, target in ((actor, adapter.actor), (critic, adapter.critic)):
+        for key, value in source.state_dict().items():
+            torch.testing.assert_close(target.state_dict()[key], value, rtol=1e-6, atol=1e-7)
+
+
+def test_uniform_views_share_encoder_and_keep_order_without_changing_camera_pose(monkeypatch):
+    from isaaclab_tasks.contrib.nist.mdp import vision as uniform
+
+    encoders = []
+
+    class Encoder(torch.nn.Module):
+        def __init__(self, **kwargs):
+            super().__init__()
+            encoders.append(self)
+
+        def forward(self, images):
+            return images[:, :2, 0, :].float()
+
+    monkeypatch.setattr(uniform, "FrozenDino", Encoder)
+    cameras = {}
+    captures = []
+    for name, value in (("eye", 3), ("wrist_eye", 7)):
+        cameras[name] = SimpleNamespace(
+            data=SimpleNamespace(output={"rgb": torch.full((2, 128, 128, 3), value, dtype=torch.uint8)}),
+            update=lambda *args, name=name, **kwargs: captures.append(name),
+        )
+    env = SimpleNamespace(scene=cameras, device="cpu", num_envs=2)
+    from isaaclab_tasks.contrib.nist.config.franka_factory_camera_env_cfg import FactoryUniformWristSceneEnvCfg
+
+    cfg = FactoryUniformWristSceneEnvCfg().observations.vision.tokens
+    term = uniform.UniformDinoTokens(cfg, env)
+    tokens = term(env, **cfg.params)
+    assert len(encoders) == 1
+    assert captures == ["eye", "wrist_eye"]
+    torch.testing.assert_close(tokens[:, :2], torch.full((2, 2, 3), 3.0))
+    torch.testing.assert_close(tokens[:, 2:], torch.full((2, 2, 3), 7.0))
+
+
+@pytest.mark.parametrize("wrist", [False, True])
+def test_uniform_baselines_keep_motor_recipe_without_gaze_or_oracle(wrist):
+    from isaaclab_tasks.contrib.nist.config.agents.rsl_rl_visual_cfg import FactoryUniformScenePPORunnerCfg
+    from isaaclab_tasks.contrib.nist.config.franka_factory_camera_env_cfg import (
+        FactoryUniformSceneEnvCfg,
+        FactoryUniformWristSceneEnvCfg,
+    )
+
+    cfg = (FactoryUniformWristSceneEnvCfg if wrist else FactoryUniformSceneEnvCfg)()
+    agent = FactoryUniformScenePPORunnerCfg()
+    assert cfg.observations.proprio.gaze is None
+    assert not hasattr(cfg.observations, "oracle")
+    assert not hasattr(cfg.actions, "gaze")
+    if wrist:
+        assert cfg.scene.wrist_eye.update_latest_camera_pose
+    assert agent.num_steps_per_env == 32
+    assert agent.actor.use_mixed_precision
+    assert cfg.observations.vision.tokens.params["camera_names"] == (("eye", "wrist_eye") if wrist else ("eye",))
+
+
+def test_recurrent_padding_allocates_only_current_minibatch():
+    from rsl_rl.utils import split_and_pad_trajectories
+
+    from isaaclab_tasks.contrib.nist.config.agents.storage import RecurrentRolloutStorage
+
+    storage = RecurrentRolloutStorage("distillation", 6, 8, _observations(6), [10], "cpu")
+    storage.observations["vision"].normal_()
+    storage.dones[::2, ::2] = 1
+    padded, masks = split_and_pad_trajectories(storage.observations, storage.dones)
+    first = 0
+    for batch in storage.recurrent_mini_batch_generator(3, 1):
+        count = batch.masks.shape[1]
+        torch.testing.assert_close(batch.observations["vision"], padded["vision"][:, first : first + count])
+        torch.testing.assert_close(batch.masks, masks[:, first : first + count])
+        tensor = batch.observations["vision"]
+        bound = 8 * (count + 1) * tensor.shape[-2] * tensor.shape[-1] * tensor.element_size()
+        assert tensor.untyped_storage().nbytes() <= bound
+        first += count
+
+
+class _MeshAsset:
+    def __init__(self, variant_ids: torch.Tensor):
+        self.device = "cpu"
+        self.num_instances = len(variant_ids)
+        self.num_mesh_variants = len(ASSEMBLY_VARIANTS)
+        self.mesh_variant_ids = SimpleNamespace(torch=variant_ids.clone())
+
+    def write_mesh_variant_to_sim(self, variant_ids: torch.Tensor, env_ids: torch.Tensor) -> None:
+        self.mesh_variant_ids.torch[env_ids] = variant_ids
+
+
+def _variant_context() -> tuple[AssemblyVariantContext, _MeshAsset, _MeshAsset]:
+    ids = torch.arange(len(ASSEMBLY_VARIANTS), dtype=torch.int32)
+    fixed, held = _MeshAsset(ids), _MeshAsset(ids)
+    env = SimpleNamespace(
+        device="cpu",
+        num_envs=len(ids),
+        scene={
+            "fixed_asset": fixed,
+            "held_asset": held,
+        },
+    )
+    cfg = EventTermCfg(
+        func=AssemblyVariantContext,
+        mode="startup",
+        params={
+            "fixed_asset_cfg": SceneEntityCfg("fixed_asset"),
+            "held_asset_cfg": SceneEntityCfg("held_asset"),
+            "variant_names": ASSEMBLY_VARIANT_NAMES,
+        },
+    )
+    return AssemblyVariantContext(cfg, env), fixed, held
+
+
+def _observations(batch: int = 3) -> TensorDict:
+    return TensorDict({"vision": torch.randn(batch, 8, 12), "proprio": torch.randn(batch, 5)}, [batch])
+
+
+def _model(obs: TensorDict, **kwargs) -> VisualRecurrentModel:
+    return VisualRecurrentModel(
+        obs,
+        {"student": ["proprio", "vision"]},
+        "student",
+        8,
+        fusion_width=16,
+        fusion_heads=2,
+        fusion_dim=8,
+        rnn_hidden_dim=16,
+        **kwargs,
+    )
+
+
+def test_fusion_matches_fovi_when_language_is_masked() -> None:
+    torch.manual_seed(8)
+    fusion = VisionFusion(12, 8, width=16, heads=2)
+    reference = LanguageVisionFusion(12, 6, 8, 2, width=16, heads=2)
+    reference.load_state_dict(
+        {
+            **reference.state_dict(),
+            **{k: v for k, v in fusion.state_dict().items() if k != "allowed"},
+        }
+    )
+    vision = torch.randn(3, 8, 12)
+    expected = reference(vision, torch.randn(3, 2, 6), torch.ones(3, 2, dtype=torch.bool))
+    torch.testing.assert_close(fusion(vision), expected)
+    assert not torch.allclose(fusion(vision), fusion(vision.flip(1)))
+
+
+def test_memory_changes_actions_and_selective_reset_isolated() -> None:
+    torch.manual_seed(12)
+    obs = _observations()
+    model = _model(obs).eval()
+    with torch.no_grad():
+        first = model(obs)
+        second = model(obs)
+        assert not torch.allclose(first, second)
+        previous = model.get_hidden_state().clone()
+        model.reset(torch.tensor([True, False, False]))
+        torch.testing.assert_close(model.get_hidden_state()[:, 1:], previous[:, 1:])
+        third = model(obs)
+        torch.testing.assert_close(first[0], third[0])
+
+
+def test_tbptt_reaches_previous_vision_and_detaches_at_boundary() -> None:
+    obs = _observations()
+    model = _model(obs)
+    earlier = obs.clone().requires_grad_(True)
+    model(earlier)
+    model(obs).square().mean().backward()
+    assert earlier["vision"].grad.abs().sum() > 0
+    assert model.fusion.cls.grad.abs().sum() > 0
+    assert model.fusion.spatial_projection.weight.grad.abs().sum() > 0
+    model.detach_hidden_state()
+    assert model.get_hidden_state().grad_fn is None
+
+
+def test_privileged_groups_cannot_enter_student() -> None:
+    obs = _observations()
+    with pytest.raises(ValueError, match="only proprio and vision"):
+        VisualRecurrentModel(obs, {"student": ["proprio", "vision", "policy"]}, "student", 8)
+    model = _model(obs).eval()
+    obs["policy"] = torch.randn(3, 150)
+    obs["perception"] = torch.randn(3, 2304)
+    with torch.no_grad():
+        expected = model(obs)
+        model.reset()
+        obs["policy"] *= 100
+        obs["perception"] *= 100
+        torch.testing.assert_close(model(obs), expected)
+
+
+@pytest.mark.parametrize(
+    ("rollout_steps", "gradient_length", "use_mixed_precision", "device"),
+    [(8, 4, False, "cpu"), (1, 1, True, "cpu"), (1, 1, True, "cuda")],
+)
+def test_dagger_updates_fusion_and_memory_across_episode_boundaries(
+    rollout_steps: int, gradient_length: int, use_mixed_precision: bool, device: str
+) -> None:
+    from rsl_rl.algorithms import Distillation
+    from rsl_rl.models import MLPModel
+
+    from isaaclab_tasks.contrib.nist.config.agents.storage import RecurrentRolloutStorage as RolloutStorage
+
+    if device == "cuda" and not torch.cuda.is_available():
+        pytest.skip("CUDA is required to exercise BF16 AMP.")
+    obs = _observations().to(device)
+    student = _model(obs, use_mixed_precision=use_mixed_precision).to(device)
+    teacher = MLPModel(obs, {"teacher": ["proprio"]}, "teacher", 8, hidden_dims=[16]).to(device)
+    projection_dtypes = []
+    teacher_autocast = []
+    student.fusion.vision_projection.register_forward_hook(
+        lambda module, inputs, output: projection_dtypes.append(output.dtype)
+    )
+    teacher.register_forward_pre_hook(lambda module, inputs: teacher_autocast.append(torch.is_autocast_enabled(device)))
+    before = {name: value.detach().clone() for name, value in student.named_parameters()}
+    teacher_before = {name: value.detach().clone() for name, value in teacher.named_parameters()}
+    assert torch.count_nonzero(student.output_std) == 0
+    storage = RolloutStorage("distillation", 3, rollout_steps, obs, [8], device=device)
+    algorithm = Distillation(
+        student, teacher, storage, gradient_length=gradient_length, max_grad_norm=1.0, device=device
+    )
+    for update in range(16 // rollout_steps):
+        with torch.inference_mode():
+            for step in range(rollout_steps):
+                assert algorithm.act(obs).dtype == torch.float32
+                elapsed = update * rollout_steps + step
+                dones = torch.tensor([elapsed == 2, elapsed == 5, False], device=device)
+                algorithm.process_env_step(obs, torch.zeros(3, device=device), dones, {})
+        assert torch.isfinite(torch.tensor(algorithm.update()["behavior"]))
+        hidden = student.get_hidden_state()
+        assert hidden.grad_fn is None
+        assert torch.count_nonzero(hidden[:, -1]) > 0
+        assert torch.count_nonzero(hidden[:, dones]) == 0
+    after = dict(student.named_parameters())
+    for name in ("fusion.cls", "fusion.spatial_projection.weight", "rnn.rnn.weight_hh_l0"):
+        assert not torch.equal(before[name], after[name])
+    for name, value in teacher.named_parameters():
+        torch.testing.assert_close(value, teacher_before[name])
+        assert value.grad is None
+    expected_dtype = torch.bfloat16 if use_mixed_precision and device == "cuda" else torch.float32
+    assert set(projection_dtypes) == {expected_dtype}
+    assert not any(teacher_autocast)
+    assert all(parameter.dtype == torch.float32 for parameter in student.parameters())
+    assert all(parameter.grad is None or torch.isfinite(parameter.grad).all() for parameter in student.parameters())
+
+
+def test_padded_recurrent_batch_matches_online_steps() -> None:
+    from rsl_rl.utils import split_and_pad_trajectories
+
+    model = _model(_observations()).eval()
+    observations = torch.stack([_observations() for _ in range(5)])
+    dones = torch.zeros(5, 3, 1, dtype=torch.bool)
+    dones[1, 0] = True
+    dones[3, 1] = True
+    outputs = []
+    with torch.no_grad():
+        for step in range(5):
+            outputs.append(model(observations[step]))
+            model.reset(dones[step, :, 0])
+        padded, masks = split_and_pad_trajectories(observations, dones)
+        hidden = torch.zeros(1, padded.batch_size[1], 16)
+        actual = model(padded, masks=masks, hidden_state=hidden)
+    torch.testing.assert_close(actual, torch.stack(outputs))
+
+
+def test_recurrent_padding_does_not_enter_visual_fusion_or_its_gradients() -> None:
+    import copy
+
+    from rsl_rl.utils import split_and_pad_trajectories
+
+    model = _model(_observations()).eval()
+    reference = copy.deepcopy(model)
+    observations = torch.stack([_observations() for _ in range(5)])
+    dones = torch.zeros(5, 3, 1, dtype=torch.bool)
+    dones[1, 0] = True
+    dones[3, 1] = True
+    padded, masks = split_and_pad_trajectories(observations, dones)
+    hidden = torch.zeros(1, padded.batch_size[1], 16)
+    expected = reference(padded, masks=masks, hidden_state=hidden.clone())
+    expected.square().sum().backward()
+    # Invalid frames must not contaminate valid outputs or parameter gradients.
+    for value in padded.values():
+        value[~masks] = float("nan")
+    actual = model(padded, masks=masks, hidden_state=hidden.clone())
+    torch.testing.assert_close(actual, expected)
+    actual.square().sum().backward()
+    for parameter, expected_parameter in zip(model.parameters(), reference.parameters()):
+        if expected_parameter.grad is not None:
+            torch.testing.assert_close(parameter.grad, expected_parameter.grad)
+
+
+def test_goal_fixation_uses_each_variants_offset_and_world_pose() -> None:
+    context, fixed, _ = _variant_context()
+    count = fixed.num_instances
+    fixed.data = SimpleNamespace(
+        root_pos_w=SimpleNamespace(torch=torch.randn(count, 3)),
+        root_quat_w=SimpleNamespace(torch=torch.tensor([0.0, 0.0, 0.0, 1.0]).expand(count, -1)),
+    )
+    camera = SimpleNamespace(
+        cfg=SimpleNamespace(offset=SimpleNamespace(rot=(0.0, 0.0, 0.0, 1.0))),
+        get_world_positions=lambda: torch.tensor([0.0, 0.0, 5.0]).expand(count, -1),
+    )
+    env = SimpleNamespace(
+        scene={"eye": camera, "fixed_asset": fixed},
+        device="cpu",
+        num_envs=count,
+        event_manager=SimpleNamespace(get_term_cfg=lambda name: SimpleNamespace(func=context)),
+    )
+    from isaaclab_tasks.contrib.nist.assembly_variants import ASSEMBLY_VARIANTS
+
+    offsets = torch.tensor([variant.fixed_tip.pos for variant in ASSEMBLY_VARIANTS])
+    target = fixed.data.root_pos_w.torch + quat_apply(fixed.data.root_quat_w.torch, offsets)
+    tilt, pan = goal_gaze_angles(env).unbind(-1)
+    direction = torch.stack((-tilt.cos() * pan.sin(), -tilt.sin(), tilt.cos() * pan.cos()), -1)
+    expected = torch.nn.functional.normalize(
+        (target - camera.get_world_positions()) * torch.tensor([1, -1, -1]), dim=-1
+    )
+    torch.testing.assert_close(direction, expected)
+    before = goal_gaze_angles(env)
+    fixed.mesh_variant_ids.torch.copy_(fixed.mesh_variant_ids.torch.roll(1))
+    assert not torch.allclose(before, goal_gaze_angles(env))
+
+
+def test_grasp_gate_requires_both_fingers_confirmation_and_resets_independently() -> None:
+    from isaaclab.managers import EventTermCfg
+
+    from isaaclab_tasks.contrib.nist.mdp.grasp import GraspFixationContext
+
+    forces = torch.zeros(3, 2, 3)
+    env = SimpleNamespace(
+        num_envs=3,
+        device="cpu",
+        scene={
+            name: SimpleNamespace(
+                data=SimpleNamespace(force_matrix_w=SimpleNamespace(torch=forces[:, i : i + 1, None]))
+            )
+            for i, name in enumerate(("left_finger_target_contact", "right_finger_target_contact"))
+        },
+    )
+    cfg = EventTermCfg(
+        func=GraspFixationContext,
+        mode="startup",
+        params={"force_threshold": 0.05, "confirmation_steps": 2},
+    )
+    gate = GraspFixationContext(cfg, env)
+    forces[0, :, 0] = 0.1
+    forces[1, 0, 0] = 0.1
+    assert not gate.update(env).any()  # Context must never terminate an episode.
+    assert not gate.grasped.any()
+    gate.update(env)
+    assert gate.grasped.tolist() == [True, False, False]
+    # A single missed contact does not switch gaze; sustained loss must do so.
+    forces.zero_()
+    gate.update(env)
+    assert gate.grasped.tolist() == [True, False, False]
+    gate.update(env)
+    assert not gate.grasped.any()
+    # Single-finger contact cannot maintain/reacquire a grasp.
+    forces[0, 0, 0] = 0.1
+    gate.update(env)
+    gate.update(env)
+    assert not gate.grasped.any()
+    forces[0, :, 0] = 0.1
+    forces[2, :, 0] = 0.1
+    gate.update(env)
+    assert not gate.grasped.any()
+    gate.update(env)
+    assert gate.grasped.tolist() == [True, False, True]
+    forces.zero_()
+    gate.update(env)
+    gate.reset(torch.tensor([0, 1]))
+    assert gate.grasped.tolist() == [False, False, True]
+    assert gate.grasp_count.tolist() == [0, 0, 0]
+    assert gate.release_count.tolist() == [0, 0, 1]
+
+
+def test_grasp_gated_fixation_tracks_target_then_goal_for_every_variant() -> None:
+    from isaaclab_tasks.contrib.nist.mdp.vision import (
+        GraspGatedDinoTokens,
+        fixation_position_w,
+        grasp_gated_gaze_angles,
+    )
+
+    context, fixed, held = _variant_context()
+    count = fixed.num_instances
+    for asset in (fixed, held):
+        asset.data = SimpleNamespace(
+            root_pos_w=SimpleNamespace(torch=torch.randn(count, 3)),
+            root_quat_w=SimpleNamespace(torch=torch.tensor([0.0, 0.0, 0.0, 1.0]).expand(count, -1)),
+        )
+    gate = SimpleNamespace(grasped=torch.arange(count) % 2 == 0)
+    camera = SimpleNamespace(
+        cfg=SimpleNamespace(offset=SimpleNamespace(rot=(0.0, 0.0, 0.0, 1.0))),
+        get_world_positions=lambda: torch.tensor([0.0, 0.0, 5.0]).expand(count, -1),
+    )
+    contexts = {"assembly_variants": context, "grasp_fixation": gate}
+    env = SimpleNamespace(
+        scene={"eye": camera, "fixed_asset": fixed, "held_asset": held},
+        device="cpu",
+        num_envs=count,
+        extras={},
+        event_manager=SimpleNamespace(get_term_cfg=lambda name: SimpleNamespace(func=contexts[name])),
+    )
+    from isaaclab_tasks.contrib.nist.assembly_variants import ASSEMBLY_VARIANTS
+
+    def expected_target():
+        variants = [ASSEMBLY_VARIANTS[i] for i in context.variant_ids.tolist()]
+        target = held.data.root_pos_w.torch + torch.tensor([v.held_grasp_middle.pos for v in variants])
+        goal = fixed.data.root_pos_w.torch + torch.tensor([v.fixed_tip.pos for v in variants])
+        return torch.where(gate.grasped[:, None], goal, target)
+
+    torch.testing.assert_close(fixation_position_w(env), expected_target())
+    gate.grasped.logical_not_()
+    fixed.mesh_variant_ids.torch.copy_(fixed.mesh_variant_ids.torch.roll(1))
+    held.data.root_pos_w.torch.add_(torch.tensor([0.3, -0.2, 0.1]))
+    torch.testing.assert_close(fixation_position_w(env), expected_target())
+    tilt, pan = grasp_gated_gaze_angles(env).unbind(-1)
+    direction = torch.stack((-tilt.cos() * pan.sin(), -tilt.sin(), tilt.cos() * pan.cos()), -1)
+    expected = torch.nn.functional.normalize(
+        (expected_target() - camera.get_world_positions()) * torch.tensor([1, -1, -1]), dim=-1
+    )
+    torch.testing.assert_close(direction, expected)
+    cfg = FactoryFoveatedEnvCfg()
+    assert cfg.observations.proprio.gaze.func is grasp_gated_gaze_angles
+    assert cfg.observations.vision.tokens.func is GraspGatedDinoTokens
+    assert cfg.events.grasp_fixation.params["confirmation_steps"] == 2
+    for name in ("left_finger_target_contact", "right_finger_target_contact"):
+        assert getattr(cfg.scene, name).filter_prim_paths_expr == ["{ENV_REGEX_NS}/HeldAsset/.*"]
+
+
+def test_student_has_current_inputs_and_teacher_preserves_history() -> None:
+    cfg = FactoryFoveatedEnvCfg()
+    assert cfg.observations.policy.joint_pos.history_length == 5
+    assert cfg.observations.proprio.joint_pos.history_length == 0
+    assert cfg.observations.proprio.prev_action.history_length == 0
+    assert cfg.scene.eye.foveated_res == 128
+    assert cfg.scene.eye.fixed_software_fov
+
+
+def test_camera_tuner_converts_full_pose_without_reversing_optical_axis(tmp_path) -> None:
+    import json
+
+    from scipy.spatial.transform import Rotation
+
+    from isaaclab_tasks.contrib.nist.utils.camera import (
+        load_pose,
+        opengl_to_viser,
+        pose_document,
+        viser_to_opengl,
+    )
+
+    # A camera looking along world +Z has identity OpenCV and a half-turn OpenGL frame.
+    np.testing.assert_allclose(viser_to_opengl(np.array([1, 0, 0, 0])), [-1, 0, 0, 0], atol=1e-7)
+    for euler in ([0, 0, 0], [24, -36, 123], [90, 0, -70]):
+        rotation = Rotation.from_euler("xyz", euler, degrees=True)
+        wxyz = opengl_to_viser(rotation.as_quat())
+        cv = Rotation.from_quat(wxyz[[1, 2, 3, 0]])
+        np.testing.assert_allclose(cv.apply([0, 0, 1]), rotation.apply([0, 0, -1]), atol=1e-7)
+        np.testing.assert_allclose(
+            Rotation.from_quat(viser_to_opengl(wxyz)).as_matrix(), rotation.as_matrix(), atol=1e-7
+        )
+        document = pose_document([0.8, -0.3, 0.7], rotation.as_quat())
+        path = tmp_path / "camera_pose.json"
+        path.write_text(json.dumps(document))
+        restored = load_pose(path)
+        np.testing.assert_allclose(restored["position"], [0.8, -0.3, 0.7])
+        np.testing.assert_allclose(restored["quaternion_xyzw"], rotation.as_quat())
+
+
+def test_camera_tuner_aims_at_goal_including_vertical_views() -> None:
+    from scipy.spatial.transform import Rotation
+
+    from isaaclab_tasks.contrib.nist.utils.camera import look_at_opengl
+
+    goal = np.array([0.65, 0.0, 0.04])
+    for position in (np.array([1.0, 0.35, 0.45]), goal + [0, 0, 0.5], goal - [0, 0, 0.5]):
+        forward = Rotation.from_quat(look_at_opengl(position, goal)).apply([0, 0, -1])
+        np.testing.assert_allclose(forward, (goal - position) / np.linalg.norm(goal - position), atol=1e-7)
+
+
+def test_camera_tuner_rejects_invalid_saved_poses(tmp_path) -> None:
+    import json
+
+    from isaaclab_tasks.contrib.nist.utils.camera import load_pose, pose_document
+
+    for position, quaternion in (([float("nan"), 0, 0], [0, 0, 0, 1]), ([0, 0, 0], [0, 0, 0, 0])):
+        with pytest.raises(ValueError):
+            pose_document(position, quaternion)
+    path = tmp_path / "camera_pose.json"
+    path.write_text(json.dumps({"position": [0, 0, 0], "quaternion_xyzw": [0, 0, 0, 1], "convention": "ros"}))
+    with pytest.raises(ValueError, match="OpenGL"):
+        load_pose(path)
+
+
+def test_preview_foveation_preserves_default_and_reaches_uniform_sampling() -> None:
+    from isaaceye.sensors.pooling import build_lowres_coords
+
+    from isaaclab_tasks.contrib.nist.utils.camera import foveation_cmf
+
+    cfg = FactoryFoveatedEnvCfg().scene.eye
+    assert foveation_cmf(1) == pytest.approx(cfg.cmf_a)
+    assert foveation_cmf(2) < foveation_cmf(1) < foveation_cmf(0.5) < foveation_cmf(0)
+    cfg.cmf_a = foveation_cmf(0)
+    uniform, _ = build_lowres_coords(cfg, "cpu")
+    torch.testing.assert_close(uniform.cartesian, uniform.visual_to_native(uniform.cartesian), atol=2e-7, rtol=0)
+    for strength in (-1, 3, float("nan"), float("inf")):
+        with pytest.raises(ValueError, match="Foveation strength"):
+            foveation_cmf(strength)
+
+
+def test_foveated_board_center_accounts_for_authored_rotation() -> None:
+    from scipy.spatial.transform import Rotation
+
+    from isaaclab_tasks.contrib.nist.assembly_keypoints import NIST_BOARD_CFG
+
+    board = FactoryFoveatedEnvCfg().scene.nistboard
+    center = np.asarray(board.init_state.pos) + Rotation.from_quat(board.init_state.rot).apply(
+        NIST_BOARD_CFG.nist_board_center.pos
+    )
+    np.testing.assert_allclose(center, [0.65, 0.0, 0.0206], atol=1e-7)
+
+
+@pytest.mark.parametrize("device", ["cpu", "cuda"])
+def test_recurrent_oracle_ppo_supervises_only_gaze_with_aligned_reset_labels(device):
+    from rsl_rl.models import MLPModel
+    from rsl_rl.utils import unpad_trajectories
+
+    from isaaclab_tasks.contrib.nist.config.agents.ppo import NistOraclePPO
+    from isaaclab_tasks.contrib.nist.config.agents.storage import RecurrentRolloutStorage as RolloutStorage
+
+    if device == "cuda" and not torch.cuda.is_available():
+        pytest.skip("CUDA required for AMP.")
+    torch.manual_seed(19)
+    obs = _observations(4).to(device)
+    obs["oracle"] = torch.tensor([[0.7, -0.3, 1.0]], device=device).expand(4, -1).clone()
+    actor = _model(
+        obs,
+        use_mixed_precision=True,
+        distribution_cfg={"class_name": "GaussianDistribution", "init_std": 0.3},
+    ).to(device)
+    critic = MLPModel(obs, {"critic": ["proprio"]}, "critic", 1, hidden_dims=[16]).to(device)
+    storage = RolloutStorage("rl", 4, 8, obs, [8], device)
+    algorithm = NistOraclePPO(
+        actor,
+        critic,
+        storage,
+        device=device,
+        schedule="fixed",
+        num_mini_batches=2,
+        num_learning_epochs=1,
+        value_loss_coef=0,
+        entropy_coef=0,
+        learning_rate=1e-3,
+    )
+    with torch.inference_mode():
+        for step in range(8):
+            algorithm.act(obs)
+            dones = torch.tensor([step == 1, step == 3, step == 5, False], device=device)
+            obs = _observations(4).to(device)
+            obs["oracle"] = torch.tensor([[0.7, -0.3, 1.0]], device=device).expand(4, -1).clone()
+            algorithm.process_env_step(obs, torch.zeros(4, device=device), dones, {})
+        algorithm.compute_returns(obs)
+    # Isolate the oracle contribution: no motor PPO, critic or entropy gradient.
+    storage.advantages = torch.zeros_like(storage.advantages)
+    before = {k: v.detach().clone() for k, v in actor.named_parameters()}
+    losses = algorithm.update()
+    assert losses["oracle"] > 0 and losses["oracle_valid"] == 1
+    assert all(np.isfinite(v) for v in losses.values())
+    after = dict(actor.named_parameters())
+    head = f"mlp.{len(actor.mlp) - 1}.weight"
+    torch.testing.assert_close(before[head][:-2], after[head][:-2], rtol=0, atol=0)
+    assert not torch.equal(before[head][-2:], after[head][-2:])
+    for name in ("fusion.cls", "fusion.spatial_projection.weight", "rnn.rnn.weight_hh_l0"):
+        assert not torch.equal(before[name], after[name])
+    assert all(p.grad is None or torch.isfinite(p.grad).all() for p in actor.parameters())
+    # Padded labels are unpadded back to the action order before supervision.
+    for step in range(8):
+        storage.observations["oracle"][step, :, 0] = step + torch.arange(4, device=device) * 10
+    for i, batch in enumerate(storage.recurrent_mini_batch_generator(2, num_epochs=1)):
+        labels = unpad_trajectories(batch.observations["oracle"], batch.masks)
+        torch.testing.assert_close(labels, storage.observations["oracle"][:, i * 2 : (i + 1) * 2])
+
+
+def test_learned_gaze_config_preserves_motor_inputs_rewards_and_oracle_isolation():
+    from isaaclab_tasks.contrib.nist.config.agents.rsl_rl_visual_cfg import FactoryFoveatedOraclePPORunnerCfg
+    from isaaclab_tasks.contrib.nist.config.franka_factory_camera_env_cfg import FactoryFoveatedOracleEnvCfg
+    from isaaclab_tasks.contrib.nist.mdp.gaze import (
+        LearnedGazeDinoTokens,
+        commanded_gaze_angles,
+        motor_action_l2,
+        motor_action_rate_l2,
+        motor_last_action,
+    )
+    from isaaclab_tasks.contrib.nist.mdp.rewards import action_l2_clamped, action_rate_l2_clamped
+
+    cfg = FactoryFoveatedOracleEnvCfg()
+    assert cfg.observations.vision.tokens.func is LearnedGazeDinoTokens
+    assert cfg.observations.proprio.gaze.func is commanded_gaze_angles
+    assert cfg.observations.oracle is not None
+    assert all("oracle" not in groups for groups in FactoryFoveatedOraclePPORunnerCfg().obs_groups.values())
+    assert FactoryFoveatedEnvCfg().observations.vision.tokens.func is not LearnedGazeDinoTokens
+    manager = SimpleNamespace(action=torch.randn(3, 10) * 10, prev_action=torch.randn(3, 10) * 10)
+    env = SimpleNamespace(action_manager=manager)
+    motor_env = SimpleNamespace(
+        action_manager=SimpleNamespace(action=manager.action[:, :8], prev_action=manager.prev_action[:, :8])
+    )
+    torch.testing.assert_close(motor_action_l2(env), action_l2_clamped(motor_env))
+    torch.testing.assert_close(motor_action_rate_l2(env), action_rate_l2_clamped(motor_env))
+    torch.testing.assert_close(motor_last_action(env), manager.action[:, :8])
+
+
+def test_learned_gaze_executes_only_policy_actions_and_oracle_matches_camera_frame():
+    from isaaclab_tasks.contrib.nist.config.camera_cfg import BASLER_CALIBRATION, CAMERA_ROTATION
+    from isaaclab_tasks.contrib.nist.mdp.gaze import NistGazeAction, NistGazeActionCfg
+
+    camera = SimpleNamespace(
+        cfg=SimpleNamespace(offset=SimpleNamespace(rot=CAMERA_ROTATION), camera_calibration=BASLER_CALIBRATION),
+        get_world_positions=lambda: torch.zeros(2, 3),
+    )
+    camera.set_calibrated_angles = lambda angles: setattr(camera, "command", angles.clone())
+    env = SimpleNamespace(num_envs=2, device="cpu", scene={"robot": object(), "eye": camera})
+    gaze = NistGazeAction(NistGazeActionCfg(), env)
+    desired = torch.tensor([[0.2, -0.1], [-0.1, 0.15]])
+    tilt, pan = desired.unbind(-1)
+    ros = torch.stack((-tilt.cos() * pan.sin(), -tilt.sin(), tilt.cos() * pan.cos()), -1)
+    target = quat_apply(torch.tensor(CAMERA_ROTATION).expand(2, -1), ros * torch.tensor([1, -1, -1]))
+    for _ in range(3):
+        before = gaze.processed_actions.clone()
+        actions, valid = gaze.oracle(target)
+        assert valid.all()
+        torch.testing.assert_close(gaze.processed_actions, before)
+        gaze.process_actions(actions)
+    torch.testing.assert_close(gaze.processed_actions, desired)
+    torch.testing.assert_close(camera.command, desired)
+    assert gaze.fixation_error(target).abs().max() < 1e-6
+    gaze.reset(torch.tensor([0]))
+    torch.testing.assert_close(gaze.processed_actions[0], torch.zeros(2))
+    torch.testing.assert_close(gaze.processed_actions[1], desired[1])
+    gaze.process_actions(torch.zeros(2, 2))
+    torch.testing.assert_close(gaze.processed_actions[0], torch.zeros(2))
+
+
+@pytest.mark.parametrize("device", ["cpu", "cuda"])
+def test_oracle_distillation_recurrent_updates_keep_teacher_frozen_and_labels_aligned(device):
+    from rsl_rl.models import MLPModel
+    from rsl_rl.utils import unpad_trajectories
+
+    from isaaclab_tasks.contrib.nist.config.agents.distillation import NistOracleDistillation
+    from isaaclab_tasks.contrib.nist.config.agents.storage import RecurrentRolloutStorage as RolloutStorage
+
+    if device == "cuda" and not torch.cuda.is_available():
+        pytest.skip("CUDA required for AMP.")
+    torch.manual_seed(23)
+    obs = _observations(4).to(device)
+    obs["oracle"] = torch.tensor([[0.6, -0.2, 1.0]], device=device).expand(4, -1).clone()
+    student = VisualRecurrentModel(
+        obs,
+        {"student": ["proprio", "vision"]},
+        "student",
+        10,
+        fusion_width=16,
+        fusion_heads=2,
+        fusion_dim=8,
+        rnn_hidden_dim=16,
+        use_mixed_precision=True,
+        distribution_cfg={"class_name": "GaussianDistribution", "init_std": 0.3},
+    ).to(device)
+    teacher = MLPModel(obs, {"teacher": ["proprio"]}, "teacher", 8, hidden_dims=[16]).to(device)
+    teacher.requires_grad_(False)
+    storage = RolloutStorage("distillation", 4, 32, obs, [10], device)
+    algorithm = NistOracleDistillation(
+        student,
+        teacher,
+        storage,
+        gradient_length=32,
+        num_learning_epochs=2,
+        num_mini_batches=2,
+        learning_rate=1e-3,
+        device=device,
+    )
+    original_teacher = {k: v.clone() for k, v in teacher.state_dict().items()}
+    before = {k: v.clone() for k, v in student.named_parameters()}
+    with torch.inference_mode():
+        for step in range(32):
+            actions = algorithm.act(obs)
+            torch.testing.assert_close(actions[:, :8], student.output_mean[:, :8].float())
+            torch.testing.assert_close(algorithm.transition.privileged_actions[:, :8], teacher(obs))
+            assert not torch.equal(actions[:, 8:], student.output_mean[:, 8:])
+            dones = torch.tensor([step == 7, step == 11, step == 23, False], device=device)
+            obs = _observations(4).to(device)
+            obs["oracle"] = torch.tensor([[0.6, -0.2, 1.0]], device=device).expand(4, -1).clone()
+            algorithm.process_env_step(obs, torch.zeros(4, device=device), dones, {})
+    for index, batch in enumerate(storage.recurrent_mini_batch_generator(2, 1)):
+        torch.testing.assert_close(batch.privileged_actions, storage.privileged_actions[:, index * 2 : index * 2 + 2])
+        torch.testing.assert_close(
+            unpad_trajectories(batch.observations["oracle"], batch.masks),
+            storage.observations["oracle"][:, index * 2 : index * 2 + 2],
+        )
+    hidden_before = student.get_hidden_state().clone()
+    losses = algorithm.update()
+    assert losses["behavior"] > 0 and losses["oracle"] > 0 and losses["oracle_valid"] == 1
+    assert all(np.isfinite(value) for value in losses.values())
+    torch.testing.assert_close(student.get_hidden_state(), hidden_before)
+    for key, value in teacher.state_dict().items():
+        torch.testing.assert_close(value, original_teacher[key], rtol=0, atol=0)
+    after = dict(student.named_parameters())
+    for name in ("fusion.cls", "fusion.spatial_projection.weight", "rnn.rnn.weight_hh_l0"):
+        assert not torch.equal(before[name], after[name])
+    torch.testing.assert_close(before["distribution.std_param"][:8], after["distribution.std_param"][:8])
+    assert not torch.equal(before["distribution.std_param"][-2:], after["distribution.std_param"][-2:])
+    assert all(p.grad is None for p in teacher.parameters())
+
+
+def test_oracle_distillation_matches_ppo_recipe_and_keeps_privileged_groups_out_of_student():
+    from isaaclab_tasks.contrib.nist.config.agents.rsl_rl_visual_cfg import (
+        FactoryFoveatedOracleDaggerRunnerCfg,
+        FactoryFoveatedOraclePPORunnerCfg,
+    )
+
+    bc, ppo = FactoryFoveatedOracleDaggerRunnerCfg(), FactoryFoveatedOraclePPORunnerCfg()
+    assert bc.num_steps_per_env == bc.algorithm.gradient_length == ppo.num_steps_per_env == 32
+    assert bc.student.to_dict() == ppo.actor.to_dict()
+    assert bc.obs_groups["student"] == ppo.obs_groups["actor"] == ["proprio", "vision"]
+    assert bc.obs_groups["teacher"] == ["policy", "perception"]
+    for field in (
+        "num_learning_epochs",
+        "num_mini_batches",
+        "learning_rate",
+        "oracle_weight",
+        "oracle_std",
+    ):
+        assert getattr(bc.algorithm, field) == getattr(ppo.algorithm, field)
+
+
+@pytest.mark.parametrize("reset_midway", [False, True])
+def test_32_step_bptt_reaches_early_vision_but_stops_at_episode_reset(reset_midway):
+    from rsl_rl.utils import split_and_pad_trajectories
+
+    torch.manual_seed(31)
+    model = _model(_observations(1))
+    observations = torch.stack([_observations(1) for _ in range(32)])
+    observations["vision"].requires_grad_()
+    dones = torch.zeros(32, 1, 1, dtype=torch.bool)
+    dones[15, 0] = reset_midway
+    padded, masks = split_and_pad_trajectories(observations, dones)
+    hidden = torch.zeros(1, padded.batch_size[1], 16)
+    prediction = model(padded, masks=masks, hidden_state=hidden)
+    prediction[-1].square().sum().backward()
+    gradients = observations["vision"].grad
+    assert gradients[-1].abs().sum() > 0
+    if reset_midway:
+        assert torch.count_nonzero(gradients[:16]) == 0
+        assert gradients[16].abs().sum() > 0
+    else:
+        assert gradients[0].abs().sum() > 0
+
+
+@pytest.mark.parametrize("axis", ["x", "y"])
+@pytest.mark.parametrize("error", ["none", "lateral", "depth", "tilt"])
+def test_visual_success_accepts_equivalent_ends_without_relaxing_tolerances(axis, error):
+    from scipy.spatial.transform import Rotation
+
+    from isaaclab.utils.math import combine_frame_transforms
+
+    from isaaclab_tasks.contrib.nist.mdp.rewards import success_reward
+    from isaaclab_tasks.contrib.nist.mdp.terminations import success_termination
+
+    context, fixed, held = _variant_context()
+    count = fixed.num_instances
+    fixed.data = SimpleNamespace(
+        root_pos_w=SimpleNamespace(torch=torch.tensor([0.4, -0.2, 0.1]).expand(count, -1)),
+        root_quat_w=SimpleNamespace(
+            torch=torch.tensor(Rotation.from_euler("xyz", [0.3, -0.4, 0.7]).as_quat(), dtype=torch.float32).expand(
+                count, -1
+            )
+        ),
+    )
+    target_pos, target_quat = context.apply("assembled", fixed)
+    relative_pos = torch.zeros(count, 3)
+    if error == "lateral":
+        relative_pos[:, 0] = 0.005
+    elif error == "depth":
+        relative_pos[:, 2] = 0.01
+    relative_quat = torch.tensor(
+        Rotation.from_euler("x", 0.1 if error == "tilt" else 0).as_quat(), dtype=torch.float32
+    ).expand(count, -1)
+    pose = combine_frame_transforms(target_pos, target_quat, relative_pos, relative_quat)
+    root_pos, root_quat = context.subtract("held_align", *pose)
+    held.data = SimpleNamespace(
+        root_pos_w=SimpleNamespace(torch=root_pos.clone()),
+        root_quat_w=SimpleNamespace(torch=root_quat.clone()),
+    )
+    cfg = FactoryFoveatedEnvCfg().terminations.progress_context
+    env = SimpleNamespace(
+        num_envs=count,
+        device="cpu",
+        extras={},
+        scene={"held_asset": held, "fixed_asset": fixed},
+        event_manager=SimpleNamespace(get_term_cfg=lambda _: SimpleNamespace(func=context)),
+    )
+    progress = cfg.func(cfg, env)
+    env.termination_manager = SimpleNamespace(get_term_cfg=lambda _: SimpleNamespace(func=progress))
+    progress(env, **cfg.params)
+    assert progress.is_success.tolist() == [error == "none"] * count
+    # Independently specified geometric centers, in the asset root frame [m].
+    centers = {
+        "nut_thread_m4": (0, 0, 0.0064),
+        "nut_thread_m8": (0, 0, 0.0126),
+        "nut_thread_m12": (0, 0, 0.018),
+        "nut_thread_m16": (0, 0, 0.019155951),
+    }
+    for kind in ("rod_insert", "peg_insert"):
+        for size in (4, 8, 12, 16):
+            centers[f"{kind}_{size}mm"] = (0, 0, 0.025)
+    local_center = torch.tensor([centers.get(v.name, v.held_grasp_middle.pos) for v in ASSEMBLY_VARIANTS])
+    flip = torch.tensor(Rotation.from_euler(axis, 180, degrees=True).as_quat(), dtype=torch.float32).expand(count, -1)
+    # Rotate about the physical center, preserving placement rather than root position.
+    translated = local_center - quat_apply(flip, local_center)
+    flipped_pos, flipped_quat = combine_frame_transforms(root_pos, root_quat, translated, flip)
+    held.data.root_pos_w.torch.copy_(flipped_pos)
+    held.data.root_quat_w.torch.copy_(flipped_quat)
+    progress(env, **cfg.params)
+    expected = torch.tensor([v.name in centers and error == "none" for v in ASSEMBLY_VARIANTS])
+    torch.testing.assert_close(progress.is_success, expected)
+    torch.testing.assert_close(success_termination(env), expected)
+    torch.testing.assert_close(success_reward(env), expected.float())
+    torch.testing.assert_close(env.extras["successes"], expected)
+
+
+def test_teacher_preserves_privileged_actor_and_visual_reset_distribution():
+    from isaaclab.sim import UsdFileCfg
+
+    from isaaclab_tasks.contrib.nist.config.agents.rsl_rl_ppo_cfg import (
+        FactoryStateTeacherPPORunnerCfg,
+        FactoryVariantPPORunnerCfg,
+    )
+    from isaaclab_tasks.contrib.nist.config.franka_factory_camera_env_cfg import FactoryFoveatedOracleEnvCfg
+    from isaaclab_tasks.contrib.nist.config.franka_factory_training_env_cfg import FrankaFactoryTrainingEnvCfg
+
+    teacher = FrankaFactoryTrainingEnvCfg()
+    visual = FactoryFoveatedOracleEnvCfg()
+    agent = FactoryStateTeacherPPORunnerCfg()
+    original = FactoryVariantPPORunnerCfg()
+    default_spawn = UsdFileCfg(usd_path="unused.usd")
+
+    for name in ("table", "nistboard", "fixed_asset", "held_asset"):
+        spawn = getattr(teacher.scene, name).spawn
+        sources = spawn.assets_cfg if name in ("fixed_asset", "held_asset") else (spawn,)
+        for source in sources:
+            assert source.func == default_spawn.func
+            assert source.visual_material_path == "material"
+    assert teacher.scene.eye is None
+    assert not hasattr(teacher.observations, "vision")
+    assert not hasattr(teacher.actions, "gaze")
+    assert teacher.observations.policy.joint_pos.history_length == 5
+    assert teacher.observations.to_dict().keys() == {"policy", "perception"}
+    assert teacher.scene.nistboard.to_dict() == visual.scene.nistboard.to_dict()
+    assert teacher.events.reset_strategies.to_dict() == visual.events.reset_strategies.to_dict()
+    assert teacher.terminations.to_dict() == visual.terminations.to_dict()
+    assert teacher.episode_length_s == visual.episode_length_s == 14
+    assert agent.actor.to_dict() == original.actor.to_dict()
+    assert agent.critic.to_dict() == original.critic.to_dict()
+    assert agent.algorithm.to_dict() == original.algorithm.to_dict()
+    assert agent.num_steps_per_env == 32
+    assert agent.max_iterations == 15000
+
+
+def test_installed_task_discovery_keeps_isaaclab_as_alphanist_owner():
+    """Installed IsaacEye plugins cannot overwrite the migrated task configuration."""
+    import gymnasium as gym
+
+    from isaaclab.cli import load_external_tasks
+
+    from isaaclab_tasks.contrib.nist.config.franka_factory_camera_env_cfg import FactoryFoveatedOracleEnvCfg
+    from isaaclab_tasks.utils import load_cfg_from_registry
+
+    # Exercise the normal CLI plugin-loading boundary, after built-in registration.
+    load_external_tasks()
+    cfg = load_cfg_from_registry("IsaacEye-AlphaNIST-Foveated-Franka", "env_cfg_entry_point")
+    assert isinstance(cfg, FactoryFoveatedOracleEnvCfg)
+    assert gym.spec("IsaacEye-AlphaNIST-Foveated-Franka").entry_point == "isaaclab.envs:ManagerBasedRLEnv"
+
+
+@pytest.mark.kitless
+@pytest.mark.parametrize(
+    "variant, historical",
+    [
+        ("foveated", "Foveated"),
+        ("uniform_scene", "UniformScene"),
+        ("uniform_wrist_scene", "UniformWristScene"),
+    ],
+)
+def test_camera_training_presets_preserve_registered_recipes(variant, historical):
+    """The common camera task selects the same environment and optimizer as each existing task ID."""
+    import gymnasium as gym
+
+    from isaaclab_tasks.utils import resolve_task_config
+
+    env, agent = resolve_task_config(
+        "IsaacContrib-Factory-Variant-Camera-Franka", "rsl_rl_cfg_entry_point", overrides=[f"presets={variant}"]
+    )
+    expected_env, expected_agent = resolve_task_config(
+        f"IsaacEye-AlphaNIST-{historical}-Franka", "rsl_rl_cfg_entry_point", overrides=[]
+    )
+    assert env.to_dict() == expected_env.to_dict()
+    assert agent.to_dict() == expected_agent.to_dict()
+    assert "rsl_rl_dagger_cfg_entry_point" not in gym.spec("IsaacContrib-Factory-Variant-Camera-Franka").kwargs

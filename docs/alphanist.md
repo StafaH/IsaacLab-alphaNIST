@@ -1,0 +1,113 @@
+# Foveated AlphaNIST research
+
+This repository is the primary AlphaNIST research workspace. IsaacEye's reusable sensors,
+fixation helpers and DINO/fusion code remain in **fovi-dex**. AlphaNIST task
+configs, policies and learning algorithms live in
+`source/isaaclab_tasks/isaaclab_tasks/contrib/nist`. Newton and MuJoCo Warp remain
+separate dependencies. The `alphanist` extra installs IsaacEye from that repository's
+standalone `source/isaaceye` package, without installing the unrelated Dex task stack.
+
+## Install
+
+Authenticate Git for the private GitHub repositories and NVIDIA GitLab, then run:
+
+```bash
+uv sync --extra alphanist --extra wandb
+```
+
+The `alphanist` and `isaacsim` extras cannot be combined: the native DINO recipe
+and the optional Kit runtime require incompatible dependency versions.
+
+The source pins in `pyproject.toml` and `uv.lock` select the reviewed stack.
+IsaacEye is pinned to the migration that removes its AlphaNIST package and task
+entrypoint, plus the native SensorCamera ray-layout update (`41f6b160`). IsaacLab owns the existing `IsaacEye-AlphaNIST-*` task IDs; there is
+one registration owner and no task-name migration is required. Other fovi-dex tasks
+retain their implementations, shared dependencies and runtime setup. Advance the
+IsaacEye pin to the accepted upstream revision after human merge.
+
+The cameras use upstream Isaac Lab's standard Newton Warp renderer with SensorCamera
+(from PR #9058). Shared sensors own their native ray layouts in IsaacEye; no
+task-specific renderer or compatibility adapter is required. Recurrent PPO/DAgger
+algorithms live with the task recipes. The validated AlphaNIST runtime is native Warp; historical AlphaNIST OVRTX preview/export adapters
+are not part of this migration. Other tasks' RTX/OVRTX implementations stay in fovi-dex.
+
+Provide an Isaac Sim asset root through `ISAACSIM_ASSET_ROOT`, and a local DINOv3
+bundle through `ALPHANIST_DINO`. Retain the original state teacher as
+`ALPHANIST_TEACHER` when starting BC/DAgger. These assets and weights are external
+inputs; do not commit them. DINO must be the complete Fovi model bundle (including
+`source.json`, configuration, weights and matching provenance), not a generic
+DINOv3 checkpoint. Acquire the tested bundle with existing Osmo credentials:
+
+```bash
+osmo data download \
+  swift://pdx.s8k.io/AUTH_team-osmo/datasets/fovi-alpha-nist/bundles/f01fd23e0dcea6080052814d52a7e36736cb897e0baf152c56da17541ddb8848/bundle/ \
+  artifacts/legacy-runtime
+export ALPHANIST_DINO="$PWD/artifacts/legacy-runtime/dino"
+export ALPHANIST_TEACHER="$PWD/artifacts/legacy-runtime/model_27000.pt"
+```
+
+For an existing asset/dependency bundle, the research
+packaging tools described below retain its verified assets and Fovi wheel.
+
+## Train, resume and compare
+
+The standard Isaac Lab CLI discovers all task IDs. The common camera task,
+`IsaacContrib-Factory-Variant-Camera-Franka`, composes matching environment and PPO
+recipes through `presets=foveated` (default), `presets=uniform_scene`, or
+`presets=uniform_wrist_scene`. DAgger is available on the existing foveated task ID.
+
+The camera-free compact scene/reset configuration lives in
+`config/franka_factory_training_env_cfg.py`. Camera rigs and calibration live in
+`config/camera_cfg.py`; `config/franka_factory_camera_env_cfg.py` composes each rig
+and its observations onto that shared task. Recurrent models, storage, and PPO/DAgger
+implementations live with their recipes in `config/agents/`. Task terms live in
+`mdp/`, camera tools in `utils/camera.py`, and native variant renderer adaptation in
+`isaaclab_newton.renderers.newton_variant_warp_renderer`. The state teacher imports
+no IsaacEye or Fovi code. Existing task IDs retain the same resolved recipes.
+
+```bash
+# PPO learns motor actions from rewards and gaze from oracle supervision.
+uv run --extra alphanist isaaclab train \
+  --task IsaacContrib-Factory-Variant-Camera-Franka --rl_library rsl_rl presets=foveated \
+  --num_envs 16 --max_iterations 2 --visualizer none --logger tensorboard \
+  env.observations.vision.tokens.params.reference="$ALPHANIST_DINO"
+
+# BC/DAgger learns motor actions from a frozen privileged teacher.
+uv run --extra alphanist isaaclab train \
+  --task IsaacEye-AlphaNIST-Foveated-Franka --rl_library rsl_rl \
+  --agent rsl_rl_dagger_cfg_entry_point --checkpoint "$ALPHANIST_TEACHER" \
+  --num_envs 16 --max_iterations 2 --visualizer none --logger tensorboard \
+  env.observations.vision.tokens.params.reference="$ALPHANIST_DINO"
+
+# Fresh privileged teacher in the same compact scene; no camera/DINO observations.
+uv run --extra alphanist isaaclab train --rl_library rsl_rl \
+  --task IsaacEye-AlphaNIST-StateTeacher-Franka \
+  --num_envs 16 --max_iterations 2 --visualizer none --logger tensorboard
+```
+
+For visual-policy resume, supply its checkpoint with `--checkpoint` and the matching
+agent recipe. `--max_iterations` specifies additional updates. Checkpoint observation
+and action dimensions must remain compatible. Historical policies require further
+training to learn the corrected grasp-recovery and symmetry-aware success behavior.
+
+Select `presets=uniform_scene` or `presets=uniform_wrist_scene` on the common camera
+PPO command for matched uniform comparisons. The existing
+`IsaacEye-AlphaNIST-UniformScene-Franka` and `IsaacEye-AlphaNIST-UniformWristScene-Franka`
+IDs remain available. These baselines have motor actions only; BC is not registered.
+
+For distributed PPO training, launch the same CLI under torchrun:
+
+```bash
+uv run --extra alphanist python -m torch.distributed.run \
+  --standalone --nproc_per_node=2 -m isaaclab train \
+  --task IsaacContrib-Factory-Variant-Camera-Franka --rl_library rsl_rl presets=foveated \
+  --distributed --num_envs 16 --max_iterations 2 --visualizer none --logger tensorboard \
+  env.observations.vision.tokens.params.reference="$ALPHANIST_DINO"
+```
+
+Environment counts are per GPU and divisible by four. Use a reset bank large enough
+to cover every reset-label/assembly cell. Regenerate memory calibrations for this
+simulator stack; old environment-count recommendations do not establish safe capacity.
+
+Research setup, calibration, Osmo, camera tuning, browser replay and report tools
+are integrated by the following research-tools PR in this stack.

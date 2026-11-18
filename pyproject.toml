@@ -34,7 +34,7 @@ dependencies = [
     "isaaclab-tasks-experimental",
     "isaaclab-visualizers",
     # ----- generic -----
-    "numpy>=2",
+    "numpy>=2,<2.5",
     "torch==2.11.0",
     "torchvision==0.26.0",
     "onnx>=1.18.0",
@@ -44,7 +44,7 @@ dependencies = [
     "gymnasium>=1.2.0",
     "trimesh>=4.6.8",  # lower bound inherited from newton[importers]
     "pyglet>=2.1.6,<3",
-    "transformers==5.10.4",
+    "transformers>=5.10.4,<6",
     "einops",
     "warp-lang==1.17.0",
     "matplotlib>=3.10.3",
@@ -108,6 +108,9 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+
+# Shared IsaacEye perception code remains in fovi-dex; AlphaNIST tasks live here.
+alphanist = ["isaaceye[learning]", "fovi[models]==2.5.0"]
 
 tetrahedralization = ["pytetwild[all]>=0.3.0,<0.4"]
 
@@ -404,6 +407,7 @@ explicit = true
 # unsafe-best-match resolves NVIDIA deps with versions mismatched across
 # pypi.nvidia.com and PyPI; prerelease=allow covers prerelease-only packages.
 [tool.uv]
+conflicts = [[{ extra = "alphanist" }, { extra = "isaacsim" }]]
 index-strategy = "unsafe-best-match"
 prerelease = "allow"
 # Platforms Isaac Lab supports (docs/source/isaaclab/installation.rst and the
@@ -420,7 +424,7 @@ environments = [
 # ``importers`` extras pin older versions of these packages, so the overrides prevent downgrades.
 # Direct torch-stack pins also apply to published wheels; overrides reconcile Isaac Sim's older pins.
 override-dependencies = [
-    "numpy>=2",
+    "numpy>=2,<2.5",
     "mujoco>=4.0.0,<4.1",
     "mujoco-core>=4.0.0,<4.1",
     "mujoco-warp>=4.0.0,<4.1",
@@ -457,6 +461,7 @@ name = "mujoco"
 url = "https://py.mujoco.org/"
 
 [tool.uv.sources]
+isaaceye = { git = "ssh://git@gitlab-master.nvidia.com:12051/isaac-foveated-perception/fovi-dex.git", rev = "41f6b16040ad08ad42c723d9d642db5e5fa530f9", subdirectory = "source/isaaceye" }
 rsl-rl-lib = {git = "https://github.com/ooctipus/rsl_rl.git", rev = "b5eccc684bd85727b2f8889e8ecb9f7b1966b6d6"}
 newton = { git = "https://github.com/ooctipus/Newton-alphaNIST.git", rev = "eb75a463e50a8cedfe03f14269e2930acfdc5872" }
 mujoco-warp = { git = "https://github.com/ooctipus/Mujoco-warp-alphaNIST.git", rev = "9ed5b8b9c290ad19fcd571255bd97b684e5426e7" }
