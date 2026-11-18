@@ -1,3 +1,7 @@
+---
+orphan: true
+---
+
 # Foveated AlphaNIST research
 
 This repository is the primary AlphaNIST research workspace. IsaacEye's reusable sensors,
@@ -111,6 +115,39 @@ simulator stack; old environment-count recommendations do not establish safe cap
 
 Research setup, calibration, Osmo, camera tuning, browser replay and report tools
 are integrated by the following research-tools PR in this stack.
+
+## Optional reset-cell coverage
+
+The Factory variant reset accumulator generates a bank of valid starting states.
+By default, it scores states using recent success, favoring a target success rate
+of 0.66, then approximately balances the assembly and reset-phase marginals.
+Individual assembly/phase combinations can still receive little probability.
+
+Set `uniform_cell_mix` to reserve a fraction of reset probability for coverage:
+
+```bash
+uv run isaaclab train --rl_library rsl_rl \
+  --task IsaacContrib-Factory-Variant-Franka --num_envs 4096 --logger tensorboard \
+  env.events.reset_strategies.params.uniform_cell_mix=0.2
+```
+
+The resulting distribution is `0.8 * guided + 0.2 * uniform_cell`. The uniform
+component chooses a populated assembly/phase cell equally, then a stored state
+uniformly within that cell. Cells with more bank entries receive the same total
+coverage mass as smaller cells. Empty cells receive no probability; the mixture
+does not generate missing states or change reset geometry or success criteria.
+
+With all 20 assemblies and seven phases represented, each of the 140 cells
+receives at least `0.2 / 140` (approximately 0.143%) probability. This is an
+expected sampling frequency, not a per-batch quota. The setting must be finite
+and within `[0, 1]`: zero retains the existing curriculum, while one samples only
+the uniform-cell distribution. The reset-probability heatmap reports the final
+mixture used for sampling. Uniform weights are cached for the generated bank.
+
+The option applies to tasks using this variant reset accumulator, including
+state and camera variants, without requiring historical bank files or manifests.
+It is independent of the action distribution used by PPO. Training gains require
+an ablation against the default zero setting.
 
 ## Optional gripper timing and joint diagnostics
 

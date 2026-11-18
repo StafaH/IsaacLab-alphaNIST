@@ -351,6 +351,8 @@ VARIANT_ACCUMULATOR_RESET = EventTerm(
             strategies=[BetaSamplingStrategyCfg(target=0.66, kappa=1.0, weight=1.0)],
             eps=1e-4,
         ),
+        # Optional coverage mass, uniform over populated assembly/phase cells, then their states.
+        "uniform_cell_mix": 0.0,
         "reset_term": SCENE_RESET,
         "report": True,
     },
