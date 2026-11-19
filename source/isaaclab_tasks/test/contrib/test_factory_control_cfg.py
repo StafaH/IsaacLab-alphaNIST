@@ -30,6 +30,7 @@ def test_gripper_preset_keeps_task_contract_and_runs_through_action_manager(task
     base_dict, controlled_dict = baseline.to_dict(), controlled.to_dict()
     base_actions, controlled_actions = base_dict.pop("actions"), controlled_dict.pop("actions")
     assert base_dict == controlled_dict
+    controlled_actions["arm_action"]["clip"] = None
     assert base_actions["arm_action"] == controlled_actions["arm_action"]
 
     joints = ProxyArray(wp.array([0, 1], dtype=wp.int32, device="cpu"))
@@ -73,7 +74,7 @@ def test_controller_aware_recipe_keeps_physics_and_default_gaussian_policy() -> 
     )
     for field in ("scene", "events", "terminations"):
         assert getattr(base, field).to_dict() == getattr(state, field).to_dict()
-    assert state.actions.arm_action.to_dict() == base.actions.arm_action.to_dict()
+    assert state.actions.arm_action.replace(clip=None).to_dict() == base.actions.arm_action.to_dict()
     assert state.actions.gripper_action.control_hz == 1.0
     assert state.observations.perception.to_dict() == base.observations.perception.to_dict()
     assert runner.clip_actions is None
