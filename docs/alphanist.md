@@ -65,10 +65,10 @@ The standard Isaac Lab CLI discovers all task IDs. The common camera task,
 recipes through `presets=foveated` (default), `presets=uniform_scene`, or
 `presets=uniform_wrist_scene`. DAgger is available on the existing foveated task ID.
 
-The camera-free compact scene/reset configuration lives in
-`config/franka_factory_training_env_cfg.py`. Camera rigs and calibration live in
-`config/camera_cfg.py`; `config/franka_factory_camera_env_cfg.py` composes each rig
-and its observations onto that shared task. Recurrent models, storage, and PPO/DAgger
+All state-teacher and camera environment configurations live together in
+`config/franka_factory_camera_env_cfg.py`, including the state version with
+`eye=None`. Camera rigs and calibration live in `config/camera_cfg.py` and are
+constructed only when a camera variant is selected. Recurrent models, storage, and PPO/DAgger
 implementations live with their recipes in `config/agents/`. Task terms live in
 `mdp/`, camera tools in `utils/camera.py`, and native rendering in
 `isaaclab_newton.renderers.newton_warp_renderer`. The state teacher imports
