@@ -190,6 +190,9 @@ settings are unaffected by these options.
 
 ## Controller-aware Factory environment
 
+For baseline and feature-combination launch commands, see the
+[state-policy training guide](nist_state_training.md).
+
 `IsaacContrib-Factory-ControllerAware-Franka` uses the existing camera-free
 SimBa/Gaussian PPO recipe with controller-aware observations and rewards:
 
