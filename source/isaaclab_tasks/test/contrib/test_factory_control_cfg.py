@@ -61,3 +61,20 @@ def test_gripper_preset_keeps_task_contract_and_runs_through_action_manager(task
     manager.process_action(-torch.ones(1, 1))
     manager.apply_action()
     torch.testing.assert_close(commanded, torch.full((1, 2), 0.04))
+
+
+def test_state_recipe_is_camera_free_and_retains_vanilla_reset_and_success_contracts() -> None:
+    """The new policy recipe does not import historical bank, symmetry, or visual task semantics."""
+    base, _ = resolve_task_config("IsaacContrib-Factory-Variant-Franka", None, overrides=[])
+    state, runner = resolve_task_config(
+        "IsaacContrib-Factory-State-Heteroscedastic-Franka", "rsl_rl_cfg_entry_point", overrides=[]
+    )
+    for field in ("scene", "events", "terminations"):
+        assert getattr(base, field).to_dict() == getattr(state, field).to_dict()
+    assert state.actions.arm_action.to_dict() == base.actions.arm_action.to_dict()
+    assert state.actions.gripper_action.control_hz == 1.0
+    assert state.observations.perception.to_dict() == base.observations.perception.to_dict()
+    assert runner.clip_actions is None
+    assert state.class_type == base.class_type
+    # Normalization is safe because acceptance flags are read from the raw policy group.
+    assert runner.actor.obs_normalization

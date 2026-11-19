@@ -195,9 +195,11 @@ Action means and Gaussian samples remain unbounded in policy units. The
 The task uses the standard managed environment, without an execution-clipping
 subclass, and JIT/ONNX exports retain requested mean commands and gripper
 cooldown holding. Command limits are a separate task-execution capability.
-Action penalties apply to the arm, while accepted gripper switches have a
-separate penalty. Each episode's first accepted command is free. The arm keeps
-the vanilla relative target behavior.
+The task recipe in `factory_controller_aware_env_cfg.py` composes controller-aware
+observations, the rate-limited gripper action, and switch rewards. State-dependent
+exploration remains in the agent configuration. Action penalties apply to the arm,
+while accepted gripper switches have a separate penalty. Each episode's first accepted
+command is free. The arm keeps the vanilla relative target behavior.
 
 This is an opt-in policy capability, not a reproduction of the November 1
 reference experiment. The task retains the vanilla 20 assemblies, seven reset

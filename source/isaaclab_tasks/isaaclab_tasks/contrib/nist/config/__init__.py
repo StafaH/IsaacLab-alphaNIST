@@ -71,7 +71,7 @@ gym.register(
     entry_point="isaaclab.envs:ManagerBasedRLEnv",
     disable_env_checker=True,
     kwargs={
-        "env_cfg_entry_point": "isaaclab_tasks.contrib.nist.factory_state_env_cfg:FactoryStateEnvCfg",
+        "env_cfg_entry_point": "isaaclab_tasks.contrib.nist.factory_controller_aware_env_cfg:FactoryControllerAwareEnvCfg",
         "rsl_rl_cfg_entry_point": f"{agents.__name__}.rsl_rl_state_cfg:FactoryStatePPORunnerCfg",
         "default_agent": "rsl_rl",
     },

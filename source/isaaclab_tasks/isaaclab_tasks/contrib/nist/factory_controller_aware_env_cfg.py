@@ -3,7 +3,7 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Camera-free Factory state policy with controller-aware observations and rewards."""
+"""Compose controller-aware observations, rate-limited gripper actions, and switch rewards."""
 
 from isaaclab.managers import ObservationTermCfg, RewardTermCfg, SceneEntityCfg
 from isaaclab.utils import configclass
@@ -13,7 +13,7 @@ from .factory_variant_env_cfg import FactoryVariantEnvCfg, FactoryVariantObserva
 
 
 @configclass
-class FactoryStateObservationsCfg(FactoryVariantObservationsCfg):
+class FactoryControllerAwareObservationsCfg(FactoryVariantObservationsCfg):
     """Five-frame privileged state history plus current arm velocity and controller state."""
 
     @configclass
@@ -31,7 +31,7 @@ class FactoryStateObservationsCfg(FactoryVariantObservationsCfg):
 
 
 @configclass
-class FactoryStateRewardsCfg(FactoryVariantRewardsCfg):
+class FactoryControllerAwareRewardsCfg(FactoryVariantRewardsCfg):
     """Penalize arm effort and accepted gripper transitions rather than ignored requests."""
 
     action_l2 = FactoryVariantRewardsCfg().action_l2.replace(
@@ -46,13 +46,13 @@ class FactoryStateRewardsCfg(FactoryVariantRewardsCfg):
 
 
 @configclass
-class FactoryStateEnvCfg(FactoryVariantEnvCfg):
-    """Opt-in state PPO task retaining the vanilla assemblies, reset curriculum and success rules.
+class FactoryControllerAwareEnvCfg(FactoryVariantEnvCfg):
+    """Controller-aware training variant retaining the vanilla assemblies, resets, and success rules.
 
     This recipe does not load historical reset banks or change success geometry. It
     provides the control/policy capability without claiming reference-run reproduction.
     """
 
-    observations: FactoryStateObservationsCfg = FactoryStateObservationsCfg()
+    observations: FactoryControllerAwareObservationsCfg = FactoryControllerAwareObservationsCfg()
     actions = RobotActionsCfg().rate_limited_gripper
-    rewards: FactoryStateRewardsCfg = FactoryStateRewardsCfg()
+    rewards: FactoryControllerAwareRewardsCfg = FactoryControllerAwareRewardsCfg()

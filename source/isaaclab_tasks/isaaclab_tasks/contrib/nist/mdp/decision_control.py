@@ -54,12 +54,13 @@ class FactoryAcceptedGripperSwitch(ManagerTermBase):
             env: Environment owning the rate-limited gripper action.
         """
         super().__init__(cfg, env)
+        self._gripper = env.action_manager.get_term("gripper_action")
         self._previous = torch.zeros(env.num_envs, dtype=torch.bool, device=env.device)
         self._initialized = torch.zeros_like(self._previous)
 
     def __call__(self, env: ManagerBasedRLEnv) -> torch.Tensor:
         """Return one for an accepted command switch and zero otherwise, shape [N]."""
-        opened = env.action_manager.get_term("gripper_action").controller_state[:, 0].bool()
+        opened = self._gripper.raw_actions[:, 0] >= 0.0
         switched = (opened != self._previous) & self._initialized
         self._previous.copy_(opened)
         self._initialized.fill_(True)
