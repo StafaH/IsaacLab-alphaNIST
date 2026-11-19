@@ -10,7 +10,7 @@ from __future__ import annotations
 import os
 import tempfile
 from dataclasses import MISSING
-from typing import TYPE_CHECKING, ClassVar
+from typing import TYPE_CHECKING, ClassVar, Literal
 
 import warp as wp
 
@@ -91,17 +91,21 @@ class OVRTXRendererCfg(RendererCfg):
     log_file_path: str = os.path.join(tempfile.gettempdir(), "ovrtx_renderer.log")
     """Path for OVRTX log file. Defaults to ``<system temp>/ovrtx_renderer.log``."""
 
+    minimal_shading: Literal["constant_diffuse", "diffuse_mdl", "full_mdl"] | None = None
+    """Optional RTX Minimal shading mode for ordinary RGB and depth outputs.
+
+    Leaving this unset preserves the render mode implied by the requested camera outputs.
+    """
+
     enable_shadows: bool = False
     """Whether lights cast shadows in RTX Minimal mode. Defaults to False.
 
     Shadow rays cost render time that rarely changes what a policy learns, so they are turned off
     and opted back into for visually faithful renders.
 
-    Only the ``simple_shading_constant_diffuse``, ``simple_shading_diffuse_mdl`` and
-    ``simple_shading_full_mdl`` data types are affected, because those are the ones that put the
-    render product into RTX Minimal mode, whose ``omni:rtx:minimal:castShadows`` switch this drives.
-    OVRTX's path-traced modes offer no equivalent switch and always cast shadows, so this setting
-    does not change ``rgb`` and the other AOV outputs.
+    RTX Minimal mode is selected by :attr:`minimal_shading` or a ``simple_shading_*`` output.
+    This setting drives the ``omni:rtx:minimal:castShadows`` switch.
+    OVRTX's path-traced modes always cast shadows.
     """
 
     colorize_semantic_segmentation: bool = True
