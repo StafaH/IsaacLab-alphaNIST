@@ -7,17 +7,21 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 import torch
 from fovi.sensing.projection import CameraModel
 from isaaceye.fixation.oracle import fixation_action_target
 
 from isaaclab.envs import ManagerBasedRLEnv
-from isaaclab.managers import ActionTerm, ActionTermCfg
-from isaaclab.utils.configclass import configclass
+from isaaclab.managers import ActionTerm
 from isaaclab.utils.math import quat_apply_inverse
 
 from .grasp import grasp_fixation_context
 from .vision import GoalDinoTokens, fixation_position_w
+
+if TYPE_CHECKING:
+    from .actions_cfg import NistGazeActionCfg
 
 
 class NistGazeAction(ActionTerm):
@@ -77,14 +81,6 @@ class NistGazeAction(ActionTerm):
         tilt, pan = self._target.unbind(-1)
         actual = torch.stack((-tilt.cos() * pan.sin(), -tilt.sin(), tilt.cos() * pan.cos()), -1)
         return torch.atan2(torch.cross(actual, direction, dim=-1).norm(dim=-1), (actual * direction).sum(-1))
-
-
-@configclass
-class NistGazeActionCfg(ActionTermCfg):
-    class_type: type = NistGazeAction
-    asset_name: str = "robot"
-    max_delta: float = 0.12  # Maximum tilt/pan increment per control step [rad].
-    angle_limit: float = 1.2  # Absolute tilt/pan bound [rad].
 
 
 def commanded_gaze_angles(env: ManagerBasedRLEnv) -> torch.Tensor:

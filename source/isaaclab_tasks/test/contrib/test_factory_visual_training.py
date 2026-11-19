@@ -17,6 +17,7 @@ pytest.importorskip("isaaceye", reason="Foveated AlphaNIST tests require the alp
 from isaaceye.learning.fusion import LanguageVisionFusion
 
 from isaaclab.managers import EventTermCfg, SceneEntityCfg
+from isaaclab.utils import instantiate
 from isaaclab.utils.math import quat_apply
 
 from isaaclab_tasks.contrib.nist.assembly_variants import ASSEMBLY_VARIANT_NAMES, ASSEMBLY_VARIANTS
@@ -680,7 +681,7 @@ def test_learned_gaze_config_preserves_motor_inputs_rewards_and_oracle_isolation
 
 def test_learned_gaze_executes_only_policy_actions_and_oracle_matches_camera_frame():
     from isaaclab_tasks.contrib.nist.config.camera_cfg import BASLER_CALIBRATION, CAMERA_ROTATION
-    from isaaclab_tasks.contrib.nist.mdp.gaze import NistGazeAction, NistGazeActionCfg
+    from isaaclab_tasks.contrib.nist.mdp.actions_cfg import NistGazeActionCfg
 
     camera = SimpleNamespace(
         cfg=SimpleNamespace(offset=SimpleNamespace(rot=CAMERA_ROTATION), camera_calibration=BASLER_CALIBRATION),
@@ -688,7 +689,7 @@ def test_learned_gaze_executes_only_policy_actions_and_oracle_matches_camera_fra
     )
     camera.set_calibrated_angles = lambda angles: setattr(camera, "command", angles.clone())
     env = SimpleNamespace(num_envs=2, device="cpu", scene={"robot": object(), "eye": camera})
-    gaze = NistGazeAction(NistGazeActionCfg(), env)
+    gaze = instantiate(NistGazeActionCfg(), env)
     desired = torch.tensor([[0.2, -0.1], [-0.1, 0.15]])
     tilt, pan = desired.unbind(-1)
     ros = torch.stack((-tilt.cos() * pan.sin(), -tilt.sin(), tilt.cos() * pan.cos()), -1)
@@ -903,10 +904,12 @@ def test_teacher_preserves_privileged_actor_and_visual_reset_distribution():
         FactoryStateTeacherPPORunnerCfg,
         FactoryVariantPPORunnerCfg,
     )
-    from isaaclab_tasks.contrib.nist.config.franka_factory_camera_env_cfg import FactoryFoveatedOracleEnvCfg
-    from isaaclab_tasks.contrib.nist.config.franka_factory_training_env_cfg import FrankaFactoryTrainingEnvCfg
+    from isaaclab_tasks.contrib.nist.config.franka_factory_camera_env_cfg import (
+        FactoryFoveatedOracleEnvCfg,
+        FrankaFactoryStateTeacherEnvCfg,
+    )
 
-    teacher = FrankaFactoryTrainingEnvCfg()
+    teacher = FrankaFactoryStateTeacherEnvCfg()
     visual = FactoryFoveatedOracleEnvCfg()
     agent = FactoryStateTeacherPPORunnerCfg()
     original = FactoryVariantPPORunnerCfg()
