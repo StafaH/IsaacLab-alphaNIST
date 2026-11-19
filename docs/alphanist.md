@@ -130,9 +130,9 @@ render partitions. Select `renderer=ovrtx` alone for OVRTX with the standard
 appearance. Newton/MuJoCo Warp still runs physics.
 
 Install the `alphanist` and `ovrtx` extras and use OpenEXR to write the calibrated
-retinal ray textures. Set `ALPHANIST_LAB_PANORAMAS` to the
-directory containing the four Dex `realistic_v2` panorama PNGs on each training
-worker. The files are in `dextrah/assets/lighting/realisticv1` in Dextrah Unified.
+retinal ray textures. IsaacLab packages all four 8-bit sRGB lab panoramas.
+To use a custom panorama set, pass
+`env.events.realistic_lab_lights.params.panorama_dir=/path/to/panoramas`.
 The preset assigns one panorama per environment at startup and holds it fixed.
 It uses the reduced near-table rig, with three independent ceiling dimmers and
 randomized sky and sun at episode reset. The closed-shade panorama gets no sky
@@ -147,7 +147,6 @@ itself, use the separate flecked ground texture with
 `env.events.realistic_lab_lights.params.panorama_floor=false`.
 
 ```bash
-export ALPHANIST_LAB_PANORAMAS=/path/to/dextrah-unified/dextrah/assets/lighting/realisticv1
 uv run --extra alphanist --extra ovrtx --with OpenEXR isaaclab train \
   --task IsaacContrib-Factory-Variant-Camera-Franka --rl_library rsl_rl \
   --checkpoint "$WARP_FOVEATED_CHECKPOINT" --no-resume_optimizer_state \

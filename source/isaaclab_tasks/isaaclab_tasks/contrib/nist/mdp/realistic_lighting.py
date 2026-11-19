@@ -7,7 +7,6 @@
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 
 import numpy as np
@@ -59,10 +58,7 @@ def spawn_realistic_lab_lights(
     """Author a panorama and the near-table analytic sources for each render partition."""
     if env.scene["eye"].cfg.renderer_cfg.renderer_type != "ovrtx":
         raise ValueError("AlphaNIST realistic_v2 requires OVRTX RGB rendering.")
-    panorama_dir = panorama_dir or os.environ.get("ALPHANIST_LAB_PANORAMAS")
-    if not panorama_dir:
-        raise ValueError("Set ALPHANIST_LAB_PANORAMAS to dextrah/assets/lighting/realisticv1.")
-    directory = Path(panorama_dir).expanduser().resolve()
+    directory = Path(panorama_dir).expanduser().resolve() if panorama_dir else _LAB_ASSETS
     textures = [directory / f"{name}.png" for name in _PANORAMAS]
     if panorama_floor:
         textures[_PANORAMAS.index("lab_reference")] = _LAB_ASSETS / "lab_reference_floor.png"
