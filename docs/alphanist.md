@@ -175,6 +175,9 @@ separate textured floor that receives shadows, set
 Warp and OVRTX Minimal enable shadows by default in this preset.
 Set `env.scene.eye.renderer_cfg.enable_shadows=false` to disable them.
 OVRTX path tracing computes visibility through native light transport.
+The OVRTX Minimal RGB camera output is `simple_shading_full_mdl`, which selects
+native RTX Minimal mode. Training uses it as the three-channel color observation.
+A separate depth-only camera keeps its standard OVRTX distance output.
 Both OVRTX modes use the `ovrtx` extra and OpenEXR for the calibrated lens textures.
 
 The default bench includes a 60 by 30 inch tabletop with its surface 29 inches above

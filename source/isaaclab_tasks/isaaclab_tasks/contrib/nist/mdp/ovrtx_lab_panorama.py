@@ -15,6 +15,7 @@ from isaaclab_ov.renderers.ovrtx_renderer import OVRTXRenderer
 
 from .lab_panorama import load_lab_panorama, sample_lab_panorama
 
+_COLOR = "simple_shading_full_mdl"
 _DISTANCE = "distance_to_camera"
 _DISTANCE_VAR = "DistanceToCameraSD"
 
@@ -55,7 +56,7 @@ def _fill_ovrtx_panorama(
     env, row, col = wp.tid()
     tile_row = env // num_cols * rays.shape[0] + row
     tile_col = env % num_cols * rays.shape[1] + col
-    # OVRTX Minimal's alpha is opaque even for misses. Its ray-distance AOV marks misses with infinity.
+    # The native distance AOV marks misses with infinity.
     if wp.isfinite(tiled_distance[tile_row, tile_col, 0]):
         return
     opengl = orientations[env] * wp.quatf(0.5, -0.5, -0.5, 0.5)
@@ -69,12 +70,14 @@ class OVRTXLabPanoramaRenderer(OVRTXRenderer):
     """Use one native render, reading its distance tiles directly as the miss mask."""
 
     def __init__(self, cfg, *, sim):
-        if cfg.async_rendering or cfg.minimal_shading is None:
-            raise ValueError("AlphaNIST's OVRTX lab panorama requires synchronous Minimal rendering.")
+        if cfg.async_rendering:
+            raise ValueError("AlphaNIST's OVRTX lab panorama requires synchronous rendering.")
         super().__init__(cfg, sim=sim)
         self._panorama = load_lab_panorama(self._device)
 
     def create_render_data(self, spec):
+        if _COLOR not in spec.cfg.data_types:
+            raise ValueError(f"AlphaNIST's OVRTX lab panorama requires the {_COLOR!r} camera output.")
         width, height = spec.cfg.width, spec.cfg.height
         prim = self._sim.stage.GetPrimAtPath(spec.camera_prim_paths[0])
         direction_texture = prim.GetAttribute("omni:lensdistortion:lut:rayEnterDirectionTexture")
@@ -98,7 +101,7 @@ class OVRTXLabPanoramaRenderer(OVRTXRenderer):
 
     def _process_render_frame(self, render_data, frame, output_buffers):
         super()._process_render_frame(render_data, frame, output_buffers)
-        color = output_buffers.get("rgba")
+        color = output_buffers.get(_COLOR)
         if color is None or render_data.panorama_orientations is None:
             return
 

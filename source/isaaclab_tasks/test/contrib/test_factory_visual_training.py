@@ -1009,6 +1009,9 @@ def test_realistic_lab_composes_with_camera_and_layout_presets():
     path_traced_lab, path_traced_agent = resolve_task_config(
         task, agent_entry, overrides=["presets=realistic_lab_minimal", "renderer=ovrtx"]
     )
+    wrist_lab, _ = resolve_task_config(
+        task, agent_entry, overrides=["presets=uniform_wrist_scene", "renderer=ovrtx_minimal"]
+    )
     legacy_scene, _ = resolve_task_config(task, agent_entry, overrides=["presets=legacy_scene,realistic_lab"])
     legacy_camera, _ = resolve_task_config(task, agent_entry, overrides=["presets=legacy_camera,realistic_lab"])
 
@@ -1027,14 +1030,16 @@ def test_realistic_lab_composes_with_camera_and_layout_presets():
     assert warp_lab.scene.ground.spawn.panorama_floor and ovrtx_lab.scene.ground.spawn.panorama_floor
     assert warp_lab.events.realistic_lab_lights is None and ovrtx_lab.events.realistic_lab_lights is None
     assert ovrtx_lab.scene.eye.renderer_cfg.renderer_type == "ovrtx"
-    assert ovrtx_lab.scene.eye.renderer_cfg.minimal_shading == "full_mdl"
+    assert ovrtx_lab.scene.eye.data_types == ["simple_shading_full_mdl"]
     assert ovrtx_lab.scene.eye.renderer_cfg.enable_shadows
     assert warp_lab.scene.eye.offset.pos == ovrtx_lab.scene.eye.offset.pos == default.scene.eye.offset.pos
     assert warp_lab.scene.dome_light is None and warp_lab.scene.minimal_distant_light is None
     assert ovrtx_lab.scene.dome_light is None and ovrtx_lab.scene.minimal_distant_light is not None
     assert ovrtx_lab.scene.eye.render_settings["omni:rtx:rt:ambientLight:intensity"][1] > 0
     assert path_traced_lab.scene.eye.renderer_cfg.renderer_type == "ovrtx"
-    assert path_traced_lab.scene.eye.renderer_cfg.minimal_shading is None
+    assert path_traced_lab.scene.eye.data_types == ["rgb"]
+    assert wrist_lab.scene.eye.data_types == wrist_lab.scene.wrist_eye.data_types == ["simple_shading_full_mdl"]
+    assert wrist_lab.scene.depth_eye.data_types == ["distance_to_image_plane"]
     assert path_traced_lab.scene.minimal_distant_light == ovrtx_lab.scene.minimal_distant_light
     assert path_traced_lab.scene.dome_light.spawn.texture_file.endswith("lab_reference_floor.png")
     assert path_traced_lab.scene.ground.spawn.panorama_floor
