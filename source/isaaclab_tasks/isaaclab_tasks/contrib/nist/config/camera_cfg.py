@@ -55,13 +55,60 @@ WRIST_CAMERA_ROTATION = (math.sqrt(0.5), math.sqrt(0.5), 0.0, 0.0)  # OpenGL XYZ
 # stream in dextrah/robots/rizon_sharpa/camera_intrinsics.py at 5c5c3f8df6cd.
 # Source: robot-control/config/basler/rizon_sharpa_basler.yaml. The existing
 # experiments use the host-rectified pinhole stream, without raw distortion.
-# Resize the complete 1920x1200 raster to 128x128 without cropping.
+# Uniform cameras sample the full rectified raster at its native aspect ratio.
 BASLER_WRIST_CALIBRATION = {
     "model": "pinhole",
     "image_size": (1200, 1920),
     "intrinsics": (954.499349, 955.617772, 966.580585, 599.070617),
     "distortion": (0.0, 0.0, 0.0, 0.0, 0.0),
 }
+
+
+def _nominal_pinhole(width: int, height: int, horizontal_fov: float, vertical_fov: float) -> dict:
+    """Build a centered pinhole from a stream's nominal field of view in degrees."""
+    return {
+        "model": "pinhole",
+        "image_size": (height, width),
+        "intrinsics": (
+            width / (2 * math.tan(math.radians(horizontal_fov / 2))),
+            height / (2 * math.tan(math.radians(vertical_fov / 2))),
+            (width - 1) / 2,
+            (height - 1) / 2,
+        ),
+        "distortion": (0.0, 0.0, 0.0, 0.0, 0.0),
+    }
+
+
+def calibrated_raster_height(width: int, calibration: dict) -> int:
+    """Choose a raster height that preserves the calibration's aspect ratio."""
+    native_height, native_width = calibration["image_size"]
+    return max(1, round(width * native_height / native_width))
+
+
+# On-device 640 × 480 color intrinsics read from D415 105422061670. The
+# inverse Brown-Conrady coefficients returned by this profile are all zero.
+D415_COLOR_CALIBRATION = {
+    "model": "pinhole",
+    "image_size": (480, 640),
+    "intrinsics": (605.9547119140625, 605.006591796875, 319.029052734375, 249.67617797851562),
+    "distortion": (0.0, 0.0, 0.0, 0.0, 0.0),
+}
+# On-device 1920 × 1080 color intrinsics from the same camera.
+D415_HD_COLOR_CALIBRATION = {
+    "model": "pinhole",
+    "image_size": (1080, 1920),
+    "intrinsics": (1363.3980712890625, 1361.2647705078125, 957.8153686523438, 561.7714233398438),
+    "distortion": (0.0, 0.0, 0.0, 0.0, 0.0),
+}
+# Nominal depth optics until a native depth calibration is available.
+# https://www.realsenseai.com/products/d415-family/
+D415_DEPTH_CALIBRATION = _nominal_pinhole(1280, 720, 65, 40)
+# Full-resolution AprilTag capture from 2026-11-18, 30 frames, 0.77 px mean
+# corner residual. Fit tag-to-camera directly to the corners and invert it
+# before composing with the wrist calibration's base-from-tag transform.
+# The resulting Franka-base pose uses OpenGL XYZW.
+D415_SCENE_POSITION = (0.417051102, -0.838359139, 0.470519248)
+D415_SCENE_ROTATION = (0.4981544718310786, 0.01978322448030471, -0.00795829106543217, 0.8668260562691795)
 
 
 FOVEATED_CAMERA_CFG = FoveatedTiledCameraCfg(
@@ -88,6 +135,8 @@ FOVEATED_CAMERA_CFG = FoveatedTiledCameraCfg(
     update_period=0.0,
 )
 
+_UNIFORM_CAMERA_WIDTH = 128
+
 UNIFORM_SCENE_CAMERA_CFG = CalibratedTiledCameraCfg(
     prim_path="{ENV_REGEX_NS}/SceneEye",
     renderer_cfg=FOVEATED_CAMERA_CFG.renderer_cfg.copy(),
@@ -95,9 +144,30 @@ UNIFORM_SCENE_CAMERA_CFG = CalibratedTiledCameraCfg(
     data_types=["rgb"],
     spawn=PinholeCameraCfg(clipping_range=(0.01, 5.0)),
     offset=CameraCfg.OffsetCfg(pos=UNIFORM_SCENE_POSITION, rot=UNIFORM_SCENE_ROTATION, convention="opengl"),
-    width=128,
-    height=128,
+    width=_UNIFORM_CAMERA_WIDTH,
+    height=calibrated_raster_height(_UNIFORM_CAMERA_WIDTH, BASLER_WRIST_CALIBRATION),
     update_period=0.0,
+)
+
+# Keep the calibrated 4:3 field on a whole-patch DINO raster.
+_D415_TRAINING_WIDTH = 256
+
+D415_SCENE_CAMERA_CFG = UNIFORM_SCENE_CAMERA_CFG.replace(
+    camera_calibration=D415_COLOR_CALIBRATION,
+    offset=CameraCfg.OffsetCfg(pos=D415_SCENE_POSITION, rot=D415_SCENE_ROTATION, convention="opengl"),
+    width=_D415_TRAINING_WIDTH,
+    height=calibrated_raster_height(_D415_TRAINING_WIDTH, D415_COLOR_CALIBRATION),
+)
+
+# The nominal RealSense ROS model puts the depth origin 15 mm to the right of
+# the RGB origin in optical coordinates. Both optical axes are nominally parallel.
+# realsense-ros/realsense2_description/urdf/_d415.urdf.xacro
+D415_DEPTH_CAMERA_CFG = D415_SCENE_CAMERA_CFG.replace(
+    prim_path=f"{D415_SCENE_CAMERA_CFG.prim_path}/Depth",
+    camera_calibration=D415_DEPTH_CALIBRATION,
+    offset=CameraCfg.OffsetCfg(pos=(0.015, 0.0, 0.0), convention="opengl"),
+    data_types=["distance_to_image_plane"],
+    height=calibrated_raster_height(_D415_TRAINING_WIDTH, D415_DEPTH_CALIBRATION),
 )
 
 WRIST_CAMERA_CFG = CalibratedTiledCameraCfg(
@@ -111,7 +181,7 @@ WRIST_CAMERA_CFG = CalibratedTiledCameraCfg(
     data_types=["rgb"],
     spawn=PinholeCameraCfg(clipping_range=(0.005, 5.0)),
     offset=CameraCfg.OffsetCfg(pos=WRIST_CAMERA_POSITION, rot=WRIST_CAMERA_ROTATION, convention="opengl"),
-    width=128,
-    height=128,
+    width=_UNIFORM_CAMERA_WIDTH,
+    height=calibrated_raster_height(_UNIFORM_CAMERA_WIDTH, BASLER_WRIST_CALIBRATION),
     update_period=0.0,
 )

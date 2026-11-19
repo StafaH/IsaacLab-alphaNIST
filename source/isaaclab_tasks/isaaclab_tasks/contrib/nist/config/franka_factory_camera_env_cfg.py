@@ -13,6 +13,7 @@ from scipy.spatial.transform import Rotation
 from isaaclab.managers import EventTermCfg as EventTerm
 from isaaclab.managers import ObservationGroupCfg as ObsGroup
 from isaaclab.managers import ObservationTermCfg as ObsTerm
+from isaaclab.managers import SceneEntityCfg
 from isaaclab.managers import TerminationTermCfg as DoneTerm
 from isaaclab.sensors import ContactSensorCfg
 from isaaclab.sim import PreviewSurfaceCfg
@@ -40,8 +41,15 @@ from ..mdp.gaze import (
 from ..mdp.grasp import GraspFixationContext, update_grasp_fixation
 from ..mdp.terminations import SymmetricVariantProgress
 from ..mdp.vision import GraspGatedDinoTokens, UniformDinoTokens, grasp_gated_gaze_angles
-from .camera_cfg import FOVEATED_CAMERA_CFG, UNIFORM_SCENE_CAMERA_CFG, WRIST_CAMERA_CFG
+from .camera_cfg import (
+    D415_DEPTH_CAMERA_CFG,
+    D415_SCENE_CAMERA_CFG,
+    FOVEATED_CAMERA_CFG,
+    UNIFORM_SCENE_CAMERA_CFG,
+    WRIST_CAMERA_CFG,
+)
 from .franka_factory_cfg import FrankaActionsCfg
+from .lab_bench_cfg import LAB_GROUND_CFG, LAB_MOUNT_BOARD_CFG, LAB_TABLE_CFG, LAB_TASKBOARD_CENTER
 
 
 @configclass
@@ -126,6 +134,15 @@ class FactoryFoveatedSceneCfg(FrankaFactoryTrainingSceneCfg):
 @configclass
 class FactoryUniformSceneCfg(FrankaFactoryTrainingSceneCfg):
     eye = UNIFORM_SCENE_CAMERA_CFG
+
+
+@configclass
+class FactorySceneV2Cfg(FactoryUniformSceneCfg):
+    eye = D415_SCENE_CAMERA_CFG
+    depth_eye = D415_DEPTH_CAMERA_CFG
+    ground = LAB_GROUND_CFG
+    table = LAB_TABLE_CFG
+    mount_board = LAB_MOUNT_BOARD_CFG
 
 
 @configclass
@@ -245,6 +262,34 @@ class FactoryUniformSceneEnvCfg(FrankaFactoryStateTeacherEnvCfg):
 
 
 @configclass
+class FactorySceneV2EnvCfg(FactoryUniformSceneEnvCfg):
+    scene: FactorySceneV2Cfg = FactorySceneV2Cfg(num_envs=64)
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        board = self.scene.nistboard
+        center_offset = Rotation.from_quat(board.init_state.rot).apply(NIST_BOARD_CFG.nist_board_center.pos)
+        board_position = np.asarray(LAB_TASKBOARD_CENTER) - center_offset
+        workspace_shift = dict(zip(("x", "y"), (board_position - board.init_state.pos)[:2].tolist(), strict=True))
+        board.init_state.pos = tuple(board_position)
+        reset = self.events.reset_strategies.params
+        choices = reset["reset_term"].params["terms"]["reset_strategies"].params["terms"]
+        for choice in choices.values():
+            held = choice.params["terms"].get("reset_held_asset")
+            if held is not None:
+                pose_range = held.params.get("drop_term", held).params.get("pose_range")
+                if pose_range is not None:
+                    for axis, shift in workspace_shift.items():
+                        pose_range[axis] = tuple(shift + edge for edge in pose_range[axis])
+        conditions = reset["acceptance_conditions"]
+        limits = conditions["object_in_bound"].params["in_bound_range"]
+        for axis, shift in workspace_shift.items():
+            limits[axis] = tuple(shift + edge for edge in limits[axis])
+        for name in ("object_collision_free", "robot_collision_free"):
+            conditions[name].obstacle_cfgs.append(SceneEntityCfg("mount_board"))
+
+
+@configclass
 class FactoryUniformWristSceneEnvCfg(FactoryUniformSceneEnvCfg):
     scene: FactoryUniformWristSceneCfg = FactoryUniformWristSceneCfg(num_envs=64)
 
@@ -258,4 +303,5 @@ class FactoryCameraEnvCfg(PresetCfg):
     foveated = FactoryFoveatedOracleEnvCfg()
     uniform_scene = FactoryUniformSceneEnvCfg()
     uniform_wrist_scene = FactoryUniformWristSceneEnvCfg()
+    scene_v2 = FactorySceneV2EnvCfg()
     default = foveated

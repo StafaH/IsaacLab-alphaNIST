@@ -230,13 +230,15 @@ def main():  # noqa: C901 - Linear capture protocol preserves initialization/cle
 
     saved = load_yaml(str(args.checkpoint.parent / "params/agent.yaml"))
     camera_names = tuple(cfg.observations.vision.tokens.params.get("camera_names", ("eye",)))
-    # Replay the trained calibration exactly; refuse silent drift in camera defaults.
+    # Replay the saved raster, including square uniform frames from older runs.
     for name in camera_names:
         camera_cfg = getattr(cfg.scene, name)
         logged = (
             load_saved_field(args.checkpoint.parent / "params/env.yaml", "scene", name) if task != DEFAULT_TASK else {}
         )
-        keys = ("offset", "camera_calibration", "width", "height") if task != DEFAULT_TASK else ()
+        if logged:
+            camera_cfg.width, camera_cfg.height = logged["width"], logged["height"]
+        keys = ("offset", "camera_calibration") if task != DEFAULT_TASK else ()
         current = camera_cfg.to_dict()
         for key in keys:
             if json.loads(json.dumps(current[key], default=list)) != logged[key]:

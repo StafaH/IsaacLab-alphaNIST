@@ -139,4 +139,5 @@ class FactoryCameraPPORunnerCfg(PresetCfg):
     foveated = FactoryFoveatedOraclePPORunnerCfg()
     uniform_scene = FactoryUniformScenePPORunnerCfg()
     uniform_wrist_scene = FactoryUniformWristScenePPORunnerCfg()
+    scene_v2 = FactoryUniformScenePPORunnerCfg(experiment_name="nist_scene_v2_ppo")
     default = foveated

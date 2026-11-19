@@ -17,7 +17,7 @@ from pathlib import Path
 import gymnasium as gym
 import numpy as np
 import torch
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageOps
 from rsl_rl.utils import resolve_callable
 
 from isaaclab.app import add_launcher_args, launch_simulation
@@ -31,6 +31,7 @@ from isaaclab_tasks.contrib.nist.config.agents.rsl_rl_ppo_cfg import FactoryVari
 from isaaclab_tasks.contrib.nist.mdp.assembly_variants import assembly_variant_context
 from isaaclab_tasks.utils import load_cfg_from_registry, resolve_presets
 
+from .report.saved_config import load_saved_field
 from .tasks import TASKS, UNIFORM_TASKS
 
 
@@ -78,6 +79,22 @@ def main() -> None:
         task = args.task
     uniform = task in UNIFORM_TASKS
     cfg = resolve_presets(load_cfg_from_registry(task, "env_cfg_entry_point"))
+    if uniform:
+        camera_names = cfg.observations.vision.tokens.params["camera_names"]
+        size_cfg = args.checkpoint.parent / "params" / "env.yaml"
+        positions = policy_state.get("fusion.position_embedding")
+        legacy_rasters = positions is not None and positions.shape[0] == 64 * len(camera_names)
+        for name in camera_names:
+            camera = getattr(cfg.scene, name)
+            if legacy_rasters:
+                camera.width = camera.height = 128
+            if size_cfg.exists():
+                try:
+                    width = load_saved_field(size_cfg, "scene", name, "width")
+                    height = load_saved_field(size_cfg, "scene", name, "height")
+                except StopIteration:
+                    continue
+                camera.width, camera.height = width, height
     if not args.train_resets:
         cfg.play_mode()
     cfg.scene.num_envs = args.num_envs
@@ -163,7 +180,8 @@ def main() -> None:
                     for index, frame in enumerate(images.cpu().numpy()):
                         x, y = (index % columns) * 256, (index // columns) * 280
                         canvas.paste(
-                            Image.fromarray(np.asarray(frame[..., :3], dtype=np.uint8)).resize((256, 256)), (x, y)
+                            ImageOps.contain(Image.fromarray(np.asarray(frame[..., :3], dtype=np.uint8)), (256, 256)),
+                            (x, y),
                         )
                         draw.text((x, y + 258), names.variant_names[ids[index]], fill="white")
                     canvas.save(args.output / f"retina_{step:04d}.png")
@@ -172,7 +190,7 @@ def main() -> None:
                         frames = wrist.data.output["rgb"].torch.cpu().numpy()
                         for index, frame in enumerate(frames):
                             x, y = (index % columns) * 256, (index // columns) * 280
-                            canvas.paste(Image.fromarray(frame).resize((256, 256)), (x, y))
+                            canvas.paste(ImageOps.contain(Image.fromarray(frame), (256, 256)), (x, y))
                         canvas.save(args.output / f"wrist_{step:04d}.png")
                 with torch.inference_mode():
                     torch.cuda.synchronize(env.device)
