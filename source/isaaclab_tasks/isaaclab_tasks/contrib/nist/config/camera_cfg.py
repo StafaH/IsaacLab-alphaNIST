@@ -159,6 +159,14 @@ D415_SCENE_CAMERA_CFG = UNIFORM_SCENE_CAMERA_CFG.replace(
     height=calibrated_raster_height(_D415_TRAINING_WIDTH, D415_COLOR_CALIBRATION),
 )
 
+D415_FOVEATED_CAMERA_CFG = FOVEATED_CAMERA_CFG.replace(
+    offset=D415_SCENE_CAMERA_CFG.offset.copy(),
+    camera_calibration=D415_HD_COLOR_CALIBRATION,
+    software_fov_image_height=1080,
+    software_fov_image_width=1920,
+    projection="pinhole",
+)
+
 # The nominal RealSense ROS model puts the depth origin 15 mm to the right of
 # the RGB origin in optical coordinates. Both optical axes are nominally parallel.
 # realsense-ros/realsense2_description/urdf/_d415.urdf.xacro
