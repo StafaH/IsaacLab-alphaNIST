@@ -24,6 +24,7 @@ _FACTORY_TASKS = [
     "IsaacContrib-Factory-Franka",
     "IsaacContrib-Factory-Variant-Franka",
     "IsaacContrib-Factory-ControllerAware-Franka",
+    "IsaacContrib-Factory-State-Heteroscedastic-Franka",
 ]
 
 

@@ -198,6 +198,39 @@ and success predicates. It uses the standard managed environment and existing
 Factory-Variant training parameters. Start a fresh checkpoint for the extended
 observation contract. Existing Factory and AlphaNIST tasks are unchanged.
 
+## State-dependent exploration and controller-aware PPO
+
+`IsaacContrib-Factory-State-Heteroscedastic-Franka` pairs the controller-aware
+Factory environment above with the optional state-dependent Gaussian policy:
+
+```bash
+uv run isaaclab train --rl_library rsl_rl \
+  --task IsaacContrib-Factory-State-Heteroscedastic-Franka \
+  --num_envs 4096 --logger tensorboard
+
+uv run isaaclab play --rl_library rsl_rl \
+  --task IsaacContrib-Factory-State-Heteroscedastic-Franka \
+  --checkpoint /path/to/model.pt --num_envs 16
+```
+
+The actor reads the accepted gripper state and cooldown from the raw observations
+before normalization. During cooldown it holds the accepted command and excludes
+the gripper from likelihood, entropy, and KL calculations. PPO retains the
+rollout-time readiness flag for its update. Arm standard deviations depend on
+state and stay in `[0.05, 2.0]`; the gripper has a learned scalar deviation.
+
+Those bounds control exploration. Action means and Gaussian samples remain
+unbounded in policy units. JIT/ONNX exports return requested mean commands while
+holding the accepted gripper command during cooldown. The task uses the standard
+managed environment and the same observation, action, reward, physics, and reset
+configuration as the controller-aware environment task.
+
+The agent recipe in `config/agents/rsl_rl_state_cfg.py` selects the actor and
+distribution in `config/agents/state_policy.py`. It defaults to seed 42, 50,000
+updates, 32 rollout steps, four minibatches, and five learning epochs. Start a
+fresh checkpoint for this distribution contract. This capability does not
+establish reproduction or performance of the historical reference experiment.
+
 ## Research development and reproducible runtimes
 
 Research code lives in `research/alpha_nist_tools` and its tests in
