@@ -28,9 +28,9 @@ from ..factory_variant_env_cfg import (
     FactoryVariantTerminationsCfg,
 )
 from ..factory_variant_scene_cfg import FactoryVariantSceneCfg
+from ..mdp.actions_cfg import NistGazeActionCfg
 from ..mdp.gaze import (
     LearnedGazeDinoTokens,
-    NistGazeActionCfg,
     commanded_gaze_angles,
     grasp_gated_oracle_labels,
     motor_action_l2,
