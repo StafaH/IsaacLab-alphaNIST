@@ -1,3 +1,7 @@
+---
+orphan: true
+---
+
 # Foveated AlphaNIST research
 
 This repository is the primary AlphaNIST research workspace. IsaacEye's reusable sensors,
@@ -161,6 +165,38 @@ To change the sampling interval, use, for example,
 or repeat the most recent event sample at its own cadence. Higher sampling rates
 increase reduction and logging costs. Existing reset, reward, success, and assembly
 settings are unaffected by these options.
+
+## Controller-aware Factory environment
+
+`IsaacContrib-Factory-ControllerAware-Franka` uses the existing camera-free
+SimBa/Gaussian PPO recipe with controller-aware observations and rewards:
+
+```bash
+uv run isaaclab train --rl_library rsl_rl \
+  --task IsaacContrib-Factory-ControllerAware-Franka \
+  --num_envs 4096 --logger tensorboard
+
+uv run isaaclab play --rl_library rsl_rl \
+  --task IsaacContrib-Factory-ControllerAware-Franka \
+  --checkpoint /path/to/model.pt --num_envs 16
+```
+
+The recipe in `factory_controller_aware_env_cfg.py` composes observations, actions,
+and rewards. Actor and critic receive 159 privileged state/history/controller values
+and 2,304 simulator-derived geometry values. The last two state values are the
+accepted gripper open flag and normalized cooldown. No camera, DINO, or shared
+visual decoder is required.
+
+The gripper accepts commands at 1 Hz and holds its accepted command during
+cooldown. Action penalties apply to the arm; a separate reward penalizes accepted
+gripper switches, with each episode's first command free. The standard Gaussian
+policy continues to score all requested actions. State-dependent exploration and
+cooldown-aware likelihood masking belong to the optional agent configuration.
+
+The task keeps the vanilla 20 assemblies, seven reset phases, workspace, physics,
+and success predicates. It uses the standard managed environment and existing
+Factory-Variant training parameters. Start a fresh checkpoint for the extended
+observation contract. Existing Factory and AlphaNIST tasks are unchanged.
 
 ## Research development and reproducible runtimes
 

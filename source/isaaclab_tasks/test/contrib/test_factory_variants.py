@@ -1087,6 +1087,11 @@ def test_training_composition_keeps_state_and_backend_independent_of_vision():
     assert franka_factory_cfg.RobotActionsCfg.__module__ == franka_factory_cfg.__name__
     assert not hasattr(factory_presets, "RobotActionsCfg")
     assert not hasattr(franka_factory_cfg, "FrankaRateLimitedActionsCfg")
+    # Controller-aware recipes have an explicit owner; extend the existing test suites.
+    assert (task_root / "factory_controller_aware_env_cfg.py").is_file()
+    assert not (task_root / "factory_state_env_cfg.py").exists()
+    for filename in ("test_factory_state_env.py", "test_factory_state_policy.py"):
+        assert not Path(__file__).with_name(filename).exists()
     assert not (task_root / "foveated").exists()
     renderer_root = Path(isaaclab_newton.__file__).parent / "renderers"
     assert not (renderer_root / "newton_variant_warp_renderer.py").exists()
@@ -1107,6 +1112,8 @@ def test_training_composition_keeps_state_and_backend_independent_of_vision():
 
             class NoPerception(importlib.abc.MetaPathFinder):
                 def find_spec(self, fullname, path=None, target=None):
+                    if fullname == "isaaclab_tasks.contrib.nist.config.agents.state_policy":
+                        raise AssertionError(f"Environment recipe imported the optional policy: {fullname}")
                     if fullname.split(".")[0] in {"isaaceye", "fovi"}:
                         raise AssertionError(f"State training imported perception: {fullname}")
 
@@ -1120,6 +1127,11 @@ def test_training_composition_keeps_state_and_backend_independent_of_vision():
             assert not hasattr(env.observations, "vision")
             assert env.num_rerenders_on_reset == 0
             assert agent.num_steps_per_env == 32
+            env, agent = resolve_task_config(
+                "IsaacContrib-Factory-ControllerAware-Franka", "rsl_rl_cfg_entry_point", overrides=[]
+            )
+            assert agent.actor.distribution_cfg.std_type == "scalar"
+            assert not hasattr(env.observations, "vision")
         """),
         ],
         capture_output=True,
