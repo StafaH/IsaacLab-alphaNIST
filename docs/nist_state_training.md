@@ -17,6 +17,29 @@ train_state() {
 }
 ```
 
+## StateTeacher versus Factory-Variant
+
+`IsaacEye-AlphaNIST-StateTeacher-Franka` is a camera-free state/geometry teacher
+recipe for visual-policy workflows, derived from `IsaacContrib-Factory-Variant-Franka`.
+It retains all 20 assemblies and seven reset phases, with the same observations,
+actions, rewards, physics settings and SimBa/Gaussian policy. Its differences are:
+
+- **Reset bank:** 2,000 stored states instead of 32,760.
+- **Layout and appearance:** centers the board at `(0.65, 0, 0.0206)` metres,
+  removes fixed-asset x/y/yaw reset perturbations, and sets display materials.
+- **Part starts and screening:** changes configured pick/random part-position
+  ranges to x `[0.48, 0.8]`, y `[-0.15, 0.15]`, z `[0.035, 0.15]` metres,
+  and uses tighter reset-bank workspace acceptance bounds.
+- **Success:** selects `SymmetricVariantProgress` instead of
+  `variant_progress_context`, including equivalent rod/peg insertion ends and
+  ignored axial yaw. Optional face-independent nut seating still requires #8.
+- **Grasp tracking:** adds left/right fingertip contact sensors and grasp-fixation
+  tracking for the visual/gaze workflows; that tracking term does not end episodes.
+- **Launch/logging defaults:** 64 environments instead of 4,096; W&B project
+  `fovi-alpha-nist` and experiment `nist_state_teacher_ppo`; checkpoint interval
+  100 instead of 200 updates. The shell helper above overrides environment count
+  and logger for every example.
+
 ## 1. Full AlphaNIST baseline
 
 ```bash
@@ -25,8 +48,6 @@ train_state --task IsaacContrib-Factory-Variant-Franka
 
 Uses the full Factory-Variant scene/reset distribution: 20 assemblies, seven
 reset phases and a 32,760-state bank. This is the base for the feature recipes below.
-The reduced `IsaacEye-AlphaNIST-StateTeacher-Franka` recipe uses narrower scene/reset
-ranges and a 2,000-state bank; it already includes symmetry-aware success.
 Following are independent feature selections; §7 combines them.
 
 ## 2. Symmetry-aware success
