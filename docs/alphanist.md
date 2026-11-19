@@ -278,9 +278,17 @@ this rate-limited action preset. Other Factory tasks acquire these arm bounds
 only when selecting the same preset; the default action preset is unchanged.
 
 The standard environment and action manager retain **requested actions** in
-histories and action costs. PPO and JIT/ONNX exports likewise retain requested
-policy actions. Only the processed physical commands are bounded by the action
-terms. Exported policies need the same action processing during deployment.
+their action buffers and action costs. The controller-aware recipe's five-frame
+`prev_action` observation instead contains **capped arm commands in policy units**
+and the original gripper request. This also applies to the heteroscedastic task,
+which inherits those observations. The observation uses the configured arm scales
+and physical bounds; changing either does not require separate observation limits.
+It expects zero-offset relative arm actions with finite, nonzero scales.
+The accepted gripper command and cooldown remain separate controller observations.
+Other Factory recipes retain their existing requested-action observations.
+
+PPO and JIT/ONNX exports retain requested policy actions. Exported policies need
+the same action processing and action-history observations during deployment.
 No environment subclass or capped-policy export adapter is used.
 
 ## Research development and reproducible runtimes

@@ -13,10 +13,53 @@ from typing import TYPE_CHECKING
 import torch
 
 from isaaclab.managers import ManagerTermBase, SceneEntityCfg
+from isaaclab.utils.string import resolve_matching_names_values
 
 if TYPE_CHECKING:
     from isaaclab.envs import ManagerBasedRLEnv
-    from isaaclab.managers import RewardTermCfg
+    from isaaclab.managers import ObservationTermCfg, RewardTermCfg
+
+
+class FactoryCommandHistory(ManagerTermBase):
+    """Observe capped arm requests in policy units without changing manager actions.
+
+    The Factory arm uses zero-offset relative joint actions followed by the gripper
+    request. Resolve its static scales and physical clip bounds once; compute from
+    manager requests so reset observations cannot read stale processed actions.
+    """
+
+    def __init__(self, cfg: ObservationTermCfg, env: ManagerBasedRLEnv) -> None:
+        """Resolve arm scales and bounds in the action term's joint order."""
+        super().__init__(cfg, env)
+        arm = env.action_manager.get_term("arm_action")
+        if not arm.cfg.use_zero_offset:
+            raise ValueError("Factory command history requires zero-offset relative arm actions.")
+        _, joint_names = env.scene[arm.cfg.asset_name].find_joints(
+            arm.cfg.joint_names, preserve_order=arm.cfg.preserve_order, as_proxy=True
+        )
+        self._arm_dim = arm.action_dim
+        scale = env.action_manager.action.new_ones(self._arm_dim)
+        if isinstance(arm.cfg.scale, dict):
+            indices, _, values = resolve_matching_names_values(arm.cfg.scale, joint_names)
+            scale[indices] = scale.new_tensor(values)
+        else:
+            scale.fill_(arm.cfg.scale)
+        if not torch.isfinite(scale).all() or (scale == 0).any():
+            raise ValueError("Factory command history requires finite, nonzero arm scales.")
+        bounds = scale.new_tensor([[-torch.inf, torch.inf]]).repeat(self._arm_dim, 1)
+        if arm.cfg.clip is not None:
+            indices, _, values = resolve_matching_names_values(arm.cfg.clip, joint_names)
+            bounds[indices] = scale.new_tensor(values)
+        bounds.div_(scale[:, None])
+        # Negative scales reverse the normalized bounds.
+        self._lower = bounds.amin(dim=1)
+        self._upper = bounds.amax(dim=1)
+
+    def __call__(self, env: ManagerBasedRLEnv) -> torch.Tensor:
+        """Return bounded arm commands and the original gripper request, shape [N, 8]."""
+        commands = env.action_manager.action.clone()
+        commands[:, : self._arm_dim] = commands[:, : self._arm_dim].clamp(self._lower, self._upper)
+        return commands
 
 
 def factory_gripper_controller_state(env: ManagerBasedRLEnv) -> torch.Tensor:
