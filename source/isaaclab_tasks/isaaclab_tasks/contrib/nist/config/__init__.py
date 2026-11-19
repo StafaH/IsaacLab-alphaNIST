@@ -95,7 +95,7 @@ gym.register(
     entry_point="isaaclab.envs:ManagerBasedRLEnv",
     disable_env_checker=True,
     kwargs={
-        "env_cfg_entry_point": f"{__name__}.franka_factory_camera_env_cfg:FrankaFactoryTrainingEnvCfg",
+        "env_cfg_entry_point": f"{__name__}.franka_factory_camera_env_cfg:FrankaFactoryStateTeacherEnvCfg",
         "rsl_rl_cfg_entry_point": f"{agents.__name__}.rsl_rl_ppo_cfg:FactoryStateTeacherPPORunnerCfg",
         "rsl_rl_ppo_cfg_entry_point": f"{agents.__name__}.rsl_rl_ppo_cfg:FactoryStateTeacherPPORunnerCfg",
         "default_agent": "rsl_rl",

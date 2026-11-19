@@ -74,7 +74,7 @@ class FrankaFactoryTrainingTerminationsCfg(FactoryVariantTerminationsCfg):
 
 
 @configclass
-class FrankaFactoryTrainingEnvCfg(FactoryVariantEnvCfg):
+class FrankaFactoryStateTeacherEnvCfg(FactoryVariantEnvCfg):
     scene: FrankaFactoryTrainingSceneCfg = FrankaFactoryTrainingSceneCfg(num_envs=64)
     events: FrankaFactoryTrainingEventCfg = FrankaFactoryTrainingEventCfg()
     terminations: FrankaFactoryTrainingTerminationsCfg = FrankaFactoryTrainingTerminationsCfg()
@@ -214,7 +214,7 @@ class FactoryFoveatedObservationsCfg(FactoryFixedGazeObservationsCfg):
 
 
 @configclass
-class FactoryFoveatedEnvCfg(FrankaFactoryTrainingEnvCfg):
+class FactoryFoveatedEnvCfg(FrankaFactoryStateTeacherEnvCfg):
     """Historical grasp-gated fixed-gaze recipe for existing checkpoints."""
 
     scene: FactoryFoveatedSceneCfg = FactoryFoveatedSceneCfg(num_envs=64)
@@ -223,7 +223,7 @@ class FactoryFoveatedEnvCfg(FrankaFactoryTrainingEnvCfg):
 
 
 @configclass
-class FactoryFoveatedOracleEnvCfg(FrankaFactoryTrainingEnvCfg):
+class FactoryFoveatedOracleEnvCfg(FrankaFactoryStateTeacherEnvCfg):
     """Policy-controlled gaze with separate training-only oracle labels."""
 
     scene: FactoryFoveatedSceneCfg = FactoryFoveatedSceneCfg(num_envs=64)
@@ -238,7 +238,7 @@ class FactoryFoveatedOracleEnvCfg(FrankaFactoryTrainingEnvCfg):
 
 
 @configclass
-class FactoryUniformSceneEnvCfg(FrankaFactoryTrainingEnvCfg):
+class FactoryUniformSceneEnvCfg(FrankaFactoryStateTeacherEnvCfg):
     scene: FactoryUniformSceneCfg = FactoryUniformSceneCfg(num_envs=64)
     observations: FactoryCameraObservationsCfg = FactoryCameraObservationsCfg()
     num_rerenders_on_reset: int = 1

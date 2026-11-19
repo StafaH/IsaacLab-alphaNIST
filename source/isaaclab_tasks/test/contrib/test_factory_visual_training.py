@@ -905,10 +905,10 @@ def test_teacher_preserves_privileged_actor_and_visual_reset_distribution():
     )
     from isaaclab_tasks.contrib.nist.config.franka_factory_camera_env_cfg import (
         FactoryFoveatedOracleEnvCfg,
-        FrankaFactoryTrainingEnvCfg,
+        FrankaFactoryStateTeacherEnvCfg,
     )
 
-    teacher = FrankaFactoryTrainingEnvCfg()
+    teacher = FrankaFactoryStateTeacherEnvCfg()
     visual = FactoryFoveatedOracleEnvCfg()
     agent = FactoryStateTeacherPPORunnerCfg()
     original = FactoryVariantPPORunnerCfg()
