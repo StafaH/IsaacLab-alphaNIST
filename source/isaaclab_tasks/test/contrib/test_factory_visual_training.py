@@ -975,13 +975,15 @@ def test_installed_task_discovery_keeps_isaaclab_as_alphanist_owner():
     ],
 )
 def test_camera_training_presets_preserve_registered_recipes(variant, historical):
-    """The common camera task selects the same environment and optimizer as each existing task ID."""
+    """Both legacy switches restore the environment and optimizer of each historical task ID."""
     import gymnasium as gym
 
     from isaaclab_tasks.utils import resolve_task_config
 
     env, agent = resolve_task_config(
-        "IsaacContrib-Factory-Variant-Camera-Franka", "rsl_rl_cfg_entry_point", overrides=[f"presets={variant}"]
+        "IsaacContrib-Factory-Variant-Camera-Franka",
+        "rsl_rl_cfg_entry_point",
+        overrides=[f"presets={variant},legacy_scene,legacy_camera"],
     )
     expected_env, expected_agent = resolve_task_config(
         f"IsaacEye-AlphaNIST-{historical}-Franka", "rsl_rl_cfg_entry_point", overrides=[]
@@ -989,3 +991,44 @@ def test_camera_training_presets_preserve_registered_recipes(variant, historical
     assert env.to_dict() == expected_env.to_dict()
     assert agent.to_dict() == expected_agent.to_dict()
     assert "rsl_rl_dagger_cfg_entry_point" not in gym.spec("IsaacContrib-Factory-Variant-Camera-Franka").kwargs
+
+
+@pytest.mark.kitless
+def test_realistic_lab_composes_with_camera_and_layout_presets():
+    from isaaclab_tasks.contrib.nist.config.camera_cfg import D415_SCENE_POSITION
+    from isaaclab_tasks.utils import resolve_task_config
+
+    task = "IsaacContrib-Factory-Variant-Camera-Franka"
+    agent_entry = "rsl_rl_cfg_entry_point"
+    default, agent = resolve_task_config(task, agent_entry, overrides=[])
+    realistic, realistic_agent = resolve_task_config(task, agent_entry, overrides=["presets=realistic_lab"])
+    warp_lab, warp_agent = resolve_task_config(task, agent_entry, overrides=["presets=realistic_lab_minimal"])
+    ovrtx_lab, ovrtx_agent = resolve_task_config(
+        task, agent_entry, overrides=["presets=realistic_lab_minimal", "renderer=ovrtx_minimal"]
+    )
+    legacy_scene, _ = resolve_task_config(task, agent_entry, overrides=["presets=legacy_scene,realistic_lab"])
+    legacy_camera, _ = resolve_task_config(task, agent_entry, overrides=["presets=legacy_camera,realistic_lab"])
+
+    assert default.scene.eye.offset.pos == realistic.scene.eye.offset.pos == D415_SCENE_POSITION
+    assert realistic.scene.eye.camera_calibration == default.scene.eye.camera_calibration
+    assert default.scene.mount_board is not None
+    assert default.scene.nistboard.to_dict() == realistic.scene.nistboard.to_dict()
+    assert default.actions.to_dict() == realistic.actions.to_dict()
+    assert agent.to_dict() == realistic_agent.to_dict()
+    assert default.events.realistic_lab_lights is None
+    assert default.scene.eye.renderer_cfg.renderer_type == "newton_warp"
+    assert realistic.events.realistic_lab_lights is not None and realistic.scene.dome_light is None
+    assert realistic.scene.eye.renderer_cfg.renderer_type == "ovrtx"
+    assert warp_lab.scene.eye.renderer_cfg.renderer_type == "newton_warp"
+    assert warp_lab.scene.eye.renderer_cfg.enable_shadows
+    assert warp_lab.scene.ground.spawn.panorama_floor and ovrtx_lab.scene.ground.spawn.panorama_floor
+    assert warp_lab.events.realistic_lab_lights is None and ovrtx_lab.events.realistic_lab_lights is None
+    assert ovrtx_lab.scene.eye.renderer_cfg.renderer_type == "ovrtx"
+    assert ovrtx_lab.scene.eye.renderer_cfg.minimal_shading == "full_mdl"
+    assert ovrtx_lab.scene.eye.renderer_cfg.enable_shadows
+    assert warp_lab.scene.eye.offset.pos == ovrtx_lab.scene.eye.offset.pos == default.scene.eye.offset.pos
+    assert warp_agent.to_dict() == ovrtx_agent.to_dict() == agent.to_dict()
+    assert legacy_scene.scene.mount_board is None
+    assert legacy_scene.scene.eye.offset.pos == D415_SCENE_POSITION
+    assert legacy_camera.scene.eye.offset.pos != D415_SCENE_POSITION
+    assert legacy_camera.scene.nistboard.to_dict() == default.scene.nistboard.to_dict()
