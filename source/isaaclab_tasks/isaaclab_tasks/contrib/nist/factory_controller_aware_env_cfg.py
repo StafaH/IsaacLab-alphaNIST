@@ -50,7 +50,7 @@ class FactoryControllerAwareEnvCfg(FactoryVariantEnvCfg):
     """Controller-aware training variant retaining the vanilla assemblies, resets, and success rules.
 
     This recipe does not load historical reset banks or change success geometry. It
-    provides the control/policy capability without claiming reference-run reproduction.
+    uses the standard Gaussian agent recipe without claiming reference-run reproduction.
     """
 
     observations: FactoryControllerAwareObservationsCfg = FactoryControllerAwareObservationsCfg()

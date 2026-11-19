@@ -23,7 +23,7 @@ _FORBIDDEN_PREFIXES = ("pxr", "omni", "carb", "isaacsim", "scipy")
 _FACTORY_TASKS = [
     "IsaacContrib-Factory-Franka",
     "IsaacContrib-Factory-Variant-Franka",
-    "IsaacContrib-Factory-State-Heteroscedastic-Franka",
+    "IsaacContrib-Factory-ControllerAware-Franka",
 ]
 
 

@@ -166,49 +166,37 @@ or repeat the most recent event sample at its own cadence. Higher sampling rates
 increase reduction and logging costs. Existing reset, reward, success, and assembly
 settings are unaffected by these options.
 
-## Controller aware state PPO
+## Controller-aware Factory environment
 
-`IsaacContrib-Factory-State-Heteroscedastic-Franka` trains a camera-free SimBa policy
-with state-dependent Gaussian arm exploration and a 1 Hz gripper controller:
+`IsaacContrib-Factory-ControllerAware-Franka` uses the existing camera-free
+SimBa/Gaussian PPO recipe with controller-aware observations and rewards:
 
 ```bash
 uv run isaaclab train --rl_library rsl_rl \
-  --task IsaacContrib-Factory-State-Heteroscedastic-Franka \
+  --task IsaacContrib-Factory-ControllerAware-Franka \
   --num_envs 4096 --logger tensorboard
 
 uv run isaaclab play --rl_library rsl_rl \
-  --task IsaacContrib-Factory-State-Heteroscedastic-Franka \
+  --task IsaacContrib-Factory-ControllerAware-Franka \
   --checkpoint /path/to/model.pt --num_envs 16
 ```
 
-The actor and critic consume 159 privileged state/history/controller values and
-2,304 simulator-derived geometry values. No camera, DINO, or shared-decoder module
-is used. The last two state features are the accepted gripper open flag and
-normalized cooldown. The actor reads those raw features before normalization.
-During cooldown it holds the accepted command and excludes the gripper from
-likelihood, entropy, and KL calculations. PPO retains the rollout-time readiness
-flag for its update. Arm standard deviations depend on state and are bounded to
-`[0.05, 2.0]`; gripper standard deviation is a learned scalar.
+The recipe in `factory_controller_aware_env_cfg.py` composes observations, actions,
+and rewards. Actor and critic receive 159 privileged state/history/controller values
+and 2,304 simulator-derived geometry values. The last two state values are the
+accepted gripper open flag and normalized cooldown. No camera, DINO, or shared
+visual decoder is required.
 
-Action means and Gaussian samples remain unbounded in policy units. The
-`[0.05, 2.0]` bounds above apply to standard deviation, not action commands.
-The task uses the standard managed environment, without an execution-clipping
-subclass, and JIT/ONNX exports retain requested mean commands and gripper
-cooldown holding. Command limits are a separate task-execution capability.
-The task recipe in `factory_controller_aware_env_cfg.py` composes controller-aware
-observations, the rate-limited gripper action, and switch rewards. State-dependent
-exploration remains in the agent configuration. Action penalties apply to the arm,
-while accepted gripper switches have a separate penalty. Each episode's first accepted
-command is free. The arm keeps the vanilla relative target behavior.
+The gripper accepts commands at 1 Hz and holds its accepted command during
+cooldown. Action penalties apply to the arm; a separate reward penalizes accepted
+gripper switches, with each episode's first command free. The standard Gaussian
+policy continues to score all requested actions. State-dependent exploration and
+cooldown-aware likelihood masking belong to the optional agent configuration.
 
-This is an opt-in policy capability, not a reproduction of the November 1
-reference experiment. The task retains the vanilla 20 assemblies, seven reset
-phases, broad workspace, and success predicates. It does not load historical
-reset banks, add endpoint/nut-face flips, or introduce a 20% uniform reset-cell
-mixture. Start a fresh checkpoint; existing vanilla or visual checkpoints do not
-establish compatibility with this observation/distribution contract. The recipe
-defaults to seed 42, 50,000 updates, 32 rollout steps, four minibatches and five
-learning epochs. Existing Factory and AlphaNIST tasks are unchanged.
+The task keeps the vanilla 20 assemblies, seven reset phases, workspace, physics,
+and success predicates. It uses the standard managed environment and existing
+Factory-Variant training parameters. Start a fresh checkpoint for the extended
+observation contract. Existing Factory and AlphaNIST tasks are unchanged.
 
 ## Research development and reproducible runtimes
 

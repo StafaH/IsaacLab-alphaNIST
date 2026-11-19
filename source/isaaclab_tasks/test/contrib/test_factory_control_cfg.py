@@ -63,11 +63,13 @@ def test_gripper_preset_keeps_task_contract_and_runs_through_action_manager(task
     torch.testing.assert_close(commanded, torch.full((1, 2), 0.04))
 
 
-def test_state_recipe_is_camera_free_and_retains_vanilla_reset_and_success_contracts() -> None:
+def test_controller_aware_recipe_keeps_physics_and_default_gaussian_policy() -> None:
     """The new policy recipe does not import historical bank, symmetry, or visual task semantics."""
-    base, _ = resolve_task_config("IsaacContrib-Factory-Variant-Franka", None, overrides=[])
+    base, base_runner = resolve_task_config(
+        "IsaacContrib-Factory-Variant-Franka", "rsl_rl_cfg_entry_point", overrides=[]
+    )
     state, runner = resolve_task_config(
-        "IsaacContrib-Factory-State-Heteroscedastic-Franka", "rsl_rl_cfg_entry_point", overrides=[]
+        "IsaacContrib-Factory-ControllerAware-Franka", "rsl_rl_cfg_entry_point", overrides=[]
     )
     for field in ("scene", "events", "terminations"):
         assert getattr(base, field).to_dict() == getattr(state, field).to_dict()
@@ -76,5 +78,4 @@ def test_state_recipe_is_camera_free_and_retains_vanilla_reset_and_success_contr
     assert state.observations.perception.to_dict() == base.observations.perception.to_dict()
     assert runner.clip_actions is None
     assert state.class_type == base.class_type
-    # Normalization is safe because acceptance flags are read from the raw policy group.
-    assert runner.actor.obs_normalization
+    assert runner.to_dict() == base_runner.to_dict()
