@@ -1094,6 +1094,9 @@ def test_training_composition_keeps_state_and_backend_independent_of_vision():
         assert not Path(__file__).with_name(filename).exists()
     # State and camera variants share one composition root, including the camera-free recipe.
     assert not (task_root / "config" / "franka_factory_training_env_cfg.py").exists()
+    # Processed-action bounds belong to action configuration, not an environment or export adapter.
+    assert not (task_root / "command_caps.py").exists()
+    assert not (task_root / "config" / "agents" / "capped_state_policy.py").exists()
     assert not (task_root / "foveated").exists()
     renderer_root = Path(isaaclab_newton.__file__).parent / "renderers"
     assert not (renderer_root / "newton_variant_warp_renderer.py").exists()
