@@ -22,7 +22,7 @@ overrides = [
     { name = "mujoco", specifier = ">=4.0.0,<4.1", index = "https://py.mujoco.org/" },
     { name = "mujoco-core", specifier = ">=4.0.0,<4.1", index = "https://py.mujoco.org/" },
     { name = "mujoco-usd-converter", specifier = "==0.7.0" },
-    { name = "mujoco-warp", git = "https://github.com/ooctipus/Mujoco-warp-alphaNIST.git?rev=9ed5b8b9c290ad19fcd571255bd97b684e5426e7" },
+    { name = "mujoco-warp", git = "https://github.com/google-deepmind/mujoco_warp.git?rev=18daa9abc88ec2b11c1676e93ab030e2defb9943" },
     { name = "newton", extras = ["sim"], git = "https://github.com/ooctipus/Newton-alphaNIST.git?rev=eb75a463e50a8cedfe03f14269e2930acfdc5872" },
     { name = "newton-usd-schemas", specifier = ">=0.5.0" },
     { name = "numpy", specifier = ">=2,<2.5" },
@@ -3584,7 +3584,7 @@ wheels = [
 [[package]]
 name = "mujoco-warp"
 version = "4.0.1"
-source = { git = "https://github.com/ooctipus/Mujoco-warp-alphaNIST.git?rev=9ed5b8b9c290ad19fcd571255bd97b684e5426e7#9ed5b8b9c290ad19fcd571255bd97b684e5426e7" }
+source = { git = "https://github.com/google-deepmind/mujoco_warp.git?rev=18daa9abc88ec2b11c1676e93ab030e2defb9943#18daa9abc88ec2b11c1676e93ab030e2defb9943" }
 dependencies = [
     { name = "absl-py", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux') or (platform_machine == 'AMD64' and sys_platform == 'win32')" },
     { name = "etils", extra = ["epath"], marker = "(platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux') or (platform_machine == 'AMD64' and sys_platform == 'win32')" },
