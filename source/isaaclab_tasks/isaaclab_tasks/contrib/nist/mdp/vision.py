@@ -86,6 +86,30 @@ class GraspGatedDinoTokens(GoalDinoTokens):
     gaze_angles = staticmethod(grasp_gated_gaze_angles)
 
 
+class UniformFrozenDino(FrozenDino):
+    """Apply the shared DINO weights to a rectangular, whole-patch raster."""
+
+    @torch.no_grad()
+    def forward(self, images: torch.Tensor) -> torch.Tensor:
+        if images.dtype != torch.uint8 or images.ndim != 4 or images.shape[-1] != 3:
+            raise ValueError("Uniform DINO expects upright uint8 RGB images in BHWC order.")
+        if images.shape[1:] == (128, 128, 3):
+            return super().forward(images)
+        height, width = images.shape[1:3]
+        patch_size = self.backbone.config.patch_size
+        if height < patch_size or width < patch_size or height % patch_size or width % patch_size:
+            raise ValueError(f"Uniform DINO raster {width} by {height} must contain whole {patch_size}-pixel patches.")
+        # As in the fovi-dex dense baseline, the native DINO backbone derives
+        # spatial positions from the two image dimensions.
+        outputs = []
+        for chunk in images.split(self.batch_size):
+            pixels = (chunk.permute(0, 3, 1, 2).float() / 255 - self.mean) / self.std
+            with torch.autocast(images.device.type, dtype=torch.bfloat16, enabled=images.device.type == "cuda"):
+                tokens = self.backbone(pixel_values=pixels)
+            outputs.append(tokens.float())
+        return torch.cat(outputs)
+
+
 class UniformDinoTokens(ManagerTermBase):
     """Share one frozen encoder across views, keeping scene-then-wrist token order."""
 
@@ -93,7 +117,7 @@ class UniformDinoTokens(ManagerTermBase):
         super().__init__(cfg, env)
         self.cameras = [env.scene[name] for name in cfg.params["camera_names"]]
         self.encoder = (
-            FrozenDino(**{key: cfg.params[key] for key in ("reference", "checksum", "batch_size")})
+            UniformFrozenDino(**{key: cfg.params[key] for key in ("reference", "checksum", "batch_size")})
             .to(env.device)
             .eval()
         )

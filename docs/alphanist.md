@@ -62,8 +62,9 @@ packaging tools described below retain its verified assets and Fovi wheel.
 
 The standard Isaac Lab CLI discovers all task IDs. The common camera task,
 `IsaacContrib-Factory-Variant-Camera-Franka`, composes matching environment and PPO
-recipes through `presets=foveated` (default), `presets=uniform_scene`, or
-`presets=uniform_wrist_scene`. DAgger is available on the existing foveated task ID.
+recipes through `presets=foveated` (default), `presets=uniform_scene`,
+`presets=uniform_wrist_scene`, or `presets=scene_v2`. DAgger is available on the
+existing foveated task ID.
 
 All state-teacher and camera environment configurations live together in
 `config/franka_factory_camera_env_cfg.py`, including the state version with
@@ -104,6 +105,26 @@ Select `presets=uniform_scene` or `presets=uniform_wrist_scene` on the common ca
 PPO command for matched uniform comparisons. The existing
 `IsaacEye-AlphaNIST-UniformScene-Franka` and `IsaacEye-AlphaNIST-UniformWristScene-Franka`
 IDs remain available. These baselines have motor actions only; BC is not registered.
+The uniform cameras render full frames at their native aspect ratios. The
+Basler views use 128 by 80 rasters and the calibrated D415 RGB uses 256 by 192 so DINO can
+encode each rectangular frame directly as whole patches. The foveated policy
+keeps its square retinal grid.
+The research playback tool restores saved uniform raster sizes. When resuming
+an older square uniform checkpoint with `isaaclab train`, pass
+`env.scene.eye.height=128` and, for a wrist policy, `env.scene.wrist_eye.height=128`.
+
+`presets=scene_v2` uses the uniform scene PPO recipe with the lab's external
+RealSense D415. The RGB camera uses its on-device 640 by 480 optical profile and
+an AprilTag pose refit in the Franka base frame. Simulated axial depth uses the
+nominal D415 optics and 15 mm offset from RGB. PPO consumes the RGB stream.
+
+The preset includes a 60 by 30 inch tabletop with its surface 29 inches above
+the floor. The 36 inch mounting board begins 9.5 inches from the camera-side
+edge and is half an inch thick. The Franka base is centered across the board,
+with the board extending under the robot behind the tabletop. The NIST taskboard
+is centered on the black mat, and the starting part ranges are anchored to
+that location. The robot stays at the origin so camera offsets and reset ranges
+use the physical base frame.
 
 For distributed PPO training, launch the same CLI under torchrun:
 

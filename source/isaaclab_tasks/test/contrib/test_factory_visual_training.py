@@ -76,24 +76,30 @@ def test_ppo_adapter_matches_pinned_ppo_when_oracle_weight_is_zero(uniform):
 
 
 def test_uniform_views_share_encoder_and_keep_order_without_changing_camera_pose(monkeypatch):
+    from isaaceye.learning import dino
+
     from isaaclab_tasks.contrib.nist.mdp import vision as uniform
 
     encoders = []
+    inputs = []
 
-    class Encoder(torch.nn.Module):
-        def __init__(self, **kwargs):
+    class Backbone(torch.nn.Module):
+        config = SimpleNamespace(patch_size=16)
+
+        def __init__(self):
             super().__init__()
             encoders.append(self)
 
-        def forward(self, images):
-            return images[:, :2, 0, :].float()
+        def forward(self, pixel_values):
+            inputs.append(pixel_values)
+            return pixel_values[:, :, :2, 0].transpose(1, 2)
 
-    monkeypatch.setattr(uniform, "FrozenDino", Encoder)
+    monkeypatch.setattr(dino, "load_backbone", lambda *args: Backbone())
     cameras = {}
     captures = []
-    for name, value in (("eye", 3), ("wrist_eye", 7)):
+    for name, height, width, value in (("eye", 144, 256, 3), ("wrist_eye", 80, 128, 7)):
         cameras[name] = SimpleNamespace(
-            data=SimpleNamespace(output={"rgb": torch.full((2, 128, 128, 3), value, dtype=torch.uint8)}),
+            data=SimpleNamespace(output={"rgb": torch.full((2, height, width, 3), value, dtype=torch.uint8)}),
             update=lambda *args, name=name, **kwargs: captures.append(name),
         )
     env = SimpleNamespace(scene=cameras, device="cpu", num_envs=2)
@@ -104,8 +110,10 @@ def test_uniform_views_share_encoder_and_keep_order_without_changing_camera_pose
     tokens = term(env, **cfg.params)
     assert len(encoders) == 1
     assert captures == ["eye", "wrist_eye"]
-    torch.testing.assert_close(tokens[:, :2], torch.full((2, 2, 3), 3.0))
-    torch.testing.assert_close(tokens[:, 2:], torch.full((2, 2, 3), 7.0))
+    assert [image.shape for image in inputs] == [(2, 3, 144, 256), (2, 3, 80, 128)]
+    for image in inputs:
+        torch.testing.assert_close(image, image[:, :, :1, :1].expand_as(image))
+    assert torch.all(tokens[:, :2] < tokens[:, 2:])
 
 
 @pytest.mark.parametrize("wrist", [False, True])
