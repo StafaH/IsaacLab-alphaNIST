@@ -342,13 +342,37 @@ uv run --no-sync python -m alpha_nist_tools.play \
   --output ../replays/team-smoke
 uv run --no-sync python -m alpha_nist_tools.tune \
   --num_envs 4 --output ../camera-tuning/team
-# Add --uniform for uniform cameras, or --smoke for bounded preview captures.
+# Add --uniform for the Basler baselines, or --smoke for bounded preview captures.
+uv run --no-sync python -m alpha_nist_tools.tune --scene-v2 \
+  --num_envs 8 --port 8080 --output ../camera-tuning/scene-v2
 ```
 
 Playback restores saved model dimensions, resets recurrent state and saves retinal
 snapshots. Uniform policies require the corresponding explicit `--task` selector.
 The Viser tuner uses native Newton geometry and camera output, including the active
 assembly variant; save its camera pose for subsequent captures.
+For the D415, switch **Preview stream** between RGB and depth while adjusting the
+same mount. Under **Camera mount**, **Measured calibration** restores the
+calibrated pose, **Lab photo estimate** selects the earlier photographic
+estimate, and **Session start** restores the pose loaded at startup.
+**Full HD (1920 × 1080 RGB)** is the default preview and uses the D415's on-device
+intrinsics and the pose fitted from the full-resolution AprilTag capture.
+**Native (640 × 480 RGB)** uses the on-device intrinsics for the 4:3 profile.
+Both choices render depth at 1280 by 720 with nominal optics.
+Click or drag on **Live D415 view** to set the sampling point for **Foveated D415 view**.
+**CMF a** sets the retinal sampling density and **Foveated resolution** sets the
+side length of the square preview. The foveated preview samples the active RGB or
+depth raster with its current camera model. Saving the pose also records these controls.
+**Save and download pose** writes `camera_pose.json` to the output
+directory and downloads a copy. The tuner restores that pose on the next run.
+Under **Initial reset ranges**, edit **Camera mount offsets** and **Scene poses**,
+then click **Sample initial resets**. The viewer generates random starts with board
+center shifts and yaw, part poses, and gripper offsets around the part's grasp
+frame. Each start is screened for collisions, bounds, and IK convergence before
+display. **Environment** switches between paused starts. **Show nominal mount**
+lets you inspect the same scene at the base camera pose. Uncheck **Use scene
+ranges** to compare camera offsets on the task's standard random starts. Saving
+the camera pose records the last accepted bounds.
 
 `python -m alpha_nist_tools.report.record_ppo_snapshot --help` documents frozen
 reset-bank recording, termination auditing and browser replay export. It accepts
