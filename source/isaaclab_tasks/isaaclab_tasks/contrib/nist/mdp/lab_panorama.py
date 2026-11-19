@@ -19,12 +19,12 @@ from isaaclab.utils import configclass
 
 from .realistic_lighting import _configure_floor
 
-_LAB_PANORAMA = Path(__file__).resolve().parents[1] / "assets" / "realistic_lab" / "lab_reference_floor.png"
+LAB_PANORAMA = Path(__file__).resolve().parents[1] / "assets" / "realistic_lab" / "lab_reference_floor.png"
 
 
 def load_lab_panorama(device) -> wp.Texture2D:
     """Upload the shared equirectangular RGB texture with bilinear filtering."""
-    with Image.open(_LAB_PANORAMA) as image:
+    with Image.open(LAB_PANORAMA) as image:
         pixels = np.asarray(image.convert("RGBA"), dtype=np.float32) / 255.0
     return wp.Texture2D(pixels, address_mode_u=wp.TextureAddressMode.WRAP, device=device)
 

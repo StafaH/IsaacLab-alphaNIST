@@ -1006,6 +1006,9 @@ def test_realistic_lab_composes_with_camera_and_layout_presets():
     ovrtx_lab, ovrtx_agent = resolve_task_config(
         task, agent_entry, overrides=["presets=realistic_lab_minimal", "renderer=ovrtx_minimal"]
     )
+    path_traced_lab, path_traced_agent = resolve_task_config(
+        task, agent_entry, overrides=["presets=realistic_lab_minimal", "renderer=ovrtx"]
+    )
     legacy_scene, _ = resolve_task_config(task, agent_entry, overrides=["presets=legacy_scene,realistic_lab"])
     legacy_camera, _ = resolve_task_config(task, agent_entry, overrides=["presets=legacy_camera,realistic_lab"])
 
@@ -1027,7 +1030,17 @@ def test_realistic_lab_composes_with_camera_and_layout_presets():
     assert ovrtx_lab.scene.eye.renderer_cfg.minimal_shading == "full_mdl"
     assert ovrtx_lab.scene.eye.renderer_cfg.enable_shadows
     assert warp_lab.scene.eye.offset.pos == ovrtx_lab.scene.eye.offset.pos == default.scene.eye.offset.pos
-    assert warp_agent.to_dict() == ovrtx_agent.to_dict() == agent.to_dict()
+    assert warp_lab.scene.dome_light is None and warp_lab.scene.minimal_distant_light is None
+    assert ovrtx_lab.scene.dome_light is None and ovrtx_lab.scene.minimal_distant_light is not None
+    assert ovrtx_lab.scene.eye.render_settings["omni:rtx:rt:ambientLight:intensity"][1] > 0
+    assert path_traced_lab.scene.eye.renderer_cfg.renderer_type == "ovrtx"
+    assert path_traced_lab.scene.eye.renderer_cfg.minimal_shading is None
+    assert path_traced_lab.scene.minimal_distant_light == ovrtx_lab.scene.minimal_distant_light
+    assert path_traced_lab.scene.dome_light.spawn.texture_file.endswith("lab_reference_floor.png")
+    assert path_traced_lab.scene.ground.spawn.panorama_floor
+    assert path_traced_lab.events.realistic_lab_lights is None
+    assert path_traced_lab.events.randomize_lab_lights is None
+    assert warp_agent.to_dict() == ovrtx_agent.to_dict() == path_traced_agent.to_dict() == agent.to_dict()
     assert legacy_scene.scene.mount_board is None
     assert legacy_scene.scene.eye.offset.pos == D415_SCENE_POSITION
     assert legacy_camera.scene.eye.offset.pos != D415_SCENE_POSITION
