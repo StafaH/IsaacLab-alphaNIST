@@ -1071,7 +1071,7 @@ def test_accumulator_exposes_only_the_requested_metric_schema() -> None:
 
 @pytest.mark.kitless
 def test_training_composition_keeps_state_and_backend_independent_of_vision():
-    """State recipes stay usable without perception, and backend code cannot depend on task recipes."""
+    """Controller-aware state recipes stay independent of vision; backends cannot depend on task recipes."""
     import ast
     import subprocess
     import sys
@@ -1122,13 +1122,6 @@ def test_training_composition_keeps_state_and_backend_independent_of_vision():
             sys.meta_path.insert(0, NoPerception())
             from isaaclab_tasks.utils import resolve_task_config
 
-            env, agent = resolve_task_config(
-                "IsaacEye-AlphaNIST-StateTeacher-Franka", "rsl_rl_cfg_entry_point", overrides=[]
-            )
-            assert env.scene.eye is None
-            assert not hasattr(env.observations, "vision")
-            assert env.num_rerenders_on_reset == 0
-            assert agent.num_steps_per_env == 32
             env, agent = resolve_task_config(
                 "IsaacContrib-Factory-ControllerAware-Franka", "rsl_rl_cfg_entry_point", overrides=[]
             )

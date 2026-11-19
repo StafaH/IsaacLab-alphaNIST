@@ -67,12 +67,13 @@ recipes through `presets=foveated` (default), `presets=uniform_scene`, or
 
 All state-teacher and camera environment configurations live together in
 `config/franka_factory_camera_env_cfg.py`, including the state version with
-`eye=None`. Camera rigs and calibration live in `config/camera_cfg.py` and are
-constructed only when a camera variant is selected. Recurrent models, storage, and PPO/DAgger
+`eye=None`. Camera rigs and calibration live in `config/camera_cfg.py`; camera
+variants select their defaults with ordinary configuration overrides. Recurrent models, storage, and PPO/DAgger
 implementations live with their recipes in `config/agents/`. Task terms live in
 `mdp/`, camera tools in `utils/camera.py`, and native rendering in
-`isaaclab_newton.renderers.newton_warp_renderer`. The state teacher imports
-no IsaacEye or Fovi code. Existing task IDs retain the same resolved recipes.
+`isaaclab_newton.renderers.newton_warp_renderer`. The state teacher shares the
+camera module's imports, but has no camera or visual observation group. Existing
+task IDs retain the same resolved recipes.
 
 ```bash
 # PPO learns motor actions from rewards and gaze from oracle supervision.

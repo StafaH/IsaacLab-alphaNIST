@@ -4,12 +4,10 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 
-"""Compose the camera-free state teacher and all camera variants in one configuration root."""
-
-from dataclasses import field
-from functools import partial
+"""State-teacher and camera environment recipes, including the state version with no camera."""
 
 import numpy as np
+from isaaceye.learning.dino import DEFAULT_CHECKPOINT, DEFAULT_MD5
 from scipy.spatial.transform import Rotation
 
 from isaaclab.managers import EventTermCfg as EventTerm
@@ -30,9 +28,19 @@ from ..factory_variant_env_cfg import (
     FactoryVariantTerminationsCfg,
 )
 from ..factory_variant_scene_cfg import FactoryVariantSceneCfg
-from ..mdp.actions_cfg import NistGazeActionCfg
+from ..mdp.gaze import (
+    LearnedGazeDinoTokens,
+    NistGazeActionCfg,
+    commanded_gaze_angles,
+    grasp_gated_oracle_labels,
+    motor_action_l2,
+    motor_action_rate_l2,
+    motor_last_action,
+)
 from ..mdp.grasp import GraspFixationContext, update_grasp_fixation
 from ..mdp.terminations import SymmetricVariantProgress
+from ..mdp.vision import GraspGatedDinoTokens, UniformDinoTokens, grasp_gated_gaze_angles
+from .camera_cfg import FOVEATED_CAMERA_CFG, UNIFORM_SCENE_CAMERA_CFG, WRIST_CAMERA_CFG
 from .franka_factory_cfg import FrankaActionsCfg
 
 
@@ -110,35 +118,19 @@ class FrankaFactoryTrainingEnvCfg(FactoryVariantEnvCfg):
         }
 
 
-# Defer camera rigs and visual observation groups so the state recipe needs no visual dependencies.
 @configclass
 class FactoryFoveatedSceneCfg(FrankaFactoryTrainingSceneCfg):
-    def __post_init__(self) -> None:
-        from .camera_cfg import FOVEATED_CAMERA_CFG
-
-        if self.eye is None:
-            self.eye = FOVEATED_CAMERA_CFG.copy()
+    eye = FOVEATED_CAMERA_CFG
 
 
 @configclass
 class FactoryUniformSceneCfg(FrankaFactoryTrainingSceneCfg):
-    def __post_init__(self) -> None:
-        from .camera_cfg import UNIFORM_SCENE_CAMERA_CFG
-
-        if self.eye is None:
-            self.eye = UNIFORM_SCENE_CAMERA_CFG.copy()
+    eye = UNIFORM_SCENE_CAMERA_CFG
 
 
 @configclass
 class FactoryUniformWristSceneCfg(FactoryUniformSceneCfg):
-    wrist_eye = None
-
-    def __post_init__(self) -> None:
-        super().__post_init__()
-        from .camera_cfg import WRIST_CAMERA_CFG
-
-        if self.wrist_eye is None:
-            self.wrist_eye = WRIST_CAMERA_CFG.copy()
+    wrist_eye = WRIST_CAMERA_CFG
 
 
 @configclass
@@ -146,20 +138,16 @@ class FactoryCameraObservationsCfg(FactoryVariantObservationsCfg):
     @configclass
     class VisionCfg(ObsGroup):
         tokens = ObsTerm(
-            func="isaaclab_tasks.contrib.nist.mdp.vision:UniformDinoTokens",
+            func=UniformDinoTokens,
             params={
+                "reference": DEFAULT_CHECKPOINT,
+                "checksum": DEFAULT_MD5,
                 "batch_size": 128,
                 "camera_names": ("eye",),
             },
         )
         concatenate_dim = 0
         enable_corruption = False
-
-        def __post_init__(self) -> None:
-            from isaaceye.learning.dino import DEFAULT_CHECKPOINT, DEFAULT_MD5
-
-            self.tokens.params.setdefault("reference", DEFAULT_CHECKPOINT)
-            self.tokens.params.setdefault("checksum", DEFAULT_MD5)
 
     @configclass
     class ProprioCfg(ObsGroup):
@@ -171,7 +159,7 @@ class FactoryCameraObservationsCfg(FactoryVariantObservationsCfg):
         gaze = None
         enable_corruption = False
 
-    vision: VisionCfg = field(default_factory=VisionCfg)
+    vision: VisionCfg = VisionCfg()
     proprio: ProprioCfg = ProprioCfg()
 
 
@@ -180,15 +168,15 @@ class FactoryFixedGazeObservationsCfg(FactoryCameraObservationsCfg):
     @configclass
     class VisionCfg(FactoryCameraObservationsCfg.VisionCfg):
         tokens = ObsTerm(
-            func="isaaclab_tasks.contrib.nist.mdp.vision:GraspGatedDinoTokens",
-            params={"batch_size": 128},
+            func=GraspGatedDinoTokens,
+            params={"reference": DEFAULT_CHECKPOINT, "checksum": DEFAULT_MD5, "batch_size": 128},
         )
 
     @configclass
     class ProprioCfg(FactoryCameraObservationsCfg.ProprioCfg):
-        gaze = ObsTerm(func="isaaclab_tasks.contrib.nist.mdp.vision:grasp_gated_gaze_angles")
+        gaze = ObsTerm(func=grasp_gated_gaze_angles)
 
-    vision: VisionCfg = field(default_factory=VisionCfg)
+    vision: VisionCfg = VisionCfg()
     proprio: ProprioCfg = ProprioCfg()
 
 
@@ -201,27 +189,25 @@ class FactoryGazeActionsCfg(FrankaActionsCfg):
 class FactoryFoveatedObservationsCfg(FactoryFixedGazeObservationsCfg):
     @configclass
     class VisionCfg(FactoryFixedGazeObservationsCfg.VisionCfg):
-        tokens = ObsTerm(func="isaaclab_tasks.contrib.nist.mdp.gaze:LearnedGazeDinoTokens", params={"batch_size": 128})
+        tokens = FactoryFixedGazeObservationsCfg.VisionCfg().tokens.replace(func=LearnedGazeDinoTokens)
 
     @configclass
     class ProprioCfg(FactoryFixedGazeObservationsCfg.ProprioCfg):
-        gaze = ObsTerm(func="isaaclab_tasks.contrib.nist.mdp.gaze:commanded_gaze_angles")
+        gaze = ObsTerm(func=commanded_gaze_angles)
         prev_action = FactoryVariantObservationsCfg.PolicyCfg().prev_action.replace(
-            history_length=0, func="isaaclab_tasks.contrib.nist.mdp.gaze:motor_last_action"
+            history_length=0, func=motor_last_action
         )
 
     @configclass
     class PolicyCfg(FactoryVariantObservationsCfg.PolicyCfg):
-        prev_action = FactoryVariantObservationsCfg.PolicyCfg().prev_action.replace(
-            func="isaaclab_tasks.contrib.nist.mdp.gaze:motor_last_action"
-        )
+        prev_action = FactoryVariantObservationsCfg.PolicyCfg().prev_action.replace(func=motor_last_action)
 
     @configclass
     class OracleCfg(ObsGroup):
-        labels = ObsTerm(func="isaaclab_tasks.contrib.nist.mdp.gaze:grasp_gated_oracle_labels")
+        labels = ObsTerm(func=grasp_gated_oracle_labels)
         enable_corruption = False
 
-    vision: VisionCfg = field(default_factory=VisionCfg)
+    vision: VisionCfg = VisionCfg()
     proprio: ProprioCfg = ProprioCfg()
     policy: PolicyCfg = PolicyCfg()
     oracle: OracleCfg = OracleCfg()
@@ -231,8 +217,8 @@ class FactoryFoveatedObservationsCfg(FactoryFixedGazeObservationsCfg):
 class FactoryFoveatedEnvCfg(FrankaFactoryTrainingEnvCfg):
     """Historical grasp-gated fixed-gaze recipe for existing checkpoints."""
 
-    scene: FactoryFoveatedSceneCfg = field(default_factory=partial(FactoryFoveatedSceneCfg, num_envs=64))
-    observations: FactoryFixedGazeObservationsCfg = field(default_factory=FactoryFixedGazeObservationsCfg)
+    scene: FactoryFoveatedSceneCfg = FactoryFoveatedSceneCfg(num_envs=64)
+    observations: FactoryFixedGazeObservationsCfg = FactoryFixedGazeObservationsCfg()
     num_rerenders_on_reset: int = 1
 
 
@@ -240,29 +226,27 @@ class FactoryFoveatedEnvCfg(FrankaFactoryTrainingEnvCfg):
 class FactoryFoveatedOracleEnvCfg(FrankaFactoryTrainingEnvCfg):
     """Policy-controlled gaze with separate training-only oracle labels."""
 
-    scene: FactoryFoveatedSceneCfg = field(default_factory=partial(FactoryFoveatedSceneCfg, num_envs=64))
-    observations: FactoryFoveatedObservationsCfg = field(default_factory=FactoryFoveatedObservationsCfg)
+    scene: FactoryFoveatedSceneCfg = FactoryFoveatedSceneCfg(num_envs=64)
+    observations: FactoryFoveatedObservationsCfg = FactoryFoveatedObservationsCfg()
     actions: FactoryGazeActionsCfg = FactoryGazeActionsCfg()
     num_rerenders_on_reset: int = 1
 
     def __post_init__(self) -> None:
         super().__post_init__()
-        from ..mdp.gaze import motor_action_l2, motor_action_rate_l2
-
         self.rewards.action_l2.func = motor_action_l2
         self.rewards.action_rate_l2.func = motor_action_rate_l2
 
 
 @configclass
 class FactoryUniformSceneEnvCfg(FrankaFactoryTrainingEnvCfg):
-    scene: FactoryUniformSceneCfg = field(default_factory=partial(FactoryUniformSceneCfg, num_envs=64))
-    observations: FactoryCameraObservationsCfg = field(default_factory=FactoryCameraObservationsCfg)
+    scene: FactoryUniformSceneCfg = FactoryUniformSceneCfg(num_envs=64)
+    observations: FactoryCameraObservationsCfg = FactoryCameraObservationsCfg()
     num_rerenders_on_reset: int = 1
 
 
 @configclass
 class FactoryUniformWristSceneEnvCfg(FactoryUniformSceneEnvCfg):
-    scene: FactoryUniformWristSceneCfg = field(default_factory=partial(FactoryUniformWristSceneCfg, num_envs=64))
+    scene: FactoryUniformWristSceneCfg = FactoryUniformWristSceneCfg(num_envs=64)
 
     def __post_init__(self) -> None:
         super().__post_init__()
@@ -271,7 +255,7 @@ class FactoryUniformWristSceneEnvCfg(FactoryUniformSceneEnvCfg):
 
 @configclass
 class FactoryCameraEnvCfg(PresetCfg):
-    foveated: FactoryFoveatedOracleEnvCfg = field(default_factory=FactoryFoveatedOracleEnvCfg)
-    uniform_scene: FactoryUniformSceneEnvCfg = field(default_factory=FactoryUniformSceneEnvCfg)
-    uniform_wrist_scene: FactoryUniformWristSceneEnvCfg = field(default_factory=FactoryUniformWristSceneEnvCfg)
-    default: FactoryFoveatedOracleEnvCfg = field(default_factory=FactoryFoveatedOracleEnvCfg)
+    foveated = FactoryFoveatedOracleEnvCfg()
+    uniform_scene = FactoryUniformSceneEnvCfg()
+    uniform_wrist_scene = FactoryUniformWristSceneEnvCfg()
+    default = foveated
