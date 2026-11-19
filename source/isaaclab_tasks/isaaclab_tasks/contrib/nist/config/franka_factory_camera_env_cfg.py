@@ -18,7 +18,7 @@ from isaaclab.managers import ObservationTermCfg as ObsTerm
 from isaaclab.managers import SceneEntityCfg
 from isaaclab.managers import TerminationTermCfg as DoneTerm
 from isaaclab.sensors import ContactSensorCfg
-from isaaclab.sim import DistantLightCfg, PreviewSurfaceCfg
+from isaaclab.sim import DistantLightCfg, DomeLightCfg, PreviewSurfaceCfg
 from isaaclab.utils.configclass import configclass
 
 from isaaclab_tasks.utils import PresetCfg, preset
@@ -42,7 +42,7 @@ from ..mdp.gaze import (
     motor_last_action,
 )
 from ..mdp.grasp import GraspFixationContext, update_grasp_fixation
-from ..mdp.lab_panorama import LabPanoramaGroundCfg, WarpLabPanoramaRendererCfg
+from ..mdp.lab_panorama import LAB_PANORAMA, LabPanoramaGroundCfg, WarpLabPanoramaRendererCfg
 from ..mdp.realistic_lighting import RandomizeRealisticLabLights, spawn_realistic_lab_lights
 from ..mdp.terminations import SymmetricVariantProgress
 from ..mdp.vision import GraspGatedDinoTokens, UniformDinoTokens, grasp_gated_gaze_angles
@@ -142,6 +142,13 @@ _MINIMAL_DISTANT_LIGHT = AssetBaseCfg(
 )
 
 
+_MINIMAL_LAB_DOME = AssetBaseCfg(
+    prim_path="/World/AlphaNistLabDome",
+    spawn=DomeLightCfg(intensity=1500.0, texture_file=str(LAB_PANORAMA), texture_format="latlong"),
+    init_state=AssetBaseCfg.InitialStateCfg(rot=tuple(Rotation.from_euler("z", 9.0, degrees=True).as_quat())),
+)
+
+
 @configclass
 class FactoryCameraSceneCfg(FrankaFactoryTrainingSceneCfg):
     depth_eye = None
@@ -157,14 +164,24 @@ def _with_camera_renderer_options(camera, *, lab_minimal=False, color=True):
     ovrtx = OVRTXRendererCfg()
     ovrtx_minimal = OVRTXRendererCfg(minimal_shading="full_mdl")
     if lab_minimal:
+        render_settings = camera.render_settings
         if color:
             warp = WarpLabPanoramaRendererCfg()
             ovrtx_minimal = ovrtx_minimal.replace(
                 class_type="isaaclab_tasks.contrib.nist.mdp.ovrtx_lab_panorama:OVRTXLabPanoramaRenderer",
                 enable_shadows=True,
             )
+            render_settings = preset(
+                default=render_settings,
+                ovrtx_minimal={
+                    **(render_settings or {}),
+                    "omni:rtx:rt:ambientLight:color": ("Color3f", (1.0, 1.0, 1.0)),
+                    "omni:rtx:rt:ambientLight:intensity": ("Float", 0.2),
+                },
+            )
         return camera.replace(
-            renderer_cfg=preset(default=warp, newton_warp=warp, ovrtx=ovrtx_minimal, ovrtx_minimal=ovrtx_minimal)
+            renderer_cfg=preset(default=warp, newton_warp=warp, ovrtx=ovrtx, ovrtx_minimal=ovrtx_minimal),
+            render_settings=render_settings,
         )
     return camera.replace(
         renderer_cfg=preset(
@@ -384,6 +401,10 @@ def _with_measured_lab(cfg, eye, depth_eye=None):
                     physics_material=ground.spawn.physics_material,
                 )
             ),
+        )
+        layout.dome_light = preset(
+            default=layout.dome_light,
+            realistic_lab_minimal=preset(default=None, ovrtx=_MINIMAL_LAB_DOME),
         )
         layout.minimal_distant_light = preset(
             default=layout.minimal_distant_light,

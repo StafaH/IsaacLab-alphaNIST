@@ -159,21 +159,23 @@ uv run --extra alphanist --extra ovrtx --with OpenEXR isaaclab train \
 ### Minimal lab appearance
 
 Add `presets=foveated,realistic_lab_minimal` to use the packaged, floor-matched
-lab panorama with Newton Warp. Add `renderer=ovrtx_minimal` to use the same
-appearance in OVRTX Minimal with full MDL shading. Select `renderer=ovrtx_minimal`
-without the appearance preset for the stock scene in OVRTX Minimal.
+lab panorama. Choose the renderer independently.
 
-Both backends render the scene once and look up the panorama on rays that miss.
-The visible floor comes from the panorama, and the original floor collider
-stays active. The panorama is shared across environments and behaves as a
-distant background. Warp uses its default directional light, and OVRTX Minimal
-uses a fixed distant light pointed in the same direction.
+| Renderer selector | Foreground lighting | Background |
+|---|---|---|
+| `renderer=newton_warp` (default) | Newton's fixed white directional light and hemispheric ambient fill | GPU panorama lookup on rays that miss |
+| `renderer=ovrtx_minimal` | One white distant light at intensity 1000, pointed in Warp's direction, and constant white ambient fill at 0.2 | GPU panorama lookup on rays that miss |
+| `renderer=ovrtx` | The same white distant light for direct shadows, plus one shared textured dome at intensity 1500 for diffuse fill and reflections | The same dome, sampled by native OVRTX path tracing |
 
-The lab preset enables shadows. Set
-`env.scene.eye.renderer_cfg.enable_shadows=false` to disable them. To keep a
+The panorama and lighting stay fixed across environments and resets. The preset
+uses the panorama's floor while keeping the original floor collider. To use a
 separate textured floor that receives shadows, set
-`env.scene.ground.spawn.panorama_floor=false`. The OVRTX recipe uses the
-`ovrtx` extra and OpenEXR for the calibrated lens textures.
+`env.scene.ground.spawn.panorama_floor=false`.
+
+Warp and OVRTX Minimal enable shadows by default in this preset.
+Set `env.scene.eye.renderer_cfg.enable_shadows=false` to disable them.
+OVRTX path tracing computes visibility through native light transport.
+Both OVRTX modes use the `ovrtx` extra and OpenEXR for the calibrated lens textures.
 
 The default bench includes a 60 by 30 inch tabletop with its surface 29 inches above
 the floor. The 36 inch mounting board begins 9.5 inches from the camera-side
