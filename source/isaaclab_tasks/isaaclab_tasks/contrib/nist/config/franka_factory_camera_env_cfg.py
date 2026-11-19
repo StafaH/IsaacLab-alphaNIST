@@ -162,37 +162,36 @@ def _with_camera_renderer_options(camera, *, lab_minimal=False, color=True):
     if isinstance(warp, PresetCfg):
         warp = warp.default
     ovrtx = OVRTXRendererCfg()
-    ovrtx_minimal = OVRTXRendererCfg(minimal_shading="full_mdl")
-    if lab_minimal:
-        render_settings = camera.render_settings
-        if color:
-            warp = WarpLabPanoramaRendererCfg()
-            ovrtx_minimal = ovrtx_minimal.replace(
-                class_type="isaaclab_tasks.contrib.nist.mdp.ovrtx_lab_panorama:OVRTXLabPanoramaRenderer",
-                enable_shadows=True,
-            )
-            render_settings = preset(
-                default=render_settings,
-                ovrtx_minimal={
-                    **(render_settings or {}),
-                    "omni:rtx:rt:ambientLight:color": ("Color3f", (1.0, 1.0, 1.0)),
-                    "omni:rtx:rt:ambientLight:intensity": ("Float", 0.2),
-                },
-            )
-        return camera.replace(
-            renderer_cfg=preset(default=warp, newton_warp=warp, ovrtx=ovrtx, ovrtx_minimal=ovrtx_minimal),
-            render_settings=render_settings,
+    data_types = camera.data_types
+    render_settings = camera.render_settings
+    if color and not isinstance(data_types, PresetCfg):
+        data_types = preset(default=data_types, ovrtx_minimal=["simple_shading_full_mdl"])
+
+    ovrtx_minimal = ovrtx
+    if lab_minimal and color:
+        warp = WarpLabPanoramaRendererCfg()
+        ovrtx_minimal = OVRTXRendererCfg(
+            class_type="isaaclab_tasks.contrib.nist.mdp.ovrtx_lab_panorama:OVRTXLabPanoramaRenderer",
+            enable_shadows=True,
         )
-    return camera.replace(
-        renderer_cfg=preset(
-            default=warp, newton_warp=warp, ovrtx=ovrtx, ovrtx_minimal=ovrtx_minimal, realistic_lab=ovrtx
+        render_settings = preset(
+            default=render_settings,
+            ovrtx_minimal={
+                **render_settings,
+                "omni:rtx:rt:ambientLight:color": ("Color3f", (1.0, 1.0, 1.0)),
+                "omni:rtx:rt:ambientLight:intensity": ("Float", 0.2),
+            },
         )
-    )
+
+    renderers = {"default": warp, "newton_warp": warp, "ovrtx": ovrtx, "ovrtx_minimal": ovrtx_minimal}
+    if not lab_minimal:
+        renderers["realistic_lab"] = ovrtx
+    return camera.replace(renderer_cfg=preset(**renderers), data_types=data_types, render_settings=render_settings)
 
 
 def _with_camera_appearance_options(camera, *, color=True):
     return preset(
-        default=_with_camera_renderer_options(camera),
+        default=_with_camera_renderer_options(camera, color=color),
         realistic_lab_minimal=_with_camera_renderer_options(camera, lab_minimal=True, color=color),
     )
 

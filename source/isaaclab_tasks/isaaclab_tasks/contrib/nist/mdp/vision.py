@@ -13,6 +13,7 @@ from isaaceye.learning.dino import FrozenDino
 
 from isaaclab.envs import ManagerBasedRLEnv
 from isaaclab.managers import ManagerTermBase, ObservationTermCfg
+from isaaclab.utils.images import sensor_key_for_gt_type
 from isaaclab.utils.math import quat_apply_inverse
 
 from .assembly_variants import assembly_variant_context
@@ -128,6 +129,9 @@ class UniformDinoTokens(ManagerTermBase):
         tokens = []
         for camera in self.cameras:
             camera.update(0.0, force_recompute=True)
-            image = camera.data.output["rgb"]
-            tokens.append(self.encoder(image.torch if hasattr(image, "torch") else image))
+            outputs = camera.data.output
+            key = sensor_key_for_gt_type("rgb", frozenset(outputs))
+            image = outputs[key]
+            images = image.torch if hasattr(image, "torch") else image
+            tokens.append(self.encoder(images[..., :3]))
         return torch.cat(tokens, dim=1)

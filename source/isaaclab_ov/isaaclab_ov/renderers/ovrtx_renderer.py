@@ -626,11 +626,7 @@ class OVRTXRenderer(BaseRenderer):
         render_data = OVRTXCameraRenderData(spec, f"RenderCamera_{self.scene.next_camera_id}", camera_paths)
         scope, product_path = render_data.render_scope_name, render_data.render_product_path
         usd = build_render_product_as_string(
-            spec,
-            render_data,
-            device_id=self._warp_device.ordinal,
-            enable_shadows=self.cfg.enable_shadows,
-            minimal_shading=self.cfg.minimal_shading,
+            spec, render_data, device_id=self._warp_device.ordinal, enable_shadows=self.cfg.enable_shadows
         )
         try:
             # Registration mutates the shared scene; finish renders using its existing products first.
