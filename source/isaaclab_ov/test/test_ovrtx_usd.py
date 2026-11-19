@@ -275,6 +275,24 @@ def test_ovrtx_simple_shading_alone_uses_ldr_color(camera_spec, render_data, dat
     )
 
 
+def test_ovrtx_minimal_rgb_keeps_standard_color_and_distance_outputs(camera_spec, render_data):
+    """A policy using RGB can switch render modes while the distance AOV remains available."""
+    camera_spec.cfg.data_types = ["rgb", "distance_to_camera"]
+    usd = build_render_product_as_string(
+        camera_spec, render_data, device_id=0, minimal_shading="full_mdl", enable_shadows=True
+    )
+    stage = Usd.Stage.CreateInMemory()
+    assert stage.GetRootLayer().ImportFromString(usd)
+    product = stage.GetPrimAtPath(render_data.render_product_path)
+    assert product.GetAttribute("omni:rtx:rendermode").Get() == "Minimal"
+    assert product.GetAttribute("omni:rtx:minimal:mode").Get() == 3
+    assert product.GetAttribute("omni:rtx:minimal:castShadows").Get() is True
+    assert {prim.GetAttribute("sourceName").Get() for prim in stage.Traverse() if prim.IsA(UsdRender.Var)} == {
+        "LdrColor",
+        "DistanceToCameraSD",
+    }
+
+
 def test_ovrtx_duplicate_simple_shading_data_types_collapse():
     """Repeated identical simple-shading requests share one LdrColor render var."""
     assert get_render_var_configs(

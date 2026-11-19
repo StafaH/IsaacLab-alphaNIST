@@ -146,6 +146,7 @@ def build_render_product_as_string(
     *,
     device_id: int,
     enable_shadows: bool = False,
+    minimal_shading: str | None = None,
 ) -> str:
     """Build a complete render product USD layer as a string.
 
@@ -160,8 +161,8 @@ def build_render_product_as_string(
         render_data: Camera's render scope and product identity.
         device_id: CUDA device index the render product is pinned to, so its render var buffers are
             allocated on the same device as the Warp kernels that read them.
-        enable_shadows: Whether lights cast shadows. Defaults to False. Only honored for the
-            ``simple_shading_*`` data types, which are the ones that select RTX Minimal mode.
+        enable_shadows: Whether lights cast shadows in RTX Minimal mode.
+        minimal_shading: Optional Minimal shading mode for ordinary RGB and depth outputs.
 
     Returns:
         Render product USD layer, including the USDA header and default prim metadata.
@@ -174,6 +175,14 @@ def build_render_product_as_string(
     minimal_mode = next(
         (_RTX_MINIMAL_MODES[data_type] for data_type in data_types if data_type in _RTX_MINIMAL_MODES), None
     )
+
+    if minimal_shading is not None:
+        configured_mode = _RTX_MINIMAL_MODES.get(f"simple_shading_{minimal_shading}")
+        if configured_mode is None:
+            raise ValueError(f"Unknown OVRTX Minimal shading mode: {minimal_shading!r}.")
+        if minimal_mode is not None and configured_mode != minimal_mode:
+            raise ValueError("OVRTX Minimal shading must match the camera's simple-shading output.")
+        minimal_mode = configured_mode
 
     background_color = spec.cfg.background_color
     if background_color is None:
