@@ -147,7 +147,7 @@ _ASSET_PAIRS = (
     ),
     ("usba", assets.USBA_SOCKET_CFG, assets.USBA_PLUG_CFG, NIST_BOARD_CFG.usba_socket),
     ("waterproof", assets.WATERPROOF_SOCKET_CFG, assets.WATERPROOF_PLUG_CFG, NIST_BOARD_CFG.waterproof_socket),
-    ("bnc", assets.BNC_SOCKET_CFG, assets.BNC_PLUG_CFG, NIST_BOARD_CFG.bnc_socket),
+    ("bnc", assets.BNC_SOCKET_CFG, assets.BNC_PLUG_CFG, NIST_BOARD_CFG.bnc_socket, keypoints.BNC_PLUG.symmetry),
     ("dsub", assets.DSUB_SOCKET_CFG, assets.DSUB_PLUG_CFG, NIST_BOARD_CFG.dsub_socket),
     ("rj45", assets.RJ45_SOCKET_CFG, assets.RJ45_PLUG_CFG, NIST_BOARD_CFG.rj45_socket),
 )

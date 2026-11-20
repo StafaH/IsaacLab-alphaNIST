@@ -543,6 +543,7 @@ class BNCPlugKeyPointsCfg:
     grasp_point: Offset = Offset(pos=(0.0, 0.0, 0.0197))
     grasp_diameter: float = 0.0143
     screw_ratio: float = 0.0066
+    symmetry: SymmetryOffsets = SymmetryOffsets(origin=insertion_tip, axis_angles=(_HALF_TURNS,))
 
 
 @configclass

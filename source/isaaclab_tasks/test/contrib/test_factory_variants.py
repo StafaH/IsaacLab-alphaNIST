@@ -165,19 +165,26 @@ def test_symmetric_insertion_uses_equivalent_keypoints_and_shared_success() -> N
             torch.testing.assert_close(progress.z_distance[:4], torch.full((4,), gap), atol=1e-7, rtol=0.0)
             torch.testing.assert_close(progress.xy_distance[:4], torch.full((4,), lateral), atol=1e-7, rtol=0.0)
 
-    # The 4 mm square peg allows quarter turns. An 8 mm rectangular peg requires half turns.
-    for yaw, expected in ((np.pi / 2, [True, False]), (np.pi, [True, True])):
-        local_pos = torch.tensor([tuple(-x for x in variant.held_align.pos) for variant in ASSEMBLY_VARIANTS])
-        local_quat = math_utils.quat_from_euler_xyz(torch.zeros(count), torch.zeros(count), torch.full((count,), yaw))
-        position, rotation = math_utils.combine_frame_transforms(fixed_pos, fixed_quat, local_pos, local_quat)
+    # The square peg allows quarter turns. The rectangular peg and BNC allow half turns.
+    assembled_pos, assembled_quat = context.apply("assembled", fixed)
+    offsets = torch.tensor([variant.held_align.pos for variant in ASSEMBLY_VARIANTS])
+    ids = [ASSEMBLY_VARIANT_NAMES.index(name) for name in ("peg_insert_4mm", "peg_insert_8mm", "bnc")]
+    for roll, yaw, expected in (
+        (0.0, np.pi / 2, [True, False, False]),
+        (0.0, np.pi, [True, True, True]),
+        (np.pi, 0.0, [False]),
+    ):
+        local_quat = math_utils.quat_from_euler_xyz(
+            torch.full((count,), roll), torch.zeros(count), torch.full((count,), yaw)
+        )
+        local_pos = -math_utils.quat_apply(local_quat, offsets)
+        position, rotation = math_utils.combine_frame_transforms(assembled_pos, assembled_quat, local_pos, local_quat)
         held_pos.copy_(position)
         held_quat.copy_(rotation)
         progress(env, **cfg.params)
-        peg_ids = [ASSEMBLY_VARIANT_NAMES.index(f"peg_insert_{size}mm") for size in (4, 8)]
-        assert progress.is_success[peg_ids].tolist() == expected
+        assert progress.is_success[ids[-len(expected) :]].tolist() == expected
 
     gear_id = ASSEMBLY_VARIANT_NAMES.index("gear_mesh_small")
-    assembled_pos, assembled_quat = context.apply("assembled", fixed)
     gear_offset = torch.tensor(ASSEMBLY_VARIANTS[gear_id].held_align.pos).view(1, 3)
     for roll, expected in ((0.0, True), (np.pi, False)):
         local_quat = math_utils.quat_from_euler_xyz(torch.tensor([roll]), torch.zeros(1), torch.tensor([0.73]))

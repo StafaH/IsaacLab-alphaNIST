@@ -300,7 +300,8 @@ each allowed rotation about the part's symmetry center to both the keypoint
 position and orientation. Rods and nuts allow free axial yaw and either end
 or face. The 4 mm square peg allows quarter turns, while the rectangular
 8, 12, and 16 mm pegs allow half turns. The gear insertion keypoint allows
-rotation around its shaft axis and keeps the authored face down. Equivalent
+rotation around its shaft axis and keeps the authored face down. BNC allows
+a half turn around the insertion axis with the same end facing the socket. Equivalent
 grasp keypoints for nuts, rods, and pegs are declared with the same asset
 symmetry.
 
