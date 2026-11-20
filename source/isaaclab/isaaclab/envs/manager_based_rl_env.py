@@ -371,6 +371,12 @@ class ManagerBasedRLEnv(ManagerBasedEnv, gym.Env):
                 for term_name, term_dim, term_cfg in zip(group_term_names, group_dim, group_term_cfgs):
                     low = -np.inf if term_cfg.clip is None else term_cfg.clip[0]
                     high = np.inf if term_cfg.clip is None else term_cfg.clip[1]
+                    if isinstance(low, torch.Tensor):
+                        low, high = (bound.detach().cpu().numpy() for bound in (low, high))
+                        if term_cfg.history_length > 0 and term_cfg.flatten_history_dim:
+                            low, high = (np.tile(bound.reshape(-1), term_cfg.history_length) for bound in (low, high))
+                        else:
+                            low, high = (np.broadcast_to(bound, term_dim).copy() for bound in (low, high))
                     term_dict[term_name] = gym.spaces.Box(low=low, high=high, shape=term_dim)
                 self.single_observation_space[group_name] = gym.spaces.Dict(term_dict)
         # action space (unbounded since we don't impose any limits)

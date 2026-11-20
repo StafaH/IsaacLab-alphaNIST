@@ -690,7 +690,7 @@ class ObservationManager(ManagerBase):
                             ) from error
                         if torch.isnan(bounds).any() or (bounds[0] > bounds[1]).any():
                             raise ValueError(f"Invalid clip bounds for observation '{group_name}/{term_name}'.")
-                        term_cfg.clip = bounds.unbind(0)
+                        term_cfg.clip = tuple(bound.expand(obs_dims[1:]) for bound in bounds.unbind(0))
 
                 # if scale is set, check if single float or tuple
                 if term_cfg.scale is not None:
