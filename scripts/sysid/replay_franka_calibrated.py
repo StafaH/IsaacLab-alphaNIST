@@ -16,8 +16,8 @@ import warp as wp
 
 from pxr import Usd, UsdGeom, UsdPhysics
 
-from isaaclab.actuators.actuator_base import resolve_joint_parameter
 from isaaclab.assets import ArticulationCfg
+from isaaclab.utils.string import resolve_matching_names_values
 
 from isaaclab_tasks.contrib.nist.robots.franka_libfranka_actuator import franka_libfranka_torque
 from isaaclab_tasks.contrib.nist.robots.franka_nominal_cfg import (
@@ -151,28 +151,31 @@ class Replay:
 
     def __init__(self, signals: np.ndarray, cfg: ArticulationCfg, asset_dir: Path, taskboard: Path):
         arm = cfg.actuators["panda_arm"]
-        torque_bias, viscous, coulomb, armature, stiffness, damping = [
-            resolve_joint_parameter(value, None, list(FRANKA_ARM_JOINT_NAMES), 1, "cpu")[0].numpy()
-            for value in (
-                arm.torque_bias,
-                arm.viscous_friction,
-                arm.coulomb_friction,
-                arm.armature,
-                arm.stiffness,
-                arm.damping,
-            )
-        ]
+        # Keep model-builder inertia in float64, as in the original replay.
+        # Only the Warp controller buffers below are converted to float32.
+        parameters = np.zeros((6, len(FRANKA_ARM_JOINT_NAMES)), dtype=np.float64)
+        for row, value in zip(
+            parameters,
+            (arm.torque_bias, arm.viscous_friction, arm.coulomb_friction, arm.armature, arm.stiffness, arm.damping),
+            strict=True,
+        ):
+            if isinstance(value, dict):
+                indices, _, values = resolve_matching_names_values(value, list(FRANKA_ARM_JOINT_NAMES))
+                row[indices] = values
+            else:
+                row.fill(value)
+        torque_bias, viscous, coulomb, armature, stiffness, damping = parameters
         coefficients = np.stack((torque_bias, viscous, coulomb, armature), axis=-1)
         self.blocks = (len(signals) - 2) // BLOCK + 1
         steps = self.blocks * BLOCK
         data = np.pad(signals, ((0, steps + 1 - len(signals)), (0, 0)), mode="edge")
         self.signal = wp.array(data, dtype=float, device=DEV)
         self.traces = wp.zeros((steps, 22), dtype=float, device=DEV)
-        self.param = wp.array(coefficients, dtype=float, device=DEV)
+        self.param = wp.array(coefficients.astype(np.float32), dtype=float, device=DEV)
         self.step = wp.zeros(1, dtype=int, device=DEV)
         self.gravity = wp.zeros((1, 9), dtype=float, device=DEV)
-        self.k = wp.array(stiffness, device=DEV)
-        self.d = wp.array(damping, device=DEV)
+        self.k = wp.array(stiffness.astype(np.float32), device=DEV)
+        self.d = wp.array(damping.astype(np.float32), device=DEV)
         self.state = wp.zeros((1, 14), dtype=float, device=DEV)
         self.initial_state = data[None, 0, 21:35].copy()
         builds = []
