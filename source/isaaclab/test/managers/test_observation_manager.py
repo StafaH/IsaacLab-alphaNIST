@@ -275,11 +275,6 @@ def test_compute(setup_env):
     pos_scale_tuple = (2.0, 3.0, 1.0)
     env.data.pos_w[:2] = torch.tensor([[-1.0, 0.4, 2.0], [0.1, 1.0, -2.0]])
     original_pos = torch.clone(env.data.pos_w)
-    clip_resolutions = []
-
-    def resolve_bounds(env):
-        clip_resolutions.append(env)
-        return (0.0, 0.25, -torch.inf), (0.2, 0.5, torch.inf)
 
     @configclass
     class MyObservationManagerCfg:
@@ -293,7 +288,9 @@ def test_compute(setup_env):
             term_2 = ObservationTermCfg(func=grilled_chicken_with_curry, scale=0.0, params={"hot": False})
             term_3 = ObservationTermCfg(func=pos_w_data, clip=(0.0, 0.5), scale=pos_scale_tuple)
             term_4 = ObservationTermCfg(func=lin_vel_w_data, scale=1.5)
-            term_5 = ObservationTermCfg(func=pos_w_data, clip=resolve_bounds, scale=pos_scale_tuple)
+            term_5 = ObservationTermCfg(
+                func=pos_w_data, clip=((0.0, 0.25, -torch.inf), (0.2, 0.5, torch.inf)), scale=pos_scale_tuple
+            )
 
         @configclass
         class CriticCfg(ObservationGroupCfg):
@@ -345,8 +342,6 @@ def test_compute(setup_env):
 
     torch.testing.assert_close(obs_policy[:2, 11:14], torch.tensor([[0.0, 1.2, 2.0], [0.2, 1.5, -2.0]]))
     torch.testing.assert_close(obs_image[0, 0, 0, 1:], torch.tensor([0.025, 0.05, 0.05]))
-    obs_man.compute()
-    assert len(clip_resolutions) == 1 and clip_resolutions[0] is env
 
 
 def destination_position(env, bias: float = 0.0, *, out: torch.Tensor | None = None):

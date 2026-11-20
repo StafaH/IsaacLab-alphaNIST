@@ -16,7 +16,7 @@ import torch
 from prettytable import PrettyTable
 
 from ..envs.utils.io_descriptors import _warn_io_descriptors_deprecated
-from ..utils import instantiate, noise, string_to_callable, tensor_processors, to_dict
+from ..utils import instantiate, noise, tensor_processors, to_dict
 from ..utils.buffers import CircularBuffer, DelayBuffer
 from .manager_base import ManagerBase, ManagerTermBase
 from .manager_term_cfg import ObservationGroupCfg, ObservationTermCfg
@@ -674,11 +674,6 @@ class ObservationManager(ManagerBase):
                 # call function the first time to fill up dimensions
                 obs_dims = self._prepare_term_output(group_name, term_name, term_cfg)
 
-                # Resolve environment-dependent bounds once; clipping in compute only reads cached limits.
-                if isinstance(term_cfg.clip, str):
-                    term_cfg.clip = string_to_callable(term_cfg.clip)
-                if callable(term_cfg.clip):
-                    term_cfg.clip = term_cfg.clip(self._env)
                 if term_cfg.clip is not None:
                     if len(term_cfg.clip) != 2:
                         raise ValueError(f"Clipping '{group_name}/{term_name}' requires two bounds.")

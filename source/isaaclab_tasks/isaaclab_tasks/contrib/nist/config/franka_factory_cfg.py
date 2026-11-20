@@ -43,12 +43,33 @@ RobotArticulationCfg.default = preset(
 )
 
 
+FRANKA_ARM_SCALES = {
+    "panda_joint1": 0.02,
+    "panda_joint2": 0.02,
+    "panda_joint3": 0.02,
+    "panda_joint4": 0.02,
+    "panda_joint5": 0.02,
+    "panda_joint6": 0.02,
+    "panda_joint7": 0.2,
+}
+FRANKA_ARM_LIMITS = {
+    "panda_joint1": (-0.14, 0.14),
+    "panda_joint2": (-0.14, 0.14),
+    "panda_joint3": (-0.13, 0.13),
+    "panda_joint4": (-0.11, 0.11),
+    "panda_joint5": (-0.21, 0.21),
+    "panda_joint6": (-0.33, 0.33),
+    "panda_joint7": (-0.63, 0.63),
+}
+
+
 @configclass
 class FrankaActionsCfg:
     arm_action = mdp.RelativeJointPositionActionCfg(
         asset_name="robot",
-        joint_names=["panda_joint.*"],
-        scale={"(?!panda_joint7).*": 0.02, "panda_joint7": 0.2},
+        joint_names=list(FRANKA_ARM_SCALES),
+        preserve_order=True,
+        scale=FRANKA_ARM_SCALES,
         use_zero_offset=True,
     )
 
@@ -67,15 +88,7 @@ class RobotActionsCfg(PresetCfg):
     default = FrankaActionsCfg()
     rate_limited_gripper = default.replace(
         arm_action=default.arm_action.replace(
-            clip={
-                "panda_joint1": (-0.14, 0.14),
-                "panda_joint2": (-0.14, 0.14),
-                "panda_joint3": (-0.13, 0.13),
-                "panda_joint4": (-0.11, 0.11),
-                "panda_joint5": (-0.21, 0.21),
-                "panda_joint6": (-0.33, 0.33),
-                "panda_joint7": (-0.63, 0.63),
-            },
+            clip=FRANKA_ARM_LIMITS,
         ),
         gripper_action=mdp.RateLimitedBinaryJointPositionActionCfg(
             asset_name="robot",

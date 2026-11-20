@@ -281,12 +281,10 @@ The standard environment and action manager retain **requested actions** in
 their action buffers and action costs. The controller-aware recipe's five-frame
 `prev_action` observation instead contains **capped arm commands in policy units**
 and the original gripper request. This also applies to the heteroscedastic task,
-which inherits those observations. The observation uses the configured arm scales
-and physical bounds; changing either does not require separate observation limits.
-The term retains the standard `last_action` observation and five-frame history.
-Its `clip` resolver derives per-joint bounds once when the observation manager
-initializes; the training loop only clamps against cached device tensors.
-It expects zero-offset relative arm actions with finite, nonzero scales.
+which inherits those observations. The observation config divides the preset's
+physical limits by its arm scales to build the policy-unit bounds. Both use the
+same constants. If you override the arm scale or limits at launch, set
+`env.observations.policy.prev_action.clip` to the matching bounds as well.
 The accepted gripper command and cooldown remain separate controller observations.
 Other Factory recipes retain their existing requested-action observations.
 

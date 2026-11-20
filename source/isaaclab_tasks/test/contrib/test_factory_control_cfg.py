@@ -85,31 +85,9 @@ def test_controller_aware_recipe_keeps_physics_and_default_gaussian_policy() -> 
     assert runner.to_dict() == base_runner.to_dict()
 
 
-@pytest.mark.parametrize(
-    ("overrides", "first_arm", "second_arm"),
-    [
-        ({}, [7, -7, 6.5, -5.5, 10.5, -16.5, 3.15], [7, -7, 6.5, -5.5, 10.5, -16.5, 3.15]),
-        (
-            {"scale": {"panda_joint[1-6]": 0.01, "panda_joint7": -0.1}},
-            [10, -10, 10, -10, 20, -20, 6.3],
-            [14, -14, 13, -11, 21, -33, 6.3],
-        ),
-        ({"scale": 0.01}, [10, -10, 10, -10, 20, -20, 10], [14, -14, 13, -11, 21, -33, 20]),
-        (
-            {"clip": {"panda_joint1": (-0.06, 0.1)}},
-            [5, -10, 10, -10, 20, -20, 10],
-            [5, -20, 20, -20, 40, -40, 20],
-        ),
-        ({"clip": None}, [10, -10, 10, -10, 20, -20, 10], [20, -20, 20, -20, 40, -40, 20]),
-    ],
-    ids=["default", "per-joint-scale-override", "scalar-scale-override", "clip-override", "unclipped"],
-)
-def test_command_observation_caps_arm_history_without_changing_requests(
-    overrides: dict, first_arm: list[float], second_arm: list[float]
-) -> None:
+def test_command_observation_caps_arm_history_without_changing_requests() -> None:
     """The real managers retain requests/costs while observing capped commands and resetting one history."""
     cfg, _ = resolve_task_config("IsaacContrib-Factory-ControllerAware-Franka", None, overrides=[])
-    cfg.actions.arm_action = cfg.actions.arm_action.replace(**overrides)
     joint_names = [f"panda_joint{i}" for i in range(1, 8)] + ["panda_finger_joint1", "panda_finger_joint2"]
 
     def find_joints(names, *, as_proxy, preserve_order=False):
@@ -137,7 +115,8 @@ def test_command_observation_caps_arm_history_without_changing_requests(
     original = requests.clone()
     env.action_manager.process_action(requests)
     first = observations.compute(update_history=True)["policy"].reshape(2, 5, 8)
-    expected_first = torch.tensor(first_arm + [3], dtype=torch.float32)
+    expected_arm = [7, -7, 6.5, -5.5, 10.5, -16.5, 3.15]
+    expected_first = torch.tensor(expected_arm + [3], dtype=torch.float32)
     torch.testing.assert_close(first[0], expected_first.expand(5, -1))
     torch.testing.assert_close(first[1], torch.full((5, 8), 0.5))
     torch.testing.assert_close(requests, original)
@@ -150,7 +129,7 @@ def test_command_observation_caps_arm_history_without_changing_requests(
     env.action_manager.process_action(requests)
     second = observations.compute(update_history=True)["policy"].reshape(2, 5, 8)
     torch.testing.assert_close(second[0, :-1], expected_first.expand(4, -1))
-    torch.testing.assert_close(second[0, -1], torch.tensor(second_arm + [-3], dtype=torch.float32))
+    torch.testing.assert_close(second[0, -1], torch.tensor(expected_arm + [-3], dtype=torch.float32))
     torch.testing.assert_close(env.action_manager.action, requests)
     torch.testing.assert_close(env.action_manager.prev_action, original)
     torch.testing.assert_close(factory_arm_action_l2(env), torch.tensor([5000, 1.75]))
