@@ -131,8 +131,10 @@ class FactoryVariantEventCfg:
     )
     variant_properties = EventTerm(
         func=mdp.randomize_variant_asset_properties,
-        mode="startup",
+        mode="reset",
         params={
+            "fixed_asset_cfg": SceneEntityCfg("fixed_asset"),
+            "held_asset_cfg": SceneEntityCfg("held_asset"),
             "held_friction": ((0.15, 1.0), "uniform"),
             "fixed_friction": ((0.15, 1.0), "uniform"),
             "damping_ratio": ((0.5, 1.0), "uniform"),
