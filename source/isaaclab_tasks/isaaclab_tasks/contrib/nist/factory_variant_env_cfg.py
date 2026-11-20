@@ -100,6 +100,16 @@ class FactoryVariantEventCfg:
     # Native selection restores member materials; randomize the selected rows afterwards.
     held_asset_material = HELD_ASSET_MATERIAL_EVENT.replace(mode="reset")
     fixed_asset_material = FIXED_ASSET_MATERIAL_EVENT.replace(mode="reset")
+    # The hole variants are the acrylic plate's own holes.
+    hole_material = EventTerm(
+        func=mdp.randomize_variant_friction,
+        mode="reset",
+        params={
+            "asset_cfg": SceneEntityCfg("fixed_asset"),
+            "variants": tuple(n for n in ASSEMBLY_VARIANT_NAMES if n.startswith(("rod_insert", "peg_insert"))),
+            "friction_range": (0.35, 0.5),
+        },
+    )
     # PLA fingertips, acrylic board.
     finger_material = EventTerm(
         func=mdp.randomize_rigid_body_material,  # type: ignore
@@ -144,11 +154,16 @@ class FactoryVariantEventCfg:
         mode="reset",
         params={"asset_cfg": SceneEntityCfg("fixed_asset"), "damping_ratio_range": (0.5, 1.0)},
     )
-    # Runs after variant selection, which restores the nominal mass.
+    # Run after variant selection, which restores the nominal mass and center of mass.
     held_asset_mass = EventTerm(
         func=mdp.scale_variant_held_asset_mass,
         mode="reset",
         params={"asset_cfg": SceneEntityCfg("held_asset"), "scale_range": (0.25, 4.0)},
+    )
+    held_asset_com = EventTerm(
+        func=mdp.offset_variant_held_asset_com,
+        mode="reset",
+        params={"asset_cfg": SceneEntityCfg("held_asset"), "offset_range": (-0.002, 0.002)},
     )
 
 
