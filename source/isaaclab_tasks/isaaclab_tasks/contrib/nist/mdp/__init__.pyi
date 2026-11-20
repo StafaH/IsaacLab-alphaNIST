@@ -25,6 +25,7 @@ __all__ = [
     "assembly_variant_context",
     "select_assembly_variant",
     "assembly_variant_one_hot",
+    "apply_variant_asset_properties",
     "randomize_variant_asset_properties",
     "reset_variant_fixed_asset_uniform",
     "reset_variant_board_under_fixed_asset",
@@ -95,6 +96,7 @@ from .terminations import (
     variant_progress_context,
 )
 from .variant_events import (
+    apply_variant_asset_properties,
     grasp_variant_held_asset,
     randomize_variant_asset_properties,
     reset_variant_board_under_fixed_asset,
