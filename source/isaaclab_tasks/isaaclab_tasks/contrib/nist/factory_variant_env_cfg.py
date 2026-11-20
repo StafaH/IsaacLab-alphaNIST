@@ -15,8 +15,6 @@ from isaaclab.utils import configclass
 from . import mdp
 from .assembly_variants import ASSEMBLY_VARIANT_NAMES
 from .factory_env_cfg import (
-    FIXED_ASSET_MATERIAL_EVENT,
-    HELD_ASSET_MATERIAL_EVENT,
     JOINT_CONTROL_DIAGNOSTICS_EVENT,
     NEWTON_SOLVER_RESET_REWARD,
     NEWTON_SOLVER_RESET_TERMINATION,
@@ -97,23 +95,10 @@ class FactoryVariantEventCfg:
     robot_material = ROBOT_MATERIAL_EVENT
     reset_strategies = VARIANT_ACCUMULATOR_RESET
     joint_control_stats = JOINT_CONTROL_DIAGNOSTICS_EVENT
-    # Native selection restores member materials; randomize the selected rows afterwards.
-    held_asset_material = HELD_ASSET_MATERIAL_EVENT.replace(mode="reset")
-    fixed_asset_material = FIXED_ASSET_MATERIAL_EVENT.replace(mode="reset")
-    # The hole variants are the acrylic plate's own holes.
-    hole_material = EventTerm(
-        func=mdp.randomize_variant_friction,
-        mode="reset",
-        params={
-            "asset_cfg": SceneEntityCfg("fixed_asset"),
-            "variants": tuple(n for n in ASSEMBLY_VARIANT_NAMES if n.startswith(("rod_insert", "peg_insert"))),
-            "friction_range": (0.35, 0.5),
-        },
-    )
     # PLA fingertips, acrylic board.
     finger_material = EventTerm(
         func=mdp.randomize_rigid_body_material,  # type: ignore
-        mode="reset",
+        mode="startup",
         params={
             "static_friction_range": (0.3, 0.5),
             "dynamic_friction_range": (0.3, 0.5),
@@ -124,7 +109,7 @@ class FactoryVariantEventCfg:
     )
     board_material = EventTerm(
         func=mdp.randomize_rigid_body_material,  # type: ignore
-        mode="reset",
+        mode="startup",
         params={
             "static_friction_range": (0.35, 0.5),
             "dynamic_friction_range": (0.35, 0.5),
@@ -135,7 +120,7 @@ class FactoryVariantEventCfg:
     )
     table_material = EventTerm(
         func=mdp.randomize_rigid_body_material,  # type: ignore
-        mode="reset",
+        mode="startup",
         params={
             "static_friction_range": (0.3, 0.6),
             "dynamic_friction_range": (0.3, 0.6),
@@ -144,26 +129,28 @@ class FactoryVariantEventCfg:
             "asset_cfg": SceneEntityCfg("table"),
         },
     )
-    held_asset_damping = EventTerm(
-        func=mdp.randomize_contact_damping_ratio,
-        mode="reset",
-        params={"asset_cfg": SceneEntityCfg("held_asset"), "damping_ratio_range": (0.5, 1.0)},
+    held_asset_properties = EventTerm(
+        func=mdp.randomize_variant_asset_properties,
+        mode="startup",
+        params={
+            "asset_cfg": SceneEntityCfg("held_asset"),
+            "friction_range": (0.15, 1.0),
+            "damping_ratio_range": (0.5, 1.0),
+            "mass_scale_range": (0.25, 4.0),
+            "com_offset_range": (-0.002, 0.002),
+        },
     )
-    fixed_asset_damping = EventTerm(
-        func=mdp.randomize_contact_damping_ratio,
-        mode="reset",
-        params={"asset_cfg": SceneEntityCfg("fixed_asset"), "damping_ratio_range": (0.5, 1.0)},
-    )
-    # Run after variant selection, which restores the nominal mass and center of mass.
-    held_asset_mass = EventTerm(
-        func=mdp.scale_variant_held_asset_mass,
-        mode="reset",
-        params={"asset_cfg": SceneEntityCfg("held_asset"), "scale_range": (0.25, 4.0)},
-    )
-    held_asset_com = EventTerm(
-        func=mdp.offset_variant_held_asset_com,
-        mode="reset",
-        params={"asset_cfg": SceneEntityCfg("held_asset"), "offset_range": (-0.002, 0.002)},
+    fixed_asset_properties = EventTerm(
+        func=mdp.randomize_variant_asset_properties,
+        mode="startup",
+        params={
+            "asset_cfg": SceneEntityCfg("fixed_asset"),
+            "friction_range": (0.15, 1.0),
+            "damping_ratio_range": (0.5, 1.0),
+            # The holes are part of the acrylic plate.
+            "acrylic_variants": tuple(n for n in ASSEMBLY_VARIANT_NAMES if n.startswith(("rod_insert", "peg_insert"))),
+            "acrylic_friction_range": (0.35, 0.5),
+        },
     )
 
 
