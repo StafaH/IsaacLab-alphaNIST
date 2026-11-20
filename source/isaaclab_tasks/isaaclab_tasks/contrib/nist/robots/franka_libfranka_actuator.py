@@ -10,9 +10,10 @@ passive losses, PD gains, and persistent filtered/sent torque state. Call once p
 physics step. This kernel is used by the sysid replay driver.
 """
 
-from dataclasses import dataclass
-
 import warp as wp
+
+from isaaclab.actuators import ActuatorBaseCfg
+from isaaclab.utils import configclass
 
 
 @wp.kernel
@@ -68,14 +69,24 @@ def franka_libfranka_torque(
         joint_forces[index] = filtered + gravity - loss
 
 
-@dataclass(frozen=True)
-class FrankaLibfrankaModelCfg:
-    """Hardware, controller and identified parameters for a Franka replay model."""
+@configclass
+class FrankaLibfrankaActuatorCfg(ActuatorBaseCfg):
+    """Libfranka parameters in the standard articulation actuator schema.
 
-    wrist_asset_filename: str
-    arm_parameters: tuple[tuple[float, float, float, float], ...]
-    stiffness: tuple[float, ...]
-    damping: tuple[float, ...]
-    gripper_delay_s: float = 0.0
-    gripper_speed_ratio: float = 1.0
-    torque_kernel: wp.Kernel = franka_libfranka_torque
+    Replay consumes these values directly. ``class_type`` stays unset until the
+    training actuator supports the Desk-model compensation and 1 kHz torque state;
+    using an ordinary PD actuator here would silently change the control law.
+    The replay applies viscous and smoothed Coulomb losses explicitly, once.
+    """
+
+    torque_bias: dict[str, float] | float = 0.0
+    """Constant passive torque loss [N m], subtracted from the compensated effort."""
+
+    coulomb_friction: dict[str, float] | float = 0.0
+    """Smoothed Coulomb torque [N m], using tanh(joint velocity / 0.015)."""
+
+    command_delay_s: float = 0.0
+    """Delay before a gripper width ramp starts [s]."""
+
+    command_speed_ratio: float = 1.0
+    """Multiplier of the recorded gripper command speed."""

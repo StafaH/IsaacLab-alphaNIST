@@ -16,13 +16,16 @@ import warp as wp
 
 from pxr import Usd, UsdGeom, UsdPhysics
 
-from isaaclab_tasks.contrib.nist.robots.franka_libfranka_actuator import FrankaLibfrankaModelCfg
+from isaaclab.actuators.actuator_base import resolve_joint_parameter
+from isaaclab.assets import ArticulationCfg
+
+from isaaclab_tasks.contrib.nist.robots.franka_libfranka_actuator import franka_libfranka_torque
 from isaaclab_tasks.contrib.nist.robots.franka_nominal_cfg import (
     FRANKA_ARM_JOINT_NAMES,
-    FRANKA_NOMINAL_REPLAY_CFG,
+    FRANKA_PANDA_LIBFRANKA_CFG,
 )
 from isaaclab_tasks.contrib.nist.robots.franka_s002_calibrated_cfg import (
-    FRANKA_S002_CALIBRATED_CFG,
+    FRANKA_PANDA_CALIBRATED_CFG,
     FRANKA_S002_SESSION,
 )
 
@@ -109,8 +112,8 @@ def add_workcell(builder: nt.ModelBuilder, taskboard: Path):
     builder.add_ground_plane(height=-0.7493)
 
 
-def build_arm(asset_dir: Path, wrist: bool, taskboard: Path | None, cfg: FrankaLibfrankaModelCfg):
-    filename = cfg.wrist_asset_filename if wrist else "franka_panda_alphanist.usda"
+def build_arm(asset_dir: Path, wrist: bool, taskboard: Path | None, cfg: ArticulationCfg):
+    filename = Path(cfg.spawn.usd_path).name if wrist else "franka_panda_alphanist.usda"
     stage = Usd.Stage.Open(str(asset_dir / filename))
     stage.SetEditTarget(stage.GetSessionLayer())
     UsdGeom.SetStageUpAxis(stage, UsdGeom.Tokens.z)
@@ -146,19 +149,30 @@ def build_arm(asset_dir: Path, wrist: bool, taskboard: Path | None, cfg: FrankaL
 class Replay:
     """Advance the wrist-equipped plant with a separate Desk hand feedforward model."""
 
-    def __init__(self, signals: np.ndarray, cfg: FrankaLibfrankaModelCfg, asset_dir: Path, taskboard: Path):
-        self.cfg = cfg
-        coefficients = np.asarray(cfg.arm_parameters, dtype=np.float32)
+    def __init__(self, signals: np.ndarray, cfg: ArticulationCfg, asset_dir: Path, taskboard: Path):
+        arm = cfg.actuators["panda_arm"]
+        torque_bias, viscous, coulomb, armature, stiffness, damping = [
+            resolve_joint_parameter(value, None, list(FRANKA_ARM_JOINT_NAMES), 1, "cpu")[0].numpy()
+            for value in (
+                arm.torque_bias,
+                arm.viscous_friction,
+                arm.coulomb_friction,
+                arm.armature,
+                arm.stiffness,
+                arm.damping,
+            )
+        ]
+        coefficients = np.stack((torque_bias, viscous, coulomb, armature), axis=-1)
         self.blocks = (len(signals) - 2) // BLOCK + 1
         steps = self.blocks * BLOCK
         data = np.pad(signals, ((0, steps + 1 - len(signals)), (0, 0)), mode="edge")
         self.signal = wp.array(data, dtype=float, device=DEV)
         self.traces = wp.zeros((steps, 22), dtype=float, device=DEV)
-        self.param = wp.array(coefficients.astype(np.float32), dtype=float, device=DEV)
+        self.param = wp.array(coefficients, dtype=float, device=DEV)
         self.step = wp.zeros(1, dtype=int, device=DEV)
         self.gravity = wp.zeros((1, 9), dtype=float, device=DEV)
-        self.k = wp.array(np.asarray(cfg.stiffness, dtype=np.float32), device=DEV)
-        self.d = wp.array(np.asarray(cfg.damping, dtype=np.float32), device=DEV)
+        self.k = wp.array(stiffness, device=DEV)
+        self.d = wp.array(damping, device=DEV)
         self.state = wp.zeros((1, 14), dtype=float, device=DEV)
         self.initial_state = data[None, 0, 21:35].copy()
         builds = []
@@ -219,7 +233,7 @@ class Replay:
             smooth.com_vel(cm, cd)
             smooth.rne(cm, cd)
             wp.launch(
-                self.cfg.torque_kernel,
+                franka_libfranka_torque,
                 dim,
                 inputs=[
                     a.joint_q,
@@ -323,14 +337,15 @@ def main():
     parser.add_argument("--output", required=True, type=Path, help="Output NPZ file")
     parser.add_argument("--model", choices=("nominal", "calibrated"), default="nominal")
     args = parser.parse_args()
-    model_cfg = FRANKA_S002_CALIBRATED_CFG if args.model == "calibrated" else FRANKA_NOMINAL_REPLAY_CFG
+    model_cfg = FRANKA_PANDA_CALIBRATED_CFG if args.model == "calibrated" else FRANKA_PANDA_LIBFRANKA_CFG
     if args.arm_recording is not None:
         signals, ticks = read_arm(args.arm_recording)
         replay_cfg = model_cfg
     else:
-        signals, ticks = read_gripper(args.gripper_recording, model_cfg.gripper_delay_s, model_cfg.gripper_speed_ratio)
+        gripper = model_cfg.actuators["panda_hand"]
+        signals, ticks = read_gripper(args.gripper_recording, gripper.command_delay_s, gripper.command_speed_ratio)
         # Gripper validation held the arm with the nominal arm model.
-        replay_cfg = FRANKA_NOMINAL_REPLAY_CFG
+        replay_cfg = FRANKA_PANDA_LIBFRANKA_CFG
 
     wp.init()
     wp.set_device(DEV)

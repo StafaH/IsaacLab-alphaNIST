@@ -17,21 +17,12 @@ from isaaclab.utils.assets import ISAACLAB_NUCLEUS_DIR
 
 from isaaclab_tasks.utils import preset
 
-from .franka_libfranka_actuator import FrankaLibfrankaModelCfg
+from .franka_libfranka_actuator import FrankaLibfrankaActuatorCfg
 
 FRANKA_ARM_JOINT_NAMES = tuple(f"panda_joint{i}" for i in range(1, 8))
 FRANKA_ARM_STIFFNESS = (600.0, 600.0, 600.0, 600.0, 250.0, 150.0, 50.0)
 FRANKA_ARM_DAMPING = (50.0, 50.0, 50.0, 50.0, 30.0, 25.0, 15.0)
 FRANKA_ARM_ARMATURE = (0.6057, 0.6057, 0.4625, 0.4625, 0.2055, 0.2055, 0.2055)
-
-# Nominal replay uses the same physical armature and gains as the training articulation.
-FRANKA_NOMINAL_REPLAY_CFG = FrankaLibfrankaModelCfg(
-    wrist_asset_filename="franka_panda_alphanist_fmb_d405.usda",
-    arm_parameters=tuple((0.0, 0.0, 0.0, armature) for armature in FRANKA_ARM_ARMATURE),
-    stiffness=FRANKA_ARM_STIFFNESS,
-    damping=FRANKA_ARM_DAMPING,
-)
-
 
 # Newton contact material for Franka colliders needs explicit friction because a
 # stiffness-only binding would zero mu. Friction 1.0 matches the robot USD's authored
@@ -133,4 +124,38 @@ FRANKA_PANDA_NEWTON_CFG = ArticulationCfg(
     ),
     init_state=FRANKA_DEFAULT_STATE_CFG,
     actuators=FRANKA_ACTUATORS_CFG,
+)
+
+
+# Explicit libfranka control uses the same nominal gains and inertia as training.
+# Keep its execution type unset until the model-backed training actuator is wired.
+FRANKA_LIBFRANKA_ACTUATORS_CFG = {
+    **FRANKA_ACTUATORS_CFG,
+    "panda_arm": FrankaLibfrankaActuatorCfg(
+        joint_names_expr=["panda_joint[1-7]"],
+        actuator_effort_limit=FRANKA_ACTUATORS_CFG["panda_arm"].joint_effort_limit,
+        actuator_velocity_limit=FRANKA_ACTUATORS_CFG["panda_arm"].actuator_velocity_limit,
+        joint_velocity_limit=FRANKA_ACTUATORS_CFG["panda_arm"].joint_velocity_limit,
+        stiffness=FRANKA_ACTUATORS_CFG["panda_arm"].stiffness,
+        damping=FRANKA_ACTUATORS_CFG["panda_arm"].damping,
+        armature=FRANKA_ACTUATORS_CFG["panda_arm"].armature,
+        viscous_friction=0.0,
+    ),
+    "panda_hand": FrankaLibfrankaActuatorCfg(
+        joint_names_expr=["panda_finger_joint1"],
+        actuator_effort_limit=FRANKA_ACTUATORS_CFG["panda_hand"].joint_effort_limit,
+        actuator_velocity_limit=FRANKA_ACTUATORS_CFG["panda_hand"].actuator_velocity_limit,
+        joint_velocity_limit=FRANKA_ACTUATORS_CFG["panda_hand"].joint_velocity_limit,
+        stiffness=FRANKA_ACTUATORS_CFG["panda_hand"].stiffness,
+        damping=FRANKA_ACTUATORS_CFG["panda_hand"].damping,
+        armature=FRANKA_ACTUATORS_CFG["panda_hand"].armature,
+    ),
+}
+
+FRANKA_PANDA_LIBFRANKA_CFG = FRANKA_PANDA_NEWTON_CFG.replace(
+    spawn=FRANKA_PANDA_NEWTON_CFG.spawn.replace(
+        usd_path=str(Path(__file__).parents[1] / "assets/FrankaEmika/franka_panda_alphanist_fmb_d405.usda"),
+        rigid_props=sim_utils.MujocoRigidBodyPropertiesCfg(gravcomp=0.0),
+    ),
+    actuators=FRANKA_LIBFRANKA_ACTUATORS_CFG,
 )

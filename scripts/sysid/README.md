@@ -5,7 +5,20 @@ The robot modules under
 `franka_nominal_cfg.py` declares the nominal articulation, PD gains and armature.
 `franka_s002_calibrated_cfg.py` declares the fitted torque bias, viscous and
 smoothed Coulomb friction, reflected armature and gripper timing for the SRL s002 arm.
-`franka_libfranka_actuator.py` implements the explicit 1 kHz controller used by replay.
+`franka_libfranka_actuator.py` declares `FrankaLibfrankaActuatorCfg` using Isaac Lab's
+`ActuatorBaseCfg` and implements the explicit 1 kHz controller used by replay.
+`FRANKA_PANDA_LIBFRANKA_CFG` is the nominal wrist-equipped replay robot;
+`FRANKA_PANDA_CALIBRATED_CFG` replaces its actuator parameters with
+`FRANKA_CALIBRATED_ACTUATORS_CFG`. Both are ordinary `ArticulationCfg` objects.
+Replay resolves their actuator fields with Isaac Lab's joint-parameter resolver;
+there is no separate replay model configuration or parameter table.
+
+The libfranka actuator configs intentionally leave `class_type` unset. Integrating
+them into training still requires the model-backed compensation and persistent
+1 kHz controller state in the actuator lifecycle. Substituting an implicit or
+ordinary PD actuator would change the controller. The replay explicitly applies
+viscous and smoothed Coulomb losses once; training integration must preserve that
+ownership rather than also applying them as solver friction.
 Factory tasks select their robot through `config/franka_factory_cfg.py`.
 The gripper starts its width ramp 240 ms after the bridge accepts a command
 and moves at the recorded command speed.
