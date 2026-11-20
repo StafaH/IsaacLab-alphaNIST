@@ -16,7 +16,7 @@ import torch
 from prettytable import PrettyTable
 
 from ..envs.utils.io_descriptors import _warn_io_descriptors_deprecated
-from ..utils import instantiate, noise, string_to_callable, tensor_processors, to_dict
+from ..utils import instantiate, noise, tensor_processors, to_dict
 from ..utils.buffers import CircularBuffer, DelayBuffer
 from .manager_base import ManagerBase, ManagerTermBase
 from .manager_term_cfg import ObservationGroupCfg, ObservationTermCfg
@@ -674,12 +674,21 @@ class ObservationManager(ManagerBase):
                 # call function the first time to fill up dimensions
                 obs_dims = self._prepare_term_output(group_name, term_name, term_cfg)
 
-                # Resolve environment-dependent bounds once; clipping in compute only reads cached limits.
-                if isinstance(term_cfg.clip, str):
-                    term_cfg.clip = string_to_callable(term_cfg.clip)
-                if callable(term_cfg.clip):
-                    term_cfg.clip = term_cfg.clip(self._env)
-                if term_cfg.clip is not None:
+                if term_cfg.clip_from_action is not None:
+                    if term_cfg.clip is not None:
+                        raise ValueError(f"Clipping '{group_name}/{term_name}' has both clip and clip_from_action.")
+                    action_manager = self._env.action_manager
+                    if obs_dims[1:] != (action_manager.total_action_dim,):
+                        raise ValueError(f"Clipping '{group_name}/{term_name}' requires the full action vector.")
+                    action = action_manager.get_term(term_cfg.clip_from_action)
+                    action_bounds = action.get_raw_action_bounds()
+                    if action_bounds is not None:
+                        index = action_manager.active_terms.index(term_cfg.clip_from_action)
+                        start = sum(action_manager.action_term_dim[:index])
+                        bounds = action_bounds.new_tensor([[-torch.inf, torch.inf]]).repeat(obs_dims[1], 1)
+                        bounds[start : start + action.action_dim] = action_bounds
+                        term_cfg.clip = bounds.unbind(-1)
+                elif term_cfg.clip is not None:
                     if len(term_cfg.clip) != 2:
                         raise ValueError(f"Clipping '{group_name}/{term_name}' requires two bounds.")
                     if not all(isinstance(bound, (int, float)) for bound in term_cfg.clip):

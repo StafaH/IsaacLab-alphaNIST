@@ -189,14 +189,21 @@ class ObservationTermCfg(ManagerTermBaseCfg):
     noise: NoiseCfg | NoiseModelCfg | None = None
     """The noise to add to the observation. Defaults to None, in which case no noise is added."""
 
-    clip: tuple[float | tuple[float, ...], float | tuple[float, ...]] | Callable | str | None = None
+    clip: tuple[float | tuple[float, ...], float | tuple[float, ...]] | None = None
     """Lower and upper observation bounds, applied after noise and before scaling and history.
 
-    Each bound may be a scalar or an array broadcastable over the observation's non-batch dimensions.
-    A callable, or its ``module:attribute`` path, receives the environment once during manager
-    initialization and returns the bounds. Array bounds are cached as device tensors; scalar pairs
-    keep their existing behavior. Per-feature bounds and resolvers are supported by the standard
-    Torch observation manager. Defaults to None, in which case no clipping is applied.
+    The standard Torch observation manager accepts per-feature bounds broadcastable over the
+    observation's non-batch dimensions. It caches them as device tensors. Scalar pairs apply
+    one range to every feature. Defaults to None.
+    """
+
+    clip_from_action: str | None = None
+    """Joint action term whose resolved bounds clip this observation in policy units.
+
+    Use with observations that return the full raw action vector in action-manager order,
+    such as ``last_action``. The standard Torch observation manager resolves the bounds once,
+    clips the named term's features, and leaves other action features unbounded.
+    Mutually exclusive with ``clip``.
     """
 
     scale: tuple[float, ...] | float | None = None
