@@ -5,8 +5,6 @@
 
 """Opt-in full-range Factory task with two wrist-depth views."""
 
-from isaaclab_newton.renderers import NewtonWarpRendererCfg
-
 import isaaclab.sim as sim_utils
 from isaaclab.managers import ObservationGroupCfg, ObservationTermCfg, SceneEntityCfg
 from isaaclab.sensors import CameraCfg
@@ -38,7 +36,7 @@ def _wrist_camera(
         height=128,
         update_period=0.0,
         update_latest_camera_pose=True,
-        renderer_cfg=MultiBackendRendererCfg(default=NewtonWarpRendererCfg(), newton_renderer=NewtonWarpRendererCfg()),
+        renderer_cfg=MultiBackendRendererCfg(),
     )
 
 
