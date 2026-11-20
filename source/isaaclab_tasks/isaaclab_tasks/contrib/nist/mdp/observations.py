@@ -10,8 +10,10 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 import torch
+import torch.nn.functional as F
 import warp as wp
 
+import isaaclab.utils.math as math_utils
 from isaaclab.managers import ManagerTermBase, SceneEntityCfg
 from isaaclab.sim.utils import resolve_matching_prims_from_source
 
@@ -67,16 +69,12 @@ def _scene_point_cloud_in_root_frame(
 def _relative_asset_pose(
     target_poses: wp.array2d(dtype=wp.transformf),
     root_poses: wp.array2d(dtype=wp.transformf),
-    offset_ids: wp.array(dtype=wp.int32),
-    target_offsets: wp.array(dtype=wp.transformf),
-    root_offsets: wp.array(dtype=wp.transformf),
+    target_offset: wp.transformf,
+    root_offset: wp.transformf,
     body_indices: wp.vec2i,
     output: wp.array(dtype=wp.transformf),
 ):
     env_id = wp.tid()
-    offset_id = offset_ids[env_id]
-    target_offset = target_offsets[offset_id]
-    root_offset = root_offsets[offset_id]
     target_pose = target_poses[env_id, body_indices[0]]
     root_pose = root_poses[env_id, body_indices[1]]
     target_quat = wp.transform_get_rotation(target_pose)
@@ -263,19 +261,23 @@ class scene_point_cloud_b(ManagerTermBase):
         return self._output_torch
 
 
-class insertion_pose_in_fixed_tip_frame(ManagerTermBase):
+def insertion_pose_in_fixed_tip_frame(env: ManagerBasedEnv) -> torch.Tensor:
     """Observe the closest equivalent insertion pose in the fixed asset's tip frame."""
-
-    def __init__(self, cfg: ObservationTermCfg, env: ManagerBasedEnv):
-        super().__init__(cfg, env)
-        self.variants = assembly_variant_context(env)
-
-    def __call__(self, env: ManagerBasedEnv) -> torch.Tensor:
-        return self.variants.observe_insertion()
+    variants = assembly_variant_context(env)
+    pos, quat, _ = variants.closest_insertion()
+    ids = variants.variant_ids.long()
+    axis = variants.insertion_axes[ids]
+    twist = torch.cat((axis * (quat[:, :3] * axis).sum(dim=-1, keepdim=True), quat[:, 3:]), dim=-1)
+    swing = math_utils.quat_mul(quat, math_utils.quat_conjugate(F.normalize(twist, dim=-1)))
+    # Thread and tooth phase can still affect dynamics. Remove free twist only for round rods.
+    quat = torch.where(variants.strip_insertion_twist[ids, None], swing, quat)
+    tip_pos, tip_quat = variants.assembled_in_tip
+    pos, quat = math_utils.combine_frame_transforms(tip_pos[ids], tip_quat[ids], pos, quat)
+    return torch.cat((pos, math_utils.quat_unique(quat)), dim=-1)
 
 
 class target_asset_pose_in_root_asset_frame(ManagerTermBase):
-    """Pose of one asset frame expressed in another, with static or variant offsets."""
+    """Pose of one asset frame expressed in another, with fixed offsets."""
 
     def __init__(self, cfg: ObservationTermCfg, env: ManagerBasedEnv):
         super().__init__(cfg, env)
@@ -283,26 +285,15 @@ class target_asset_pose_in_root_asset_frame(ManagerTermBase):
         root_asset_cfg: SceneEntityCfg = cfg.params.get("root_asset_cfg", SceneEntityCfg("robot"))
         target_asset: RigidObject | Articulation = env.scene[target_asset_cfg.name]
         root_asset: RigidObject | Articulation = env.scene[root_asset_cfg.name]
-        offset_specs = (
-            cfg.params.get("target_asset_offset", _IDENTITY_OFFSET),
-            cfg.params.get("root_asset_offset", _IDENTITY_OFFSET),
-        )
-        if any(isinstance(offset, str) for offset in offset_specs):
-            variants = assembly_variant_context(env)
-            offset_ids = variants.variant_ids_warp
-            offset_tables = tuple(variants.offset_warp(offset) for offset in offset_specs)
-        else:
-            offset_ids = wp.zeros(env.num_envs, dtype=wp.int32, device=env.device)
-            offset_tables = tuple(
-                wp.array([offset.pose], dtype=wp.transformf, device=env.device) for offset in offset_specs
-            )
+        target_offset = cfg.params.get("target_asset_offset", _IDENTITY_OFFSET)
+        root_offset = cfg.params.get("root_asset_offset", _IDENTITY_OFFSET)
         target_poses = target_asset.data.body_link_pose_w.warp
         root_poses = target_poses if target_asset is root_asset else root_asset.data.body_link_pose_w.warp
         self._kernel_inputs = (
             target_poses,
             root_poses,
-            offset_ids,
-            *offset_tables,
+            wp.transformf(*target_offset.pose),
+            wp.transformf(*root_offset.pose),
             wp.vec2i(_body_index(target_asset_cfg), _body_index(root_asset_cfg)),
         )
 
@@ -315,8 +306,8 @@ class target_asset_pose_in_root_asset_frame(ManagerTermBase):
         env: ManagerBasedEnv,
         target_asset_cfg: SceneEntityCfg,
         root_asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
-        target_asset_offset: Offset | str = _IDENTITY_OFFSET,
-        root_asset_offset: Offset | str = _IDENTITY_OFFSET,
+        target_asset_offset: Offset = _IDENTITY_OFFSET,
+        root_asset_offset: Offset = _IDENTITY_OFFSET,
     ) -> torch.Tensor:
         """Return position [m] and quaternion (x, y, z, w), shape ``(num_envs, 7)``."""
         wp.launch(

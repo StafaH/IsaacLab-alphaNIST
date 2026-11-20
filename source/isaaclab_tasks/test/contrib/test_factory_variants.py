@@ -128,7 +128,7 @@ def test_symmetric_insertion_uses_equivalent_keypoints_and_shared_success() -> N
     task_cfg, _ = resolve_task_config(task, None, overrides=[])
     obs_cfg = task_cfg.observations.policy.held_asset_in_fixed_asset_frame
     assert obs_cfg.func is factory_observations.insertion_pose_in_fixed_tip_frame
-    observe = obs_cfg.func(obs_cfg, env)
+    observe = obs_cfg.func
     cfg = task_cfg.terminations.progress_context
     assert cfg.func is variant_progress_context
     progress = cfg.func(cfg, env)
@@ -352,8 +352,6 @@ def test_context_gathers_all_variant_geometry_from_mesh_ids() -> None:
         [[variant.grasped_pose_range[axis] for axis in axes] for variant in ASSEMBLY_VARIANTS]
     )
     torch.testing.assert_close(context.pose_range("grasped", env_ids), expected_ranges)
-    static_offset = wp.to_torch(context.offset_warp(Offset(pos=(0.25, 0.0, 0.0))))
-    torch.testing.assert_close(static_offset[:, 0], torch.full((len(ASSEMBLY_VARIANTS),), 0.25))
     torch.manual_seed(7)
     profile_pos, profile_quat = context.sample_profile((0.0, 0.0), env_ids)
     torch.manual_seed(7)
@@ -410,105 +408,13 @@ def test_reset_partition_defaults_to_first_choice() -> None:
     torch.testing.assert_close(selected, torch.ones(4, dtype=torch.long))
 
 
-def test_pose_observation_caches_inputs_and_tracks_live_variant_ids() -> None:
-    """Resolve invariant inputs once while following mesh changes."""
-    target_pose = torch.tensor(
-        [
-            [[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0], [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]],
-            [[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0], [2.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]],
-        ]
-    )
-    root_pose = torch.tensor(
-        [
-            [[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]],
-            [[0.5, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]],
-        ]
-    )
-    scene_reads: list[str] = []
-
-    class Scene(dict):
-        def __getitem__(self, name: str):
-            scene_reads.append(name)
-            return super().__getitem__(name)
-
-    variant_reads: list[str] = []
-    variant_ids = torch.tensor([0, 1], dtype=torch.int32)
-    variant_offsets = wp.array(
-        [
-            [0.5, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0],
-            [0.75, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0],
-        ],
+def test_pose_observation_supports_v1_static_offsets_without_variant_context() -> None:
+    """Keep the canonical observation usable by the static V1 composition."""
+    target_pose = wp.array(
+        [[[8.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0], [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]]],
         dtype=wp.transformf,
         device="cpu",
     )
-
-    def offset_warp(offset: Offset | str) -> wp.array(dtype=wp.transformf):
-        if isinstance(offset, str):
-            return variant_offsets
-        return wp.full(2, wp.transformf(*offset.pose), dtype=wp.transformf, device="cpu")
-
-    variants = SimpleNamespace(variant_ids_warp=wp.from_torch(variant_ids), offset_warp=offset_warp)
-    env = SimpleNamespace(
-        num_envs=2,
-        device="cpu",
-        scene=Scene(
-            target=SimpleNamespace(
-                data=SimpleNamespace(
-                    body_link_pose_w=SimpleNamespace(
-                        warp=wp.array(target_pose.numpy(), dtype=wp.transformf, device="cpu")
-                    )
-                )
-            ),
-            root=SimpleNamespace(
-                data=SimpleNamespace(
-                    body_link_pose_w=SimpleNamespace(
-                        warp=wp.array(root_pose.numpy(), dtype=wp.transformf, device="cpu")
-                    )
-                )
-            ),
-        ),
-        event_manager=SimpleNamespace(
-            get_term_cfg=lambda name: variant_reads.append(name) or SimpleNamespace(func=variants)
-        ),
-    )
-    cfg = ObservationTermCfg(
-        func=target_asset_pose_in_root_asset_frame,
-        params={
-            "target_asset_cfg": SceneEntityCfg("target", body_ids=[1]),
-            "root_asset_cfg": SceneEntityCfg("root", body_ids=[0]),
-            "target_asset_offset": "target_frame",
-            "root_asset_offset": Offset(pos=(0.25, 0.0, 0.0)),
-        },
-    )
-
-    term = target_asset_pose_in_root_asset_frame(cfg, env)
-    assert isinstance(term, ManagerTermBase)
-    expected = torch.tensor([[1.25, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0], [2.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]])
-    torch.testing.assert_close(term(env, **cfg.params), expected)
-
-    variant_ids.copy_(torch.tensor([1, 0], dtype=torch.int32))
-    expected = torch.tensor([[1.5, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0], [1.75, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]])
-    torch.testing.assert_close(term(env, **cfg.params), expected)
-
-    assert scene_reads == ["target", "root"]
-    assert variant_reads == ["assembly_variants"]
-
-
-def test_pose_observation_uses_one_offset_parameter_per_frame() -> None:
-    """Keep static and variant offsets in the same parameters."""
-    parameters = inspect.signature(target_asset_pose_in_root_asset_frame.__call__).parameters
-    assert "target_asset_offset" in parameters
-    assert "root_asset_offset" in parameters
-    assert isinstance(parameters["target_asset_offset"].default, Offset)
-    assert isinstance(parameters["root_asset_offset"].default, Offset)
-    assert "variant_context" not in parameters
-    assert "target_variant_offset" not in parameters
-    assert "root_variant_offset" not in parameters
-
-
-def test_pose_observation_supports_v1_static_offsets_without_variant_context() -> None:
-    """Keep the canonical observation usable by the static V1 composition."""
-    target_pose = wp.array([[[1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]]], dtype=wp.transformf, device="cpu")
     root_pose = wp.array([[[0.2, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]]], dtype=wp.transformf, device="cpu")
     env = SimpleNamespace(
         num_envs=1,
@@ -521,7 +427,7 @@ def test_pose_observation_supports_v1_static_offsets_without_variant_context() -
     cfg = ObservationTermCfg(
         func=target_asset_pose_in_root_asset_frame,
         params={
-            "target_asset_cfg": SceneEntityCfg("target"),
+            "target_asset_cfg": SceneEntityCfg("target", body_ids=[1]),
             "root_asset_cfg": SceneEntityCfg("root"),
             "target_asset_offset": Offset(pos=(0.3, 0.0, 0.0)),
             "root_asset_offset": Offset(pos=(0.1, 0.0, 0.0)),

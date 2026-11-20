@@ -25,8 +25,6 @@ if TYPE_CHECKING:
     from isaaclab.assets import Articulation, RigidObject
     from isaaclab.envs import ManagerBasedRLEnv
 
-    from ..utils.pose_offset import Offset
-
 
 _OFFSET_NAMES = ("board", "fixed_tip", "held_align", "held_grasp_point", "held_grasp_middle", "assembled")
 _RANGE_NAMES = ("grasped", "grasped_centered")
@@ -63,7 +61,6 @@ class AssemblyVariantContext(ManagerTermBase):
                 ]
             )
         self._offsets = torch.tensor(offsets, device=env.device)
-        self._offsets_warp: wp.array(dtype=wp.transformf, ndim=2) | None = None
         pos, quat = self._offsets[..., :3], self._offsets[..., 3:]
         inv_quat = math_utils.quat_inv(quat.reshape(-1, 4)).view_as(quat)
         inv_pos = -math_utils.quat_apply(inv_quat.reshape(-1, 4), pos.reshape(-1, 3)).view_as(pos)
@@ -108,16 +105,6 @@ class AssemblyVariantContext(ManagerTermBase):
     def variant_ids_warp(self) -> wp.array(dtype=wp.int32):
         """Current assembly indices in Newton-native storage."""
         return self.fixed_asset.mesh_variant_ids.warp
-
-    def offset_warp(self, offset: Offset | str) -> wp.array(dtype=wp.transformf):
-        """Frame poses, with position [m] and quaternion xyzw, in mesh-variant order."""
-        if not isinstance(offset, str):
-            return wp.full(
-                self.num_variants, wp.transformf(*offset.pose), dtype=wp.transformf, device=self.fixed_asset.device
-            )
-        if self._offsets_warp is None:
-            self._offsets_warp = wp.from_torch(self._offsets, dtype=wp.transformf)
-        return self._offsets_warp[:, _OFFSET_NAMES.index(offset)]
 
     def __call__(
         self,
@@ -196,8 +183,13 @@ class AssemblyVariantContext(ManagerTermBase):
         self.insertion_axes = torch.tensor(axes, device=device)
         self.axial_insertion = torch.tensor(axial, device=device)
         self.symmetric_insertion = torch.tensor(symmetric, device=device)
-        self._strip_insertion_twist = torch.tensor(
+        self.strip_insertion_twist = torch.tensor(
             [variant.name.startswith("rod_insert_") for variant in ASSEMBLY_VARIANTS], device=device
+        )
+        tip = self._offsets[:, _OFFSET_NAMES.index("fixed_tip")]
+        assembled = self._offsets[:, _OFFSET_NAMES.index("assembled")]
+        self.assembled_in_tip = math_utils.subtract_frame_transforms(
+            tip[:, :3], tip[:, 3:], assembled[:, :3], assembled[:, 3:]
         )
         self._keypoint_tables = {}
         for name, groups in (
@@ -240,21 +232,6 @@ class AssemblyVariantContext(ManagerTermBase):
             quat.gather(1, best[..., None].expand(-1, -1, 4)).squeeze(1),
             errors.gather(1, best).squeeze(1),
         )
-
-    def observe_insertion(self) -> torch.Tensor:
-        """Observe the selected insertion frame relative to the fixed tip."""
-        pos, quat, _ = self.closest_insertion()
-        ids = self._rows(None)
-        axis = self.insertion_axes[ids]
-        twist = torch.cat((axis * (quat[:, :3] * axis).sum(dim=-1, keepdim=True), quat[:, 3:]), dim=-1)
-        swing = math_utils.quat_mul(quat, math_utils.quat_conjugate(F.normalize(twist, dim=-1)))
-        # Thread and tooth phase can still affect dynamics. Remove free twist only for round rods.
-        quat = torch.where(self._strip_insertion_twist[ids, None], swing, quat)
-        assembled_pos, assembled_quat = math_utils.subtract_frame_transforms(
-            *self.apply("fixed_tip", self.fixed_asset), *self.apply("assembled", self.fixed_asset)
-        )
-        pos, quat = math_utils.combine_frame_transforms(assembled_pos, assembled_quat, pos, quat)
-        return torch.cat((pos, math_utils.quat_unique(quat)), dim=-1)
 
     def closest_grasp_middle(
         self, reference_quat: torch.Tensor, env_ids: torch.Tensor
