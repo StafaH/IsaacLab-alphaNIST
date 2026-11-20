@@ -8,8 +8,7 @@ from pathlib import Path
 from isaaclab_newton.sim.spawners.materials import NewtonMaterialCfg
 
 import isaaclab.sim as sim_utils
-from isaaclab.actuators import ImplicitActuatorCfg
-from isaaclab.assets import ArticulationCfg, AssetBaseCfg, RigidObjectCfg
+from isaaclab.assets import AssetBaseCfg, RigidObjectCfg
 from isaaclab.sim.spawners.materials import UsdPhysicsRigidBodyMaterialCfg
 from isaaclab.utils import configclass
 from isaaclab.utils.assets import ISAACLAB_NUCLEUS_DIR
@@ -91,17 +90,6 @@ ASSEMBLY_CONTACT_MATERIAL_CFG = preset(
     ],
 )
 
-# Newton-only stiff contact material for the ROBOT colliders. Same friction-fragment
-# requirement as above (stiffness-only binding would zero mu). Friction 1.0 matches the
-# robot USD's authored value; the robot_material startup event overrides it at init.
-# (1e6, 2000) -> solref (1e-3, 1.0), damping-matched.
-ROBOT_CONTACT_MATERIAL_CFG = preset(
-    default=None,
-    newton_mjwarp=[
-        UsdPhysicsRigidBodyMaterialCfg(static_friction=1.0, dynamic_friction=1.0),
-        NewtonMaterialCfg(contact_stiffness=1.0e6, contact_damping=2000.0),
-    ],
-)
 
 GROUND_CFG = AssetBaseCfg(
     prim_path="/World/ground",
@@ -114,109 +102,6 @@ DOMELIGHT_CFG = AssetBaseCfg(
     spawn=sim_utils.DomeLightCfg(color=(0.75, 0.75, 0.75), intensity=1500.0),
 )
 
-
-FRANKA_ACTUATORS_CFG = {
-    # inspired by libfranka's joint_impedance_control.cpp
-    "panda_arm": ImplicitActuatorCfg(
-        joint_names_expr=["panda_joint[1-7]"],
-        joint_effort_limit={"panda_joint[1-4]": 87.0, "panda_joint[5-7]": 12.0},
-        actuator_velocity_limit={"panda_joint[1-4]": 2.175, "panda_joint[5-7]": 2.61},
-        joint_velocity_limit={"panda_joint[1-4]": 20.0, "panda_joint[5-7]": 25.0},
-        stiffness={
-            "panda_joint[1-4]": 600.0,
-            "panda_joint5": 250.0,
-            "panda_joint6": 150.0,
-            "panda_joint7": 50.0,
-        },
-        damping={
-            "panda_joint[1-4]": 50.0,
-            "panda_joint5": 30.0,
-            "panda_joint6": 25.0,
-            "panda_joint7": 15.0,
-        },
-        armature={
-            "panda_joint[1-2]": 0.6057,
-            "panda_joint[3-4]": 0.4625,
-            "panda_joint[5-7]": 0.2055,
-        },
-    ),
-    "panda_hand": ImplicitActuatorCfg(
-        joint_names_expr=["panda_finger_joint1"],
-        joint_effort_limit=70.0,
-        actuator_velocity_limit=0.2,
-        joint_velocity_limit=2.0,
-        stiffness=350.0,
-        damping=175.0,
-        armature=0.1,
-    ),
-    "panda_finger2_passive": ImplicitActuatorCfg(
-        joint_names_expr=["panda_finger_joint2"],
-        joint_effort_limit=1.0,
-        actuator_velocity_limit=0.2,
-        joint_velocity_limit=2.0,
-        stiffness=0.0,
-        damping=0.0,
-        armature=0.1,
-    ),
-}
-
-FRANKA_DEFAULT_STATE_CFG = ArticulationCfg.InitialStateCfg(
-    joint_pos={
-        "panda_joint1": 0.00871,
-        "panda_joint2": -0.10368,
-        "panda_joint3": -0.00794,
-        "panda_joint4": -1.49139,
-        "panda_joint5": -0.00083,
-        "panda_joint6": 1.38774,
-        "panda_joint7": 0.0,
-        "panda_finger_joint2": 0.04,
-    },
-    pos=(0.0, 0.0, 0.0),
-    rot=(0.0, 0.0, 0.0, 1.0),
-)
-
-FRANKA_PANDA_PHYSX_CFG = ArticulationCfg(
-    prim_path="{ENV_REGEX_NS}/Robot",
-    spawn=sim_utils.UsdFileCfg(
-        usd_path=f"{ISAACLAB_NUCLEUS_DIR}/Robots/FrankaEmika/franka_panda.usda",
-        activate_contact_sensors=True,
-        rigid_props=sim_utils.RigidBodyPropertiesCfg(
-            disable_gravity=True,
-            solver_position_iteration_count=192,
-            solver_velocity_iteration_count=1,
-        ),
-        articulation_props=sim_utils.ArticulationRootPropertiesCfg(
-            enabled_self_collisions=False,
-            solver_position_iteration_count=192,
-            solver_velocity_iteration_count=1,
-        ),
-        collision_props=sim_utils.CollisionPropertiesCfg(contact_offset=0.005, rest_offset=0.0),
-    ),
-    init_state=FRANKA_DEFAULT_STATE_CFG,
-    actuators=FRANKA_ACTUATORS_CFG,
-)
-
-
-FRANKA_PANDA_NEWTON_CFG = ArticulationCfg(
-    prim_path="{ENV_REGEX_NS}/Robot",
-    spawn=sim_utils.UsdFileCfg(
-        usd_path=str(Path(__file__).parent / "assets/FrankaEmika/franka_panda_alphanist.usda"),
-        activate_contact_sensors=True,
-        # Newton/MuJoCo: leave gravity ON and compensate it per-body via mjc:gravcomp,
-        # instead of PhysX's disable_gravity hack. gravcomp=1.0 = full compensation.
-        rigid_props=sim_utils.MujocoRigidBodyPropertiesCfg(gravcomp=1.0),
-        articulation_props=sim_utils.ArticulationRootPropertiesCfg(enabled_self_collisions=False),
-        collision_props=sim_utils.CollisionPropertiesCfg(
-            contact_offset=0.005,
-            rest_offset=0.0,
-            mesh_collision_property=sim_utils.NewtonMeshCollisionPropertiesCfg(mesh_approximation_name="convexHull"),
-        ),
-        physics_material=ROBOT_CONTACT_MATERIAL_CFG,
-        joint_drive_props=sim_utils.JointDrivePropertiesCfg(ensure_drives_exist=True),
-    ),
-    init_state=FRANKA_DEFAULT_STATE_CFG,
-    actuators=FRANKA_ACTUATORS_CFG,
-)
 
 # Table
 TABLE_CFG = RigidObjectCfg(

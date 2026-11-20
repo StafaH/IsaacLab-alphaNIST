@@ -1,7 +1,12 @@
 # Calibrated Franka model
 
-The `franka_s002_calibrated.json` preset contains per-joint torque bias, viscous
-and smoothed Coulomb friction, and reflected armature for the SRL s002 arm.
+The robot modules under
+`source/isaaclab_tasks/isaaclab_tasks/contrib/nist/robots/` own the Franka models.
+`franka_nominal_cfg.py` declares the nominal articulation, PD gains and armature.
+`franka_s002_calibrated_cfg.py` declares the fitted torque bias, viscous and
+smoothed Coulomb friction, reflected armature and gripper timing for the SRL s002 arm.
+`franka_libfranka_actuator.py` implements the explicit 1 kHz controller used by replay.
+Factory tasks select their robot through `config/franka_factory_cfg.py`.
 The gripper starts its width ramp 240 ms after the bridge accepts a command
 and moves at the recorded command speed.
 

@@ -7,7 +7,6 @@
 
 import argparse
 import csv
-import json
 from pathlib import Path
 
 import mujoco_warp._src.smooth as smooth
@@ -17,8 +16,16 @@ import warp as wp
 
 from pxr import Usd, UsdGeom, UsdPhysics
 
-K = np.array([600, 600, 600, 600, 250, 150, 50], dtype=np.float32)
-D = np.array([50, 50, 50, 50, 30, 25, 15], dtype=np.float32)
+from isaaclab_tasks.contrib.nist.robots.franka_libfranka_actuator import FrankaLibfrankaModelCfg
+from isaaclab_tasks.contrib.nist.robots.franka_nominal_cfg import (
+    FRANKA_ARM_JOINT_NAMES,
+    FRANKA_NOMINAL_REPLAY_CFG,
+)
+from isaaclab_tasks.contrib.nist.robots.franka_s002_calibrated_cfg import (
+    FRANKA_S002_CALIBRATED_CFG,
+    FRANKA_S002_SESSION,
+)
+
 DEV = "cuda:0"
 BLOCK = 32
 
@@ -34,48 +41,6 @@ def copy_state(
     w, j = wp.tid()
     p[w, j] = q[w * 9 + j]
     d[w, j] = v[w * 9 + j] * float(1 - zero)
-
-
-@wp.kernel
-def controller(
-    q: wp.array(dtype=float),
-    v: wp.array(dtype=float),
-    s: wp.array2d(dtype=float),
-    g: wp.array2d(dtype=float),
-    bias: wp.array2d(dtype=float),
-    params: wp.array2d(dtype=float),
-    f: wp.array(dtype=float),
-    state: wp.array2d(dtype=float),
-    k: wp.array(dtype=float),
-    d: wp.array(dtype=float),
-    step: wp.array(dtype=int),
-    local: int,
-):
-    w, j = wp.tid()
-    i = w * 9 + j
-    if j == 7:
-        width = s[step[0] + local, 35]
-        next_width = s[step[0] + local + 1, 35]
-        target_velocity = (next_width - width) * 500.0
-        f[i] = wp.clamp(350.0 * (0.5 * width - q[i]) + 175.0 * (target_velocity - v[i]), -70.0, 70.0)
-    elif j == 8:
-        f[i] = 0.0
-    else:
-        gravity = g[w, j]
-        old = state[w, j]
-        raw = k[j] * (s[step[0] + local, j] - q[i]) - d[j] * v[i] + bias[w, j] - gravity
-        limited = old + wp.clamp(raw - old, -0.999999, 0.999999)
-        bound = 87.0
-        if j >= 4:
-            bound = 12.0
-        sent = wp.clamp(limited, -bound, bound)
-        previous = state[w, j + 7]
-        sent = previous + wp.clamp(sent - previous, -0.999999, 0.999999)
-        filtered = old + wp.clamp(0.3858695 * (sent - old), -0.999999, 0.999999)
-        state[w, j] = filtered
-        state[w, j + 7] = sent
-        loss = params[j, 0] + params[j, 1] * v[i] + params[j, 2] * wp.tanh(v[i] / 0.015)
-        f[i] = filtered + gravity - loss
 
 
 @wp.kernel
@@ -144,9 +109,9 @@ def add_workcell(builder: nt.ModelBuilder, taskboard: Path):
     builder.add_ground_plane(height=-0.7493)
 
 
-def build_arm(asset_dir: Path, wrist: bool, taskboard: Path | None):
-    name = "franka_panda_alphanist_fmb_d405" if wrist else "franka_panda_alphanist"
-    stage = Usd.Stage.Open(str(asset_dir / (name + ".usda")))
+def build_arm(asset_dir: Path, wrist: bool, taskboard: Path | None, cfg: FrankaLibfrankaModelCfg):
+    filename = cfg.wrist_asset_filename if wrist else "franka_panda_alphanist.usda"
+    stage = Usd.Stage.Open(str(asset_dir / filename))
     stage.SetEditTarget(stage.GetSessionLayer())
     UsdGeom.SetStageUpAxis(stage, UsdGeom.Tokens.z)
     stage.GetDefaultPrim().GetVariantSets().GetVariantSet("Physics").SetVariantSelection("physics")
@@ -181,7 +146,9 @@ def build_arm(asset_dir: Path, wrist: bool, taskboard: Path | None):
 class Replay:
     """Advance the wrist-equipped plant with a separate Desk hand feedforward model."""
 
-    def __init__(self, signals: np.ndarray, coefficients: np.ndarray, asset_dir: Path, taskboard: Path):
+    def __init__(self, signals: np.ndarray, cfg: FrankaLibfrankaModelCfg, asset_dir: Path, taskboard: Path):
+        self.cfg = cfg
+        coefficients = np.asarray(cfg.arm_parameters, dtype=np.float32)
         self.blocks = (len(signals) - 2) // BLOCK + 1
         steps = self.blocks * BLOCK
         data = np.pad(signals, ((0, steps + 1 - len(signals)), (0, 0)), mode="edge")
@@ -190,15 +157,15 @@ class Replay:
         self.param = wp.array(coefficients.astype(np.float32), dtype=float, device=DEV)
         self.step = wp.zeros(1, dtype=int, device=DEV)
         self.gravity = wp.zeros((1, 9), dtype=float, device=DEV)
-        self.k = wp.array(K, device=DEV)
-        self.d = wp.array(D, device=DEV)
+        self.k = wp.array(np.asarray(cfg.stiffness, dtype=np.float32), device=DEV)
+        self.d = wp.array(np.asarray(cfg.damping, dtype=np.float32), device=DEV)
         self.state = wp.zeros((1, 14), dtype=float, device=DEV)
         self.initial_state = data[None, 0, 21:35].copy()
         builds = []
         for wrist in (True, False):
             b = nt.ModelBuilder()
             nt.solvers.SolverMuJoCo.register_custom_attributes(b)
-            b.replicate(build_arm(asset_dir, wrist, taskboard), copy_count=1)
+            b.replicate(build_arm(asset_dir, wrist, taskboard, cfg), copy_count=1)
             b.joint_q[:] = [*data[0, 7:14].tolist(), 0.03, 0.03]
             b.joint_qd[:] = [*data[0, 14:21].tolist(), 0.0, 0.0]
             if wrist:
@@ -252,7 +219,7 @@ class Replay:
             smooth.com_vel(cm, cd)
             smooth.rne(cm, cd)
             wp.launch(
-                controller,
+                self.cfg.torque_kernel,
                 dim,
                 inputs=[
                     a.joint_q,
@@ -356,19 +323,18 @@ def main():
     parser.add_argument("--output", required=True, type=Path, help="Output NPZ file")
     parser.add_argument("--model", choices=("nominal", "calibrated"), default="nominal")
     args = parser.parse_args()
-    preset = json.loads(Path(__file__).with_name("franka_s002_calibrated.json").read_text())
+    model_cfg = FRANKA_S002_CALIBRATED_CFG if args.model == "calibrated" else FRANKA_NOMINAL_REPLAY_CFG
     if args.arm_recording is not None:
         signals, ticks = read_arm(args.arm_recording)
-        arm = preset["arm"][args.model]
+        replay_cfg = model_cfg
     else:
-        gripper = preset["gripper"][args.model]
-        signals, ticks = read_gripper(args.gripper_recording, gripper["delay_s"], gripper["speed_ratio"])
+        signals, ticks = read_gripper(args.gripper_recording, model_cfg.gripper_delay_s, model_cfg.gripper_speed_ratio)
         # Gripper validation held the arm with the nominal arm model.
-        arm = preset["arm"]["nominal"]
+        replay_cfg = FRANKA_NOMINAL_REPLAY_CFG
 
     wp.init()
     wp.set_device(DEV)
-    replay = Replay(signals, np.asarray(arm), args.asset_dir, args.taskboard_usd)
+    replay = Replay(signals, replay_cfg, args.asset_dir, args.taskboard_usd)
     prediction = replay.run()[: len(signals) - 1]
     if not np.isfinite(prediction).all():
         raise RuntimeError("Newton produced non-finite replay values")
@@ -379,8 +345,8 @@ def main():
             time_s=np.arange(1, len(signals)) * 0.001,
             input_ticks=ticks,
             model=args.model,
-            session=preset["session"],
-            joint_names=preset["joint_names"],
+            session=FRANKA_S002_SESSION,
+            joint_names=FRANKA_ARM_JOINT_NAMES,
             target_q_rad=signals[:-1, :7],
             q_rad=prediction[:, :7],
             link_torque_proxy_nm=prediction[:, 7:14],
