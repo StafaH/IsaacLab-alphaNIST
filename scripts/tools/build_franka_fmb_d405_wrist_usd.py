@@ -37,10 +37,10 @@ FLANGE_TO_HAND = 0.107  # m, stock
 
 
 def step_to_link8() -> np.ndarray:
-    """Rows: panda_link8 (flange) axes in STEP coordinates. Camera arms lie along link8 +x."""
+    """Rows: panda_link8 (flange) axes in STEP coordinates. Camera arms lie along link8 +y."""
     z_s = np.array([0.0, -1.0, 0.0])
-    x_s = np.array([ARM_DIR_XZ[0], 0.0, ARM_DIR_XZ[1]])
-    return np.stack([x_s, np.cross(z_s, x_s), z_s])
+    y_s = np.array([ARM_DIR_XZ[0], 0.0, ARM_DIR_XZ[1]])
+    return np.stack([np.cross(y_s, z_s), y_s, z_s])
 
 
 def link8_to_hand(p: np.ndarray) -> np.ndarray:
@@ -61,7 +61,7 @@ def camera_seats(mesh_l8: trimesh.Trimesh):
     r = np.hypot(fc[:, 0], fc[:, 1])
     seats = []
     for side in (+1, -1):
-        sel = (r > 0.085) & (np.sign(fc[:, 0]) == side)
+        sel = (r > 0.085) & (np.sign(fc[:, 1]) == side)
         obb = trimesh.PointCloud(fc[sel]).bounding_box_oriented
         T, ext = np.asarray(obb.primitive.transform), np.asarray(obb.primitive.extents)
         c0 = T[:3, 3]
@@ -171,7 +171,7 @@ def main():
     r = np.hypot(v_l8[:, 0], v_l8[:, 1])
     boxes = []
     for side in (+1, -1):
-        obb = trimesh.PointCloud(mount_h.vertices[(r > 0.045) & (np.sign(v_l8[:, 0]) == side)]).bounding_box_oriented
+        obb = trimesh.PointCloud(mount_h.vertices[(r > 0.045) & (np.sign(v_l8[:, 1]) == side)]).bounding_box_oriented
         T, ext = np.asarray(obb.primitive.transform), np.asarray(obb.primitive.extents)
         boxes.append((T[:3, :3], T[:3, 3], ext + 2 * a.margin))
 
