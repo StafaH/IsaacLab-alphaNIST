@@ -4,7 +4,7 @@ One pass of the 47 arm profiles from `generate_franka_profiles.py --hz 200` (40 
 and the three gripper profiles, recorded on the SRL Franka Panda (libfranka 0.9.2).
 The control law is in [`CONTROL_LAW.md`](CONTROL_LAW.md).
 
-**Download:** _link added when uploaded_ (`franka_sysid_srl_2026-11-19_s002.tar`, about 415 MB)
+**Download:** [`franka_sysid_srl_2026-11-19_s002.tar`](https://drive.google.com/file/d/1jEMIZMYMp2ibgx2iBhoa-2XJqFELEFLx/view?usp=drive_link) (432 MB, Google Drive; shared with the AlphaNIST group)
 
 ## Layout
 
