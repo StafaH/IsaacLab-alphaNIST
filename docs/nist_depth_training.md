@@ -1,3 +1,7 @@
+---
+orphan: true
+---
+
 # Two-wrist AlphaNIST depth PPO
 
 Train a visual actor from scratch with the full Factory variant task:
