@@ -34,8 +34,9 @@ _AXES = ("x", "y", "z", "roll", "pitch", "yaw")
 @wp.kernel
 def _evaluate_insertion(
     variant_ids: wp.array(dtype=wp.int32),
-    fixed: wp.array(dtype=wp.transformf),
-    held: wp.array(dtype=wp.transformf),
+    fixed: wp.array2d(dtype=wp.transformf),
+    held: wp.array2d(dtype=wp.transformf),
+    body_ids: wp.vec2i,
     assembled: wp.array(dtype=wp.transformf),
     assembled_in_tip: wp.array(dtype=wp.transformf),
     candidates: wp.array2d(dtype=wp.transformf),
@@ -47,18 +48,22 @@ def _evaluate_insertion(
     progress: wp.array(dtype=wp.vec4f),
 ):
     env_id = wp.tid()
-    variant = variant_ids[env_id]
+    variant = variant_ids[env_id] if variant_ids.shape[0] else 0
     mode = modes[variant]
-    goal = fixed[env_id] * assembled[variant]
-    root = held[env_id]
-    goal_q = wp.transform_get_rotation(goal)
-    local_p = wp.quat_rotate_inv(goal_q, wp.transform_get_translation(root) - wp.transform_get_translation(goal))
-    local_q = wp.quat_inverse(goal_q) * wp.transform_get_rotation(root)
+    fixed_pose = fixed[env_id, body_ids[0]]
+    held_pose = held[env_id, body_ids[1]]
+    goal = assembled[variant]
+    fixed_q = wp.transform_get_rotation(fixed_pose)
+    goal_q = fixed_q * wp.transform_get_rotation(goal)
+    delta = wp.transform_get_translation(held_pose) - wp.transform_get_translation(fixed_pose)
+    delta -= wp.quat_rotate(fixed_q, wp.transform_get_translation(goal))
+    local_p = wp.quat_rotate_inv(goal_q, delta)
+    local_q = wp.quat_inverse(goal_q) * wp.transform_get_rotation(held_pose)
 
     axis = axes[variant]
     best = candidates[variant, 0]
     best_q = local_q * wp.transform_get_rotation(best)
-    if mode != 0:
+    if mode > 0:
         best_score = float(-2.0)
         for j in range(counts[variant]):
             candidate = candidates[variant, j]
@@ -81,7 +86,7 @@ def _evaluate_insertion(
             best_q = best_q * wp.quat_inverse(twist)
         pose = assembled_in_tip[variant] * wp.transformf(pos, best_q)
         q = wp.transform_get_rotation(pose)
-        if q[3] < 0.0:
+        if mode >= 0 and q[3] < 0.0:
             q = -q
         observations[env_id] = wp.transformf(wp.transform_get_translation(pose), q)
     else:
@@ -97,6 +102,45 @@ def _evaluate_insertion(
             rotated = wp.quat_rotate(best_q, axis)
             error = wp.atan2(wp.length(wp.cross(rotated, axis)), wp.dot(rotated, axis))
         progress[env_id] = wp.vec4f(pos[0], pos[1], pos[2], error)
+
+
+def pack_insertion_geometry(
+    groups: list[torch.Tensor],
+    assembled: torch.Tensor,
+    tip: torch.Tensor,
+    axes: list[tuple[float, float, float]],
+    modes: list[int],
+    device: str,
+) -> tuple:
+    tip_pos, tip_quat = math_utils.subtract_frame_transforms(tip[:, :3], tip[:, 3:], assembled[:, :3], assembled[:, 3:])
+    width = max(map(len, groups))
+    poses = torch.stack([torch.cat((group, group[:1].expand(width - len(group), -1))) for group in groups])
+    return (
+        wp.from_torch(assembled.contiguous().to(device), dtype=wp.transformf),
+        wp.from_torch(torch.cat((tip_pos, tip_quat), dim=-1).to(device), dtype=wp.transformf),
+        wp.from_torch(poses.to(device), dtype=wp.transformf),
+        wp.array([len(group) for group in groups], dtype=wp.int32, device=device),
+        wp.array(axes, dtype=wp.vec3f, device=device),
+        wp.array(modes, dtype=wp.int32, device=device),
+    )
+
+
+def insertion_axis_and_mode(
+    keypoint: KeyPointCfg, count: int, strip_twist: bool
+) -> tuple[tuple[float, float, float], int]:
+    axis = next(
+        (
+            axis
+            for entry in keypoint.offsets
+            if isinstance(entry, SymmetryOffsets)
+            for axis, angles in entry.axis_angles
+            if not angles
+        ),
+        None,
+    )
+    # Fixed frame, discrete equivalents, free axis, or free axis with observation twist removed.
+    mode = 3 if strip_twist else 2 if axis else int(count > 1)
+    return axis or (0.0, 0.0, 1.0), mode
 
 
 class AssemblyVariantContext(ManagerTermBase):
@@ -162,9 +206,7 @@ class AssemblyVariantContext(ManagerTermBase):
             for variant in ASSEMBLY_VARIANTS
         )
         self._prepare_symmetry(env.device)
-        self.insertion_observations = wp.empty(env.num_envs, dtype=wp.transformf, device=env.device)
         self.insertion_progress = wp.empty(env.num_envs, dtype=wp.vec4f, device=env.device)
-        self.insertion_observation_torch = wp.to_torch(self.insertion_observations)
         self.insertion_progress_torch = wp.to_torch(self.insertion_progress)
         self._next_variant_ids = torch.zeros(env.num_envs, dtype=torch.int32, device=env.device)
 
@@ -232,9 +274,6 @@ class AssemblyVariantContext(ManagerTermBase):
         insertion, reset_insertions, grasps, grasp_middles = [], [], [], []
         axes, modes = [], []
         for variant in ASSEMBLY_VARIANTS:
-            entry = variant.insertion_keypoint.offsets[0]
-            rotations = entry.axis_angles if isinstance(entry, SymmetryOffsets) else ()
-            axis = next((axis for axis, angles in rotations if not angles), None)
             poses = variant.insertion_keypoint.offsets_group()
             insertion.append(poses)
             reset_poses = poses.clone()
@@ -248,27 +287,13 @@ class AssemblyVariantContext(ManagerTermBase):
             if isinstance(grasp, SymmetryOffsets):
                 middle = grasp.replace(offset=middle)
             grasp_middles.append(KeyPointCfg(offsets=(middle,)).offsets_group())
-            axes.append(axis or (0.0, 0.0, 1.0))
-            # Fixed frame, finite rotations, free axis, or free axis with observation twist removed.
-            modes.append(3 if variant.name.startswith("rod_insert_") else 2 if axis else int(bool(rotations)))
+            axis, mode = insertion_axis_and_mode(variant.insertion_keypoint, len(poses), variant.strip_insertion_twist)
+            axes.append(axis)
+            modes.append(mode)
 
         tip = self._offsets[:, _OFFSET_NAMES.index("fixed_tip")]
-        assembled = self._offsets[:, _OFFSET_NAMES.index("assembled")].contiguous()
-        tip_pos, tip_quat = math_utils.subtract_frame_transforms(
-            tip[:, :3], tip[:, 3:], assembled[:, :3], assembled[:, 3:]
-        )
-        width = max(map(len, insertion))
-        poses = torch.stack([torch.cat((group, group[:1].expand(width - len(group), -1))) for group in insertion]).to(
-            device
-        )
-        self.insertion_geometry = (
-            wp.from_torch(assembled, dtype=wp.transformf),
-            wp.from_torch(torch.cat((tip_pos, tip_quat), dim=-1), dtype=wp.transformf),
-            wp.from_torch(poses, dtype=wp.transformf),
-            wp.array([len(group) for group in insertion], dtype=wp.int32, device=device),
-            wp.array(axes, dtype=wp.vec3f, device=device),
-            wp.array(modes, dtype=wp.int32, device=device),
-        )
+        assembled = self._offsets[:, _OFFSET_NAMES.index("assembled")]
+        self.insertion_geometry = pack_insertion_geometry(insertion, assembled, tip, axes, modes, device)
         self._keypoint_tables = {}
         for name, groups in (
             ("held_align", reset_insertions),
@@ -287,12 +312,13 @@ class AssemblyVariantContext(ManagerTermBase):
             dim=self.num_envs,
             inputs=[
                 self.variant_ids_warp,
-                self.fixed_asset.data.root_link_pose_w.warp,
-                self.held_asset.data.root_link_pose_w.warp,
+                self.fixed_asset.data.body_link_pose_w.warp,
+                self.held_asset.data.body_link_pose_w.warp,
+                wp.vec2i(0, 0),
                 *self.insertion_geometry,
                 False,
             ],
-            outputs=[self.insertion_observations, self.insertion_progress],
+            outputs=[None, self.insertion_progress],
             device=self.device,
         )
         return self.insertion_progress_torch[:, :3], self.insertion_progress_torch[:, 3]

@@ -119,7 +119,7 @@ def test_symmetric_insertion_uses_equivalent_keypoints_and_shared_success() -> N
         asset.data = SimpleNamespace(
             root_pos_w=SimpleNamespace(torch=pose[:, :3]),
             root_quat_w=SimpleNamespace(torch=pose[:, 3:]),
-            root_link_pose_w=SimpleNamespace(warp=wp.from_torch(pose, dtype=wp.transformf)),
+            body_link_pose_w=SimpleNamespace(warp=wp.from_torch(pose[:, None], dtype=wp.transformf)),
         )
     env = SimpleNamespace(
         scene={"fixed_asset": fixed, "held_asset": held},
@@ -131,8 +131,8 @@ def test_symmetric_insertion_uses_equivalent_keypoints_and_shared_success() -> N
     task = "IsaacContrib-Factory-State-Heteroscedastic-Franka"
     task_cfg, _ = resolve_task_config(task, None, overrides=[])
     obs_cfg = task_cfg.observations.policy.held_asset_in_fixed_asset_frame
-    assert obs_cfg.func is factory_observations.insertion_pose_in_fixed_tip_frame
-    observe = obs_cfg.func
+    assert obs_cfg.func is factory_observations.target_asset_pose_in_root_asset_frame
+    observe = obs_cfg.func(obs_cfg, env)
     cfg = task_cfg.terminations.progress_context
     assert cfg.func is variant_progress_context
     progress = cfg.func(cfg, env)
@@ -413,8 +413,10 @@ def test_reset_partition_defaults_to_first_choice() -> None:
     torch.testing.assert_close(selected, torch.ones(4, dtype=torch.long))
 
 
-def test_pose_observation_supports_v1_static_offsets_without_variant_context() -> None:
-    """Keep the canonical observation usable by the static V1 composition."""
+def test_pose_observation_uses_static_assembly_symmetry_and_directed_body_frames() -> None:
+    """Run both static mating and directed body poses through the shared observation."""
+    from isaaclab_tasks.utils import resolve_task_config
+
     target_pose = wp.array(
         [[[8.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0], [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]]],
         dtype=wp.transformf,
@@ -442,6 +444,17 @@ def test_pose_observation_supports_v1_static_offsets_without_variant_context() -
     output = target_asset_pose_in_root_asset_frame(cfg, env)(env, **cfg.params)
     torch.testing.assert_close(output, torch.tensor([[1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]]))
 
+    env.scene.update(fixed_asset=env.scene["root"], held_asset=env.scene["target"])
+    task, _ = resolve_task_config("IsaacContrib-Factory-Franka", None, overrides=["presets=bnc"])
+    cfg = task.observations.policy.held_asset_in_fixed_asset_frame
+    assert cfg.func is target_asset_pose_in_root_asset_frame
+    observe = cfg.func(cfg, env)
+    target = wp.to_torch(target_pose)
+    target[0, 0, 3:] = torch.tensor([0.0, 0.0, 0.0, 1.0])
+    canonical = observe(env, **cfg.params).clone()
+    target[0, 0, 3:] = torch.tensor([0.0, 0.0, 1.0, 0.0])
+    torch.testing.assert_close(observe(env, **cfg.params), canonical, atol=1e-6, rtol=0.0)
+
 
 def test_policy_observes_scene_geometry_and_symmetric_mating_pose() -> None:
     """Combine scene geometry with one symmetry-aware mating-frame observation."""
@@ -460,7 +473,7 @@ def test_policy_observes_scene_geometry_and_symmetric_mating_pose() -> None:
         "flatten": True,
     }
     assert perception.scene_point_cloud.history_length == 0
-    assert policy.held_asset_in_fixed_asset_frame.func is factory_observations.insertion_pose_in_fixed_tip_frame
+    assert policy.held_asset_in_fixed_asset_frame.func is factory_observations.target_asset_pose_in_root_asset_frame
     assert policy.held_asset_in_fixed_asset_frame.history_length == 5
     assert policy.end_effector_vel_lin_ang_b.history_length == 5
     assert policy.joint_pos.history_length == 5

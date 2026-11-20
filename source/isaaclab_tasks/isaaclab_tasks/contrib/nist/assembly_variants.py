@@ -47,6 +47,10 @@ class AssemblyVariant:
     grasped_pose_range: dict[str, tuple[float, float]]
     grasped_pose_range_centered: dict[str, tuple[float, float]]
 
+    @property
+    def strip_insertion_twist(self) -> bool:
+        return self.name.startswith("rod_insert_")
+
 
 _ASSET_PAIRS = (
     (

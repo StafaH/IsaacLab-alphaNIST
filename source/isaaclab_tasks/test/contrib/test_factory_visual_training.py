@@ -853,7 +853,7 @@ def test_visual_success_accepts_equivalent_ends_without_relaxing_tolerances(axis
     fixed.data = SimpleNamespace(
         root_pos_w=SimpleNamespace(torch=fixed_pose[:, :3]),
         root_quat_w=SimpleNamespace(torch=fixed_pose[:, 3:]),
-        root_link_pose_w=SimpleNamespace(warp=wp.from_torch(fixed_pose, dtype=wp.transformf)),
+        body_link_pose_w=SimpleNamespace(warp=wp.from_torch(fixed_pose[:, None], dtype=wp.transformf)),
     )
     target_pos, target_quat = context.apply("assembled", fixed)
     relative_pos = torch.zeros(count, 3)
@@ -870,7 +870,7 @@ def test_visual_success_accepts_equivalent_ends_without_relaxing_tolerances(axis
     held.data = SimpleNamespace(
         root_pos_w=SimpleNamespace(torch=held_pose[:, :3]),
         root_quat_w=SimpleNamespace(torch=held_pose[:, 3:]),
-        root_link_pose_w=SimpleNamespace(warp=wp.from_torch(held_pose, dtype=wp.transformf)),
+        body_link_pose_w=SimpleNamespace(warp=wp.from_torch(held_pose[:, None], dtype=wp.transformf)),
     )
     cfg = FactoryFoveatedEnvCfg().terminations.progress_context
     env = SimpleNamespace(
