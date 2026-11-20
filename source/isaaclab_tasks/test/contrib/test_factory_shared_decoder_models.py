@@ -5,6 +5,9 @@
 
 """Shared decoder routing, gradient ownership and deployment exports."""
 
+import io
+
+import numpy as np
 import pytest
 import torch
 from rsl_rl.utils import resolve_callable
@@ -75,3 +78,48 @@ def test_each_branch_updates_common_decoder_and_only_its_selected_encoder(models
     )
     assert gradient_size(selected) > 0
     assert gradient_size(unselected) == 0
+
+
+def test_visual_inference_and_script_need_no_privileged_observations(models):
+    obs, actor, _ = models
+    actor.update_normalization(obs)
+    actor.eval()
+    visual = obs.select("proprio", "wrist_depth_1", "wrist_depth_2")
+    expected = actor(visual)
+    changed_state = obs.clone()
+    changed_state.pop(POLICY_BRANCH)
+    changed_state["policy"].fill_(1000)
+    changed_state["perception"].fill_(-1000)
+    torch.testing.assert_close(actor(changed_state), expected)
+    scripted = torch.jit.script(actor.as_jit())
+    buffer = io.BytesIO()
+    torch.jit.save(scripted, buffer)
+    buffer.seek(0)
+    reloaded = torch.jit.load(buffer)
+    inputs = tuple(visual[name] for name in ("proprio", "wrist_depth_1", "wrist_depth_2"))
+    torch.testing.assert_close(reloaded(*inputs), expected)
+    assert not any("state_encoder" in name for name in reloaded.state_dict())
+
+
+def test_onnx_export_matches_visual_actions_for_dynamic_batch(models, tmp_path):
+    ort = pytest.importorskip("onnxruntime")
+    obs, actor, _ = models
+    actor.update_normalization(obs)
+    actor.eval()
+    exported = actor.as_onnx()
+    path = tmp_path / "visual.onnx"
+    torch.onnx.export(
+        exported,
+        exported.get_dummy_inputs(),
+        path,
+        input_names=exported.input_names,
+        output_names=exported.output_names,
+        dynamic_axes={name: {0: "batch"} for name in (*exported.input_names, *exported.output_names)},
+        opset_version=18,
+        dynamo=False,
+    )
+    inputs = {name: obs[name].numpy() for name in exported.input_names}
+    session = ort.InferenceSession(str(path), providers=["CPUExecutionProvider"])
+    actual = session.run(None, inputs)[0]
+    visual = obs.select(*exported.input_names)
+    np.testing.assert_allclose(actual, actor(visual).detach().numpy(), rtol=1e-5, atol=1e-6)
