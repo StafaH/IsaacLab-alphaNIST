@@ -3,21 +3,12 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Build the Franka + FMB D405 wrist-camera layer for the AlphaNIST Newton Franka.
+"""Build ``franka_panda_alphanist_fmb_d405.usda``: the Newton Franka with the FMB D405 wrist mount.
 
-The layer references ``franka_panda_alphanist.usda`` and edits only ``panda_hand``:
+Inputs: the FMB "Franka D405 Wrist Mount" STEP exported as STL (mm, STEP frame) and Intel's
+``realsense2_description/meshes/d405.stl``.
 
-* moves the Hand 1.6 mm away from the flange (mount plate between flange and Hand);
-* replaces the Hand mass properties with Hand + mount + two RealSense D405 (weighed masses);
-* adds render meshes for the mount and both cameras;
-* adds two inflated collision boxes around the camera arms so policies keep clear of them.
-
-Inputs are the FMB mount mesh in its STEP frame (mm, from "Franka D405 Wrist Mount.step",
-https://functional-manipulation-benchmark.github.io/files/index.html) and Intel's
-``realsense2_description/meshes/d405.stl`` (mm). Geometry facts below were measured from the STEP.
-
-Usage:
-    python build_fmb_d405_wrist_usd.py MOUNT_STL D405_STL OUT_USDA [--margin 0.02] [--faces 4000]
+Usage: python build_franka_fmb_d405_wrist_usd.py MOUNT_STL D405_STL OUT_USDA [--margin 0.02] [--faces 4000]
 """
 
 import argparse

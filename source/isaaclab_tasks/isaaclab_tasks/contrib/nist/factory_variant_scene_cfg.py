@@ -40,7 +40,7 @@ def _variant_spawner(configs: tuple[RigidObjectCfg, ...]) -> sim_utils.MultiAsse
 
 
 def _newton_robot_cfg() -> ArticulationCfg:
-    """Newton Franka with the robot USD left selectable (``presets=fmb_d405_wrist``)."""
+    """Newton Franka, keeping the robot USD preset open."""
     cfg = resolve_presets(RobotArticulationCfg(), selected=("newton_mjwarp",))
     cfg.spawn.usd_path = assets.franka_newton_usd_path()
     return cfg
