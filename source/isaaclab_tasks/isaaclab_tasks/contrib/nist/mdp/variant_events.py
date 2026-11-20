@@ -507,3 +507,53 @@ class randomize_contact_damping_ratio(ManagerTermBase):
         zeta = math_utils.sample_uniform(*damping_ratio_range, (len(env_ids), self._kd.shape[1]), device=env.device)
         self._kd[env_ids] = 2.0 * zeta * self._ke[env_ids].sqrt()
         self._manager.add_model_change(ModelFlags.SHAPE_PROPERTIES)
+
+
+def offset_variant_held_asset_com(
+    env: ManagerBasedRLEnv,
+    env_ids: torch.Tensor | None,
+    asset_cfg: SceneEntityCfg,
+    offset_range: tuple[float, float] = (-0.002, 0.002),
+) -> None:
+    """Offset the held asset's center of mass by a uniform per-axis draw in ``offset_range`` [m]."""
+    asset = env.scene[asset_cfg.name]
+    if env_ids is None or isinstance(env_ids, slice):
+        env_ids = torch.arange(env.scene.num_envs, device=env.device)
+    coms = asset.data.body_com_pos_b.torch[env_ids].clone()
+    coms += math_utils.sample_uniform(*offset_range, coms.shape, device=env.device)
+    asset.set_coms_index(coms=coms.contiguous(), env_ids=env_ids)
+
+
+class randomize_variant_friction(ManagerTermBase):
+    """Draw the fixed asset's friction from ``friction_range`` in envs whose selected variant is in ``variants``."""
+
+    def __init__(self, cfg: EventTermCfg, env: ManagerBasedRLEnv):
+        super().__init__(cfg, env)
+        asset = env.scene[cfg.params["asset_cfg"].name]
+        model = env.sim.backend_manager.backend.model
+        self._manager = env.sim.backend_manager
+        self._mu = wp.to_torch(asset._root_view.get_attribute("shape_material_mu", model)[:, 0])
+        self._selected: torch.Tensor | None = None
+
+    def __call__(
+        self,
+        env: ManagerBasedRLEnv,
+        env_ids: torch.Tensor | None,
+        asset_cfg: SceneEntityCfg,
+        variants: tuple[str, ...],
+        friction_range: tuple[float, float],
+    ) -> None:
+        from newton import ModelFlags
+
+        if env_ids is None or isinstance(env_ids, slice):
+            env_ids = torch.arange(env.scene.num_envs, device=env.device)
+        context = assembly_variant_context(env)
+        if self._selected is None:
+            self._selected = torch.tensor([n in variants for n in context.variant_names], device=env.device)
+        env_ids = env_ids[self._selected[context.variant_ids[env_ids].long()]]
+        if env_ids.numel() == 0:
+            return
+        self._mu[env_ids] = math_utils.sample_uniform(
+            *friction_range, (len(env_ids), self._mu.shape[1]), device=env.device
+        )
+        self._manager.add_model_change(ModelFlags.SHAPE_PROPERTIES)
