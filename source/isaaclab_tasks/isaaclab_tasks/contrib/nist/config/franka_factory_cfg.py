@@ -19,7 +19,6 @@ from isaaclab_tasks.utils import PresetCfg, preset
 
 from .. import mdp
 from ..assembly_keypoints import PANDA_HAND
-from ..factory_assets_cfg import FRANKA_PANDA_NEWTON_CFG, FRANKA_PANDA_PHYSX_CFG
 from ..factory_presets import (
     EndEffectorBodyCfg,
     GripperGraspOffsetCfg,
@@ -28,6 +27,7 @@ from ..factory_presets import (
     JointEffortNamesCfg,
     RobotArticulationCfg,
 )
+from ..robots.franka_nominal_cfg import FRANKA_PANDA_NEWTON_CFG, FRANKA_PANDA_PHYSX_CFG
 
 EndEffectorBodyCfg.default = "panda_hand"
 GripperJointNamesCfg.default = ["panda_finger.*"]
