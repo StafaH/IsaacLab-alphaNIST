@@ -32,6 +32,7 @@ __all__ = [
     "sample_settled_asset_pose",
     "grasp_variant_held_asset",
     "reset_variant_end_effector_around_asset",
+    "insertion_pose_in_fixed_tip_frame",
     "target_asset_pose_in_root_asset_frame",
     "asset_link_velocity_in_root_asset_frame",
     "scene_point_cloud_b",
@@ -92,6 +93,7 @@ from .variant_events import (
 from .observations import (
     asset_link_velocity_in_root_asset_frame,
     scene_point_cloud_b,
+    insertion_pose_in_fixed_tip_frame,
     target_asset_pose_in_root_asset_frame,
 )
 from .rewards import action_l2_clamped, action_rate_l2_clamped, success_reward

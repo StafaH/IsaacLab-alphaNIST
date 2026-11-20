@@ -292,11 +292,11 @@ PPO and JIT/ONNX exports retain requested policy actions. Exported policies need
 the same action processing and action-history observations during deployment.
 No environment subclass or capped-policy export adapter is used.
 
-## Optional symmetry-aware insertion
+## Symmetry-aware insertion
 
-Select `presets=face_independent_nuts` on the controller-aware or heteroscedastic
-Factory task. The task uses equivalent keypoints for insertion success, policy
-pose observations, and reset generation. Nuts and rods allow either end or face,
+NIST variant tasks use equivalent keypoints for insertion success, policy pose
+observations, and reset generation by default. This changes the pose features
+and success criteria seen by existing variant checkpoints. Nuts and rods allow either end or face,
 and the 4 mm square peg allows quarter turns. Rectangular 8, 12, and 16 mm pegs and
 the BNC connector allow half turns. Gears allow rotation around the shaft axis.
 BNC and gears keep the authored insertion end.

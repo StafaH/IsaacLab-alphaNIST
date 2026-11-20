@@ -74,7 +74,7 @@ class _MeshAsset:
         self.mesh_variant_ids.torch[env_ids] = variant_ids
 
 
-def _variant_context(use_symmetry: bool = False) -> tuple[AssemblyVariantContext, _MeshAsset, _MeshAsset]:
+def _variant_context() -> tuple[AssemblyVariantContext, _MeshAsset, _MeshAsset]:
     ids = torch.arange(len(ASSEMBLY_VARIANTS), dtype=torch.int32)
     fixed, held = _MeshAsset(ids), _MeshAsset(ids)
     env = SimpleNamespace(
@@ -92,7 +92,6 @@ def _variant_context(use_symmetry: bool = False) -> tuple[AssemblyVariantContext
             "fixed_asset_cfg": SceneEntityCfg("fixed_asset"),
             "held_asset_cfg": SceneEntityCfg("held_asset"),
             "variant_names": ASSEMBLY_VARIANT_NAMES,
-            "use_symmetry": use_symmetry,
         },
     )
     return AssemblyVariantContext(cfg, env), fixed, held
@@ -103,10 +102,10 @@ def test_symmetric_insertion_uses_equivalent_keypoints_and_shared_success() -> N
     """Check both nut faces, seating limits and discrete peg yaw in real variant frames."""
     from isaaclab_tasks.contrib.nist import assembly_keypoints as keypoints
     from isaaclab_tasks.contrib.nist.mdp.rewards import success_reward
-    from isaaclab_tasks.contrib.nist.mdp.terminations import KeypointVariantProgress, success_termination
+    from isaaclab_tasks.contrib.nist.mdp.terminations import success_termination, variant_progress_context
     from isaaclab_tasks.utils import resolve_task_config
 
-    context, fixed, held = _variant_context(use_symmetry=True)
+    context, fixed, held = _variant_context()
     count = len(ASSEMBLY_VARIANTS)
     fixed_pos = torch.tensor([[0.4, -0.2, 0.3]]).repeat(count, 1)
     fixed_pos[:, 0] += torch.arange(count) * 0.1
@@ -126,15 +125,13 @@ def test_symmetric_insertion_uses_equivalent_keypoints_and_shared_success() -> N
         event_manager=SimpleNamespace(get_term_cfg=lambda _: SimpleNamespace(func=context)),
     )
     task = "IsaacContrib-Factory-State-Heteroscedastic-Franka"
-    default_env, _ = resolve_task_config(task, None, overrides=[])
-    selected_env, _ = resolve_task_config(task, None, overrides=["presets=face_independent_nuts"])
-    assert selected_env.events.assembly_variants.params["use_symmetry"]
-    obs_cfg = selected_env.observations.policy.held_asset_in_fixed_asset_frame
-    assert obs_cfg.params["use_insertion_symmetry"]
-    observe = factory_observations.target_asset_pose_in_root_asset_frame(obs_cfg, env)
-    cfg = selected_env.terminations.progress_context
-    assert default_env.terminations.progress_context.func != cfg.func
-    progress = KeypointVariantProgress(cfg, env)
+    task_cfg, _ = resolve_task_config(task, None, overrides=[])
+    obs_cfg = task_cfg.observations.policy.held_asset_in_fixed_asset_frame
+    assert obs_cfg.func is factory_observations.insertion_pose_in_fixed_tip_frame
+    observe = obs_cfg.func(obs_cfg, env)
+    cfg = task_cfg.terminations.progress_context
+    assert cfg.func is variant_progress_context
+    progress = cfg.func(cfg, env)
     env.termination_manager = SimpleNamespace(get_term_cfg=lambda _: SimpleNamespace(func=progress))
 
     # Independent collision face heights and legacy-depth target planes [m], ordered M4/M8/M12/M16.
@@ -362,7 +359,9 @@ def test_context_gathers_all_variant_geometry_from_mesh_ids() -> None:
     torch.manual_seed(7)
     expected_profile = [AssemblyProfile(variant.profile).sample((0.0, 0.0), 1, "cpu") for variant in ASSEMBLY_VARIANTS]
     torch.testing.assert_close(profile_pos, torch.cat([sample[0] for sample in expected_profile]))
-    torch.testing.assert_close(profile_quat, torch.cat([sample[1] for sample in expected_profile]))
+    pegs = torch.tensor([variant.name.startswith("peg_insert_") for variant in ASSEMBLY_VARIANTS])
+    torch.testing.assert_close(profile_quat[~pegs], torch.cat([sample[1] for sample in expected_profile])[~pegs])
+    torch.testing.assert_close(profile_quat[pegs], identity[pegs])
     torch.testing.assert_close(context.one_hot(), torch.eye(len(ASSEMBLY_VARIANTS)))
 
     prepared = env_ids.flip(0)
@@ -533,8 +532,8 @@ def test_pose_observation_supports_v1_static_offsets_without_variant_context() -
     torch.testing.assert_close(output, torch.tensor([[1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]]))
 
 
-def test_policy_observes_scene_geometry_and_directed_mating_pose() -> None:
-    """Combine scene geometry with one directed mating-frame observation."""
+def test_policy_observes_scene_geometry_and_symmetric_mating_pose() -> None:
+    """Combine scene geometry with one symmetry-aware mating-frame observation."""
     observations = FactoryVariantObservationsCfg()
     policy = observations.policy
     perception = observations.perception
@@ -550,13 +549,7 @@ def test_policy_observes_scene_geometry_and_directed_mating_pose() -> None:
         "flatten": True,
     }
     assert perception.scene_point_cloud.history_length == 0
-    assert policy.held_asset_in_fixed_asset_frame.func is target_asset_pose_in_root_asset_frame
-    assert policy.held_asset_in_fixed_asset_frame.params == {
-        "target_asset_cfg": SceneEntityCfg("held_asset"),
-        "root_asset_cfg": SceneEntityCfg("fixed_asset"),
-        "target_asset_offset": "held_align",
-        "root_asset_offset": "fixed_tip",
-    }
+    assert policy.held_asset_in_fixed_asset_frame.func is factory_observations.insertion_pose_in_fixed_tip_frame
     assert policy.held_asset_in_fixed_asset_frame.history_length == 5
     assert policy.end_effector_vel_lin_ang_b.history_length == 5
     assert policy.joint_pos.history_length == 5

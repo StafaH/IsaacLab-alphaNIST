@@ -385,7 +385,7 @@ class reset_variant_end_effector_around_asset(ManagerTermBase):
         pos_b, quat_b = self.solver._compute_frame_pose()
         robot_root_pos_w = wp.to_torch(self.robot.data.root_link_pos_w)[env_ids]
         robot_root_quat_w = wp.to_torch(self.robot.data.root_link_quat_w)[env_ids]
-        if self.variants.use_symmetry and self.fixed_asset_offset == "held_grasp_middle" and not upright_gripper:
+        if self.fixed_asset_offset == "held_grasp_middle" and not upright_gripper:
             _, gripper_quat_w = math_utils.combine_frame_transforms(
                 robot_root_pos_w, robot_root_quat_w, pos_b[env_ids], quat_b[env_ids]
             )

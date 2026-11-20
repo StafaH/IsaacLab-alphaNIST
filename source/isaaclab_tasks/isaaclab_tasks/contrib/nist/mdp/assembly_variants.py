@@ -42,7 +42,6 @@ class AssemblyVariantContext(ManagerTermBase):
         if names != ASSEMBLY_VARIANT_NAMES:
             raise ValueError("Scene and assembly variant order differ.")
 
-        self.use_symmetry = cfg.params.get("use_symmetry", False)
         self.variant_names = names
         self.fixed_asset: RigidObject = env.scene[cfg.params["fixed_asset_cfg"].name]
         self.held_asset: RigidObject = env.scene[cfg.params["held_asset_cfg"].name]
@@ -94,13 +93,10 @@ class AssemblyVariantContext(ManagerTermBase):
                         for segment in variant.profile.segments
                     ]
                 )
-                if self.use_symmetry
-                else variant.profile
             )
             for variant in ASSEMBLY_VARIANTS
         )
-        if self.use_symmetry:
-            self._prepare_symmetry(env.device)
+        self._prepare_symmetry(env.device)
         self._next_variant_ids = torch.zeros(env.num_envs, dtype=torch.int32, device=env.device)
 
     @property
@@ -130,7 +126,6 @@ class AssemblyVariantContext(ManagerTermBase):
         fixed_asset_cfg: SceneEntityCfg,
         held_asset_cfg: SceneEntityCfg,
         variant_names: tuple[str, ...],
-        use_symmetry: bool = False,
     ) -> None:
         self.select(env_ids)
 
@@ -281,8 +276,6 @@ class AssemblyVariantContext(ManagerTermBase):
         self, name: str, pos: torch.Tensor, quat: torch.Tensor, env_ids: torch.Tensor
     ) -> tuple[torch.Tensor, torch.Tensor]:
         """Solve a root pose using one valid equivalent keypoint per reset environment."""
-        if not self.use_symmetry:
-            return self.subtract(name, pos, quat, env_ids)
         ids = self._rows(env_ids)
         poses, counts = self._keypoint_tables[name]
         choices = (torch.rand(len(env_ids), device=pos.device) * counts[ids]).long()

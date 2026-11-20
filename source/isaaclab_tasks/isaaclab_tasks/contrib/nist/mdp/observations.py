@@ -263,15 +263,22 @@ class scene_point_cloud_b(ManagerTermBase):
         return self._output_torch
 
 
+class insertion_pose_in_fixed_tip_frame(ManagerTermBase):
+    """Observe the closest equivalent insertion pose in the fixed asset's tip frame."""
+
+    def __init__(self, cfg: ObservationTermCfg, env: ManagerBasedEnv):
+        super().__init__(cfg, env)
+        self.variants = assembly_variant_context(env)
+
+    def __call__(self, env: ManagerBasedEnv) -> torch.Tensor:
+        return self.variants.observe_insertion()
+
+
 class target_asset_pose_in_root_asset_frame(ManagerTermBase):
     """Pose of one asset frame expressed in another, with static or variant offsets."""
 
     def __init__(self, cfg: ObservationTermCfg, env: ManagerBasedEnv):
         super().__init__(cfg, env)
-        self._insertion_context = None
-        if cfg.params.get("use_insertion_symmetry", False):
-            self._insertion_context = assembly_variant_context(env)
-            return
         target_asset_cfg: SceneEntityCfg = cfg.params["target_asset_cfg"]
         root_asset_cfg: SceneEntityCfg = cfg.params.get("root_asset_cfg", SceneEntityCfg("robot"))
         target_asset: RigidObject | Articulation = env.scene[target_asset_cfg.name]
@@ -310,11 +317,8 @@ class target_asset_pose_in_root_asset_frame(ManagerTermBase):
         root_asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
         target_asset_offset: Offset | str = _IDENTITY_OFFSET,
         root_asset_offset: Offset | str = _IDENTITY_OFFSET,
-        use_insertion_symmetry: bool = False,
     ) -> torch.Tensor:
         """Return position [m] and quaternion (x, y, z, w), shape ``(num_envs, 7)``."""
-        if self._insertion_context is not None:
-            return self._insertion_context.observe_insertion()
         wp.launch(
             _relative_asset_pose,
             dim=self.num_envs,
