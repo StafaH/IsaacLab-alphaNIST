@@ -15,8 +15,6 @@ from isaaclab.utils import configclass
 from . import mdp
 from .assembly_variants import ASSEMBLY_VARIANT_NAMES
 from .factory_env_cfg import (
-    FIXED_ASSET_MATERIAL_EVENT,
-    HELD_ASSET_MATERIAL_EVENT,
     JOINT_CONTROL_DIAGNOSTICS_EVENT,
     NEWTON_SOLVER_RESET_REWARD,
     NEWTON_SOLVER_RESET_TERMINATION,
@@ -97,9 +95,57 @@ class FactoryVariantEventCfg:
     robot_material = ROBOT_MATERIAL_EVENT
     reset_strategies = VARIANT_ACCUMULATOR_RESET
     joint_control_stats = JOINT_CONTROL_DIAGNOSTICS_EVENT
-    # Native selection restores member materials; randomize the selected rows afterwards.
-    held_asset_material = HELD_ASSET_MATERIAL_EVENT.replace(mode="reset")
-    fixed_asset_material = FIXED_ASSET_MATERIAL_EVENT.replace(mode="reset")
+    # PLA fingertips, acrylic board.
+    finger_material = EventTerm(
+        func=mdp.randomize_rigid_body_material,  # type: ignore
+        mode="startup",
+        params={
+            "static_friction_range": (0.3, 0.5),
+            "dynamic_friction_range": (0.3, 0.5),
+            "restitution_range": (0.0, 0.0),
+            "num_buckets": 64,
+            "asset_cfg": SceneEntityCfg("robot", body_names="panda_(left|right)finger"),
+        },
+    )
+    board_material = EventTerm(
+        func=mdp.randomize_rigid_body_material,  # type: ignore
+        mode="startup",
+        params={
+            "static_friction_range": (0.35, 0.5),
+            "dynamic_friction_range": (0.35, 0.5),
+            "restitution_range": (0.0, 0.0),
+            "num_buckets": 64,
+            "asset_cfg": SceneEntityCfg("nistboard"),
+        },
+    )
+    table_material = EventTerm(
+        func=mdp.randomize_rigid_body_material,  # type: ignore
+        mode="startup",
+        params={
+            "static_friction_range": (0.3, 0.6),
+            "dynamic_friction_range": (0.3, 0.6),
+            "restitution_range": (0.0, 0.0),
+            "num_buckets": 64,
+            "asset_cfg": SceneEntityCfg("table"),
+        },
+    )
+    variant_properties = EventTerm(
+        func=mdp.randomize_variant_asset_properties,
+        mode="reset",
+        params={
+            "fixed_asset_cfg": SceneEntityCfg("fixed_asset"),
+            "held_asset_cfg": SceneEntityCfg("held_asset"),
+            "held_friction": ((0.15, 1.0), "uniform"),
+            "fixed_friction": ((0.15, 1.0), "uniform"),
+            "damping_ratio": ((0.5, 1.0), "uniform"),
+            "restitution": ((0.0, 0.0), "uniform"),
+            "mass_scale": ((0.25, 4.0), "log_uniform"),
+            "com_offset": ((-0.002, 0.002), "uniform"),
+            # The holes are part of the acrylic plate.
+            "acrylic_variants": tuple(n for n in ASSEMBLY_VARIANT_NAMES if n.startswith(("rod_insert", "peg_insert"))),
+            "acrylic_friction": ((0.35, 0.5), "uniform"),
+        },
+    )
 
 
 @configclass

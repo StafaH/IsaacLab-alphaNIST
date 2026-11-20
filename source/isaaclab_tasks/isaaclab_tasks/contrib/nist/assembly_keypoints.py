@@ -144,10 +144,10 @@ class NistBoardKeyPointsCfg:
 
     bnc_plug: Offset = Offset(pos=(0.2797, -0.1915, 0.0), quat=(0.7071, 0.7071, 0.0, 0.0))
     bnc_socket: Offset = Offset(pos=(0.2797, -0.1915, 0.0), quat=(0.7071, 0.7071, 0.0, 0.0))
-    dsub_plug: Offset = Offset(pos=(0.2129, -0.2659, -0.019), quat=(0.7071, -0.7071, 0.0, 0.0))
-    dsub_socket: Offset = Offset(pos=(0.2129, -0.2659, -0.019), quat=(0.7071, -0.7071, 0.0, 0.0))
-    rj45_plug: Offset = Offset(pos=(0.3473, -0.3415, 0.0), quat=(0.0, 1.0, 0.0, 0.0))
-    rj45_socket: Offset = Offset(pos=(0.3473, -0.3415, 0.0), quat=(0.0, 1.0, 0.0, 0.0))
+    dsub_plug: Offset = Offset(pos=(0.2129, -0.2659, -0.0405), quat=(0.7071, -0.7071, 0.0, 0.0))
+    dsub_socket: Offset = Offset(pos=(0.2129, -0.2659, -0.0405), quat=(0.7071, -0.7071, 0.0, 0.0))
+    rj45_plug: Offset = Offset(pos=(0.3473, -0.3415, -0.004), quat=(0.0, 1.0, 0.0, 0.0))
+    rj45_socket: Offset = Offset(pos=(0.3473, -0.3415, -0.004), quat=(0.0, 1.0, 0.0, 0.0))
     waterproof_plug: Offset = Offset(pos=(0.1981, -0.1166, -0.0002), quat=(0.0, 1.0, 0.0, 0.0))
     waterproof_socket: Offset = Offset(pos=(0.1981, -0.1166, -0.0002), quat=(0.0, 1.0, 0.0, 0.0))
     usba_plug: Offset = Offset(pos=(0.2721, -0.0415, -0.0001), quat=(0.7071, 0.7071, 0.0, 0.0))
@@ -162,23 +162,23 @@ class NistBoardKeyPointsCfg:
     nut_m16: Offset = Offset(pos=(0.04715, -0.3416, 0.0094), quat=(1.0, 0.0, 0.0, 0.0))
     bolt_m16: Offset = Offset(pos=(0.04715, -0.3416, 0.0194), quat=(1.0, 0.0, 0.0, 0.0))
 
-    rectangular_peg_4mm: Offset = Offset(pos=(0.1971, -0.1915, -0.0003), quat=(0.7071, -0.7071, 0.0, 0.0))
-    rectangular_hole_4mm: Offset = Offset(pos=(0.1971, -0.1915, -0.0003), quat=(0.7071, -0.7071, 0.0, 0.0))
-    rectangular_peg_8mm: Offset = Offset(pos=(0.2717, -0.2659, -0.0003), quat=(0.7071, -0.7071, 0.0, 0.0))
-    rectangular_hole_8mm: Offset = Offset(pos=(0.2717, -0.2659, -0.0003), quat=(0.7071, -0.7071, 0.0, 0.0))
-    rectangular_peg_12mm: Offset = Offset(pos=(0.1971, -0.0413, -0.0003), quat=(0.0, 1.0, 0.0, 0.0))
-    rectangular_hole_12mm: Offset = Offset(pos=(0.1971, -0.0413, -0.0003), quat=(0.0, 1.0, 0.0, 0.0))
-    rectangular_peg_16mm: Offset = Offset(pos=(0.3472, -0.0413, -0.0003), quat=(0.7071, 0.7071, 0.0, 0.0))
-    rectangular_hole_16mm: Offset = Offset(pos=(0.3472, -0.0413, -0.0003), quat=(0.7071, 0.7071, 0.0, 0.0))
+    rectangular_peg_4mm: Offset = Offset(pos=(0.1971, -0.1915, 0.0087), quat=(0.7071, -0.7071, 0.0, 0.0))
+    rectangular_hole_4mm: Offset = Offset(pos=(0.1971, -0.1915, 0.0087), quat=(0.7071, -0.7071, 0.0, 0.0))
+    rectangular_peg_8mm: Offset = Offset(pos=(0.2717, -0.2659, 0.0087), quat=(0.7071, -0.7071, 0.0, 0.0))
+    rectangular_hole_8mm: Offset = Offset(pos=(0.2717, -0.2659, 0.0087), quat=(0.7071, -0.7071, 0.0, 0.0))
+    rectangular_peg_12mm: Offset = Offset(pos=(0.1971, -0.0413, 0.0087), quat=(0.0, 1.0, 0.0, 0.0))
+    rectangular_hole_12mm: Offset = Offset(pos=(0.1971, -0.0413, 0.0087), quat=(0.0, 1.0, 0.0, 0.0))
+    rectangular_peg_16mm: Offset = Offset(pos=(0.3472, -0.0413, 0.0087), quat=(0.7071, 0.7071, 0.0, 0.0))
+    rectangular_hole_16mm: Offset = Offset(pos=(0.3472, -0.0413, 0.0087), quat=(0.7071, 0.7071, 0.0, 0.0))
 
-    rod_4mm: Offset = Offset(pos=(0.3473, -0.1918, -0.0001), quat=(0.7071, -0.7071, 0.0, 0.0))
-    hole_4mm: Offset = Offset(pos=(0.3473, -0.1918, -0.0001), quat=(0.7071, -0.7071, 0.0, 0.0))
-    rod_8mm: Offset = Offset(pos=(0.3473, -0.1164, -0.0001), quat=(0.7071, -0.7071, 0.0, 0.0))
-    hole_8mm: Offset = Offset(pos=(0.3473, -0.1164, -0.0001), quat=(0.7071, -0.7071, 0.0, 0.0))
-    rod_12mm: Offset = Offset(pos=(0.1226, -0.0422, -0.0001), quat=(0.7071, -0.7071, 0.0, 0.0))
-    hole_12mm: Offset = Offset(pos=(0.1226, -0.0422, -0.0001), quat=(0.7071, -0.7071, 0.0, 0.0))
-    rod_16mm: Offset = Offset(pos=(0.1221, -0.2665, -0.0001), quat=(0.7071, -0.7071, 0.0, 0.0))
-    hole_16mm: Offset = Offset(pos=(0.1221, -0.2665, -0.0001), quat=(0.7071, -0.7071, 0.0, 0.0))
+    rod_4mm: Offset = Offset(pos=(0.3473, -0.1918, 0.0089), quat=(0.7071, -0.7071, 0.0, 0.0))
+    hole_4mm: Offset = Offset(pos=(0.3473, -0.1918, 0.0089), quat=(0.7071, -0.7071, 0.0, 0.0))
+    rod_8mm: Offset = Offset(pos=(0.3473, -0.1164, 0.0089), quat=(0.7071, -0.7071, 0.0, 0.0))
+    hole_8mm: Offset = Offset(pos=(0.3473, -0.1164, 0.0089), quat=(0.7071, -0.7071, 0.0, 0.0))
+    rod_12mm: Offset = Offset(pos=(0.1226, -0.0422, 0.0089), quat=(0.7071, -0.7071, 0.0, 0.0))
+    hole_12mm: Offset = Offset(pos=(0.1226, -0.0422, 0.0089), quat=(0.7071, -0.7071, 0.0, 0.0))
+    rod_16mm: Offset = Offset(pos=(0.1221, -0.2665, 0.0089), quat=(0.7071, -0.7071, 0.0, 0.0))
+    hole_16mm: Offset = Offset(pos=(0.1221, -0.2665, 0.0089), quat=(0.7071, -0.7071, 0.0, 0.0))
 
     large_gear: Offset = Offset(pos=(0.0474, -0.1713, -0.0002), quat=(-0.7071, 0.7071, 0.0, 0.0))
     medium_gear: Offset = Offset(pos=(0.0427, -0.1718, -0.0002), quat=(0.78531, -0.6191, 0.0, 0.0))
@@ -361,7 +361,7 @@ class LargeGearKeyPointsCfg:
 @configclass
 class Hole16MMKeyPointsCfg:
     hole_tip_offset: Offset = Offset(pos=(0.0, 0.0, 0.009))
-    inserted_peg_base_offset: Offset = Offset(pos=(0.0, 0.0, 0.0))
+    inserted_peg_base_offset: Offset = Offset(pos=(0.0, 0.0, -0.018))
 
 
 @configclass
@@ -376,7 +376,7 @@ class Rod16MMKeyPointsCfg:
 @configclass
 class Hole12MMKeyPointsCfg:
     hole_tip_offset: Offset = Offset(pos=(0.0, 0.0, 0.009))
-    inserted_peg_base_offset: Offset = Offset(pos=(0.0, 0.0, 0.0))
+    inserted_peg_base_offset: Offset = Offset(pos=(0.0, 0.0, -0.018))
 
 
 @configclass
@@ -391,7 +391,7 @@ class Rod12MMKeyPointsCfg:
 @configclass
 class Hole8MMKeyPointsCfg:
     hole_tip_offset: Offset = Offset(pos=(0.0, 0.0, 0.009))
-    inserted_peg_base_offset: Offset = Offset(pos=(0.0, 0.0, 0.0))
+    inserted_peg_base_offset: Offset = Offset(pos=(0.0, 0.0, -0.018))
 
 
 @configclass
@@ -406,7 +406,7 @@ class Rod8MMKeyPointsCfg:
 @configclass
 class Hole4MMKeyPointsCfg:
     hole_tip_offset: Offset = Offset(pos=(0.0, 0.0, 0.009))
-    inserted_peg_base_offset: Offset = Offset(pos=(0.0, 0.0, 0.0))
+    inserted_peg_base_offset: Offset = Offset(pos=(0.0, 0.0, -0.018))
 
 
 @configclass
@@ -437,7 +437,7 @@ class RectangularHole16MMKeyPointsCfg:
     above_hole_tip_offset: Offset = Offset(pos=(0.0, 0.0, 0.015))
     one_mm_above_hole_tip_offset: Offset = Offset(pos=(0.0, 0.0, 0.01))
     hole_tip_offset: Offset = Offset(pos=(0.0, 0.0, 0.009))
-    inserted_peg_base_offset: Offset = Offset(pos=(0.0, 0.0, 0.0))
+    inserted_peg_base_offset: Offset = Offset(pos=(0.0, 0.0, -0.018))
 
 
 @configclass
@@ -454,7 +454,7 @@ class RectangularHole12MMKeyPointsCfg:
     above_hole_tip_offset: Offset = Offset(pos=(0.0, 0.0, 0.015))
     one_mm_above_hole_tip_offset: Offset = Offset(pos=(0.0, 0.0, 0.01))
     hole_tip_offset: Offset = Offset(pos=(0.0, 0.0, 0.009))
-    inserted_peg_base_offset: Offset = Offset(pos=(0.0, 0.0, 0.0))
+    inserted_peg_base_offset: Offset = Offset(pos=(0.0, 0.0, -0.018))
 
 
 @configclass
@@ -471,7 +471,7 @@ class RectangularHole8MMKeyPointsCfg:
     above_hole_tip_offset: Offset = Offset(pos=(0.0, 0.0, 0.015))
     one_mm_above_hole_tip_offset: Offset = Offset(pos=(0.0, 0.0, 0.01))
     hole_tip_offset: Offset = Offset(pos=(0.0, 0.0, 0.009))
-    inserted_peg_base_offset: Offset = Offset(pos=(0.0, 0.0, 0.0))
+    inserted_peg_base_offset: Offset = Offset(pos=(0.0, 0.0, -0.018))
 
 
 @configclass
@@ -488,7 +488,7 @@ class RectangularHole4MMKeyPointsCfg:
     above_hole_tip_offset: Offset = Offset(pos=(0.0, 0.0, 0.015))
     one_mm_above_hole_tip_offset: Offset = Offset(pos=(0.0, 0.0, 0.01))
     hole_tip_offset: Offset = Offset(pos=(0.0, 0.0, 0.009))
-    inserted_peg_base_offset: Offset = Offset(pos=(0.0, 0.0, 0.0))
+    inserted_peg_base_offset: Offset = Offset(pos=(0.0, 0.0, -0.018))
 
 
 # =============================================================================
@@ -544,8 +544,8 @@ class BNCSocketKeyPointsCfg:
 @configclass
 class DSUBPlugKeyPointsCfg:
     insertion_tip: Offset = Offset(pos=(0.0, 0.0, 0.0))
-    grasp_point: Offset = Offset(pos=(0.0, 0.0, 0.0125))
-    grasp_diameter: float = 0.0115
+    grasp_point: Offset = Offset(pos=(0.0, 0.0, 0.0345))
+    grasp_diameter: float = 0.0165
 
 
 @configclass

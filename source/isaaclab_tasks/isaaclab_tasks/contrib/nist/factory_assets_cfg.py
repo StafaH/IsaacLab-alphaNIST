@@ -230,16 +230,20 @@ TABLE_CFG = RigidObjectCfg(
 
 x, y, z = NIST_BOARD_CFG.nist_board_center.pos
 # NIST Board
+# Measured board top height above the table.
+NIST_BOARD_TOP_HEIGHT = 0.0305
 NISTBOARD_CFG = RigidObjectCfg(
     prim_path="{ENV_REGEX_NS}/NistBoard",
     spawn=sim_utils.UsdFileCfg(
-        usd_path=f"{ASSET_DIR}/NIST/Taskboard/nistboard.usd",
+        usd_path=str(Path(__file__).parent / "assets/NIST/Taskboard/nistboard_real2sim.usda"),
         rigid_props=sim_utils.RigidBodyPropertiesCfg(kinematic_enabled=True),
         scale=(1.0, 1.0, 1.0),
         physics_material=ASSEMBLY_CONTACT_MATERIAL_CFG,
         make_uninstanceable=True,
     ),
-    init_state=RigidObjectCfg.InitialStateCfg(pos=(0.65 - x, 0.0 - y, 0.0206 - z), rot=(0.0, 1.0, 0.0, 0.0)),
+    init_state=RigidObjectCfg.InitialStateCfg(
+        pos=(0.65 - x, 0.0 - y, NIST_BOARD_TOP_HEIGHT - z), rot=(0.0, 1.0, 0.0, 0.0)
+    ),
 )
 
 ##
@@ -266,7 +270,7 @@ NUT_M16_CFG: RigidObjectCfg = RigidObjectCfg(
         usd_path=f"{ASSET_DIR}/NIST/nut_m16.usd",
         rigid_props=ASSEMBLY_PLUG_RIGID_BODY_PROPS_CFG,
         activate_contact_sensors=True,
-        mass_props=sim_utils.MassPropertiesCfg(mass=0.03),
+        mass_props=sim_utils.MassPropertiesCfg(mass=0.029),
         collision_props=ASSEMBLY_PLUG_COLLISION_PROPS_CFG,
         physics_material=ASSEMBLY_CONTACT_MATERIAL_CFG,
     ),
@@ -292,7 +296,7 @@ NUT_M12_CFG: RigidObjectCfg = RigidObjectCfg(
         usd_path=f"{ASSET_DIR}/NIST/nut_m12.usd",
         rigid_props=ASSEMBLY_PLUG_RIGID_BODY_PROPS_CFG,
         activate_contact_sensors=True,
-        mass_props=sim_utils.MassPropertiesCfg(mass=0.03),
+        mass_props=sim_utils.MassPropertiesCfg(mass=0.015),
         collision_props=ASSEMBLY_PLUG_COLLISION_PROPS_CFG,
         physics_material=ASSEMBLY_CONTACT_MATERIAL_CFG,
     ),
@@ -318,7 +322,7 @@ NUT_M8_CFG: RigidObjectCfg = RigidObjectCfg(
         usd_path=f"{ASSET_DIR}/NIST/nut_m8.usd",
         rigid_props=ASSEMBLY_PLUG_RIGID_BODY_PROPS_CFG,
         activate_contact_sensors=True,
-        mass_props=sim_utils.MassPropertiesCfg(mass=0.03),
+        mass_props=sim_utils.MassPropertiesCfg(mass=0.004),
         collision_props=ASSEMBLY_PLUG_COLLISION_PROPS_CFG,
         physics_material=ASSEMBLY_CONTACT_MATERIAL_CFG,
     ),
@@ -344,7 +348,7 @@ NUT_M4_CFG: RigidObjectCfg = RigidObjectCfg(
         usd_path=f"{ASSET_DIR}/NIST/nut_m4.usd",
         rigid_props=ASSEMBLY_PLUG_RIGID_BODY_PROPS_CFG,
         activate_contact_sensors=True,
-        mass_props=sim_utils.MassPropertiesCfg(mass=0.03),
+        mass_props=sim_utils.MassPropertiesCfg(mass=0.0005),
         collision_props=ASSEMBLY_PLUG_COLLISION_PROPS_CFG,
         physics_material=ASSEMBLY_CONTACT_MATERIAL_CFG,
     ),
@@ -369,7 +373,7 @@ ROD_16MM_CFG: RigidObjectCfg = RigidObjectCfg(
         usd_path=f"{ASSET_DIR}/NIST/round_peg_16mm.usd",
         rigid_props=ASSEMBLY_PLUG_RIGID_BODY_PROPS_CFG,
         activate_contact_sensors=True,
-        mass_props=sim_utils.MassPropertiesCfg(mass=0.019),
+        mass_props=sim_utils.MassPropertiesCfg(mass=0.078),
         collision_props=ASSEMBLY_PLUG_COLLISION_PROPS_CFG,
         physics_material=ASSEMBLY_CONTACT_MATERIAL_CFG,
     ),
@@ -395,7 +399,7 @@ ROD_12MM_CFG: RigidObjectCfg = RigidObjectCfg(
         usd_path=f"{ASSET_DIR}/NIST/round_peg_12mm.usd",
         rigid_props=ASSEMBLY_PLUG_RIGID_BODY_PROPS_CFG,
         activate_contact_sensors=True,
-        mass_props=sim_utils.MassPropertiesCfg(mass=0.019),
+        mass_props=sim_utils.MassPropertiesCfg(mass=0.044),
         collision_props=ASSEMBLY_PLUG_COLLISION_PROPS_CFG,
         physics_material=ASSEMBLY_CONTACT_MATERIAL_CFG,
     ),
@@ -421,7 +425,7 @@ ROD_8MM_CFG: RigidObjectCfg = RigidObjectCfg(
         usd_path=f"{ASSET_DIR}/NIST/round_peg_8mm.usd",
         rigid_props=ASSEMBLY_PLUG_RIGID_BODY_PROPS_CFG,
         activate_contact_sensors=True,
-        mass_props=sim_utils.MassPropertiesCfg(mass=0.019),
+        mass_props=sim_utils.MassPropertiesCfg(mass=0.02),
         collision_props=ASSEMBLY_PLUG_COLLISION_PROPS_CFG,
         physics_material=ASSEMBLY_CONTACT_MATERIAL_CFG,
     ),
@@ -447,7 +451,7 @@ ROD_4MM_CFG: RigidObjectCfg = RigidObjectCfg(
         usd_path=f"{ASSET_DIR}/NIST/round_peg_4mm.usd",
         rigid_props=ASSEMBLY_PLUG_RIGID_BODY_PROPS_CFG,
         activate_contact_sensors=True,
-        mass_props=sim_utils.MassPropertiesCfg(mass=0.019),
+        mass_props=sim_utils.MassPropertiesCfg(mass=0.005),
         collision_props=ASSEMBLY_PLUG_COLLISION_PROPS_CFG,
         physics_material=ASSEMBLY_CONTACT_MATERIAL_CFG,
     ),
@@ -473,7 +477,7 @@ RECTANGULAR_PEG_16MM_CFG: RigidObjectCfg = RigidObjectCfg(
         usd_path=f"{ASSET_DIR}/NIST/rectangular_peg_16mm.usd",
         rigid_props=ASSEMBLY_PLUG_RIGID_BODY_PROPS_CFG,
         activate_contact_sensors=True,
-        mass_props=sim_utils.MassPropertiesCfg(mass=0.019),
+        mass_props=sim_utils.MassPropertiesCfg(mass=0.063),
         collision_props=ASSEMBLY_PLUG_COLLISION_PROPS_CFG,
         physics_material=ASSEMBLY_CONTACT_MATERIAL_CFG,
     ),
@@ -499,7 +503,7 @@ RECTANGULAR_PEG_12MM_CFG: RigidObjectCfg = RigidObjectCfg(
         usd_path=f"{ASSET_DIR}/NIST/rectangular_peg_12mm.usd",
         rigid_props=ASSEMBLY_PLUG_RIGID_BODY_PROPS_CFG,
         activate_contact_sensors=True,
-        mass_props=sim_utils.MassPropertiesCfg(mass=0.019),
+        mass_props=sim_utils.MassPropertiesCfg(mass=0.037),
         collision_props=ASSEMBLY_PLUG_COLLISION_PROPS_CFG,
         physics_material=ASSEMBLY_CONTACT_MATERIAL_CFG,
     ),
@@ -525,7 +529,7 @@ RECTANGULAR_PEG_8MM_CFG: RigidObjectCfg = RigidObjectCfg(
         usd_path=f"{ASSET_DIR}/NIST/rectangular_peg_8mm.usd",
         rigid_props=ASSEMBLY_PLUG_RIGID_BODY_PROPS_CFG,
         activate_contact_sensors=True,
-        mass_props=sim_utils.MassPropertiesCfg(mass=0.019),
+        mass_props=sim_utils.MassPropertiesCfg(mass=0.022),
         collision_props=ASSEMBLY_PLUG_COLLISION_PROPS_CFG,
         physics_material=ASSEMBLY_CONTACT_MATERIAL_CFG,
     ),
@@ -544,6 +548,19 @@ RECTANGULAR_HOLE_4MM_CFG: RigidObjectCfg = RigidObjectCfg(
     ),
 )
 
+# The board plate renders the holes.
+for _hole_cfg in (
+    HOLE_4MM_CFG,
+    HOLE_8MM_CFG,
+    HOLE_12MM_CFG,
+    HOLE_16MM_CFG,
+    RECTANGULAR_HOLE_4MM_CFG,
+    RECTANGULAR_HOLE_8MM_CFG,
+    RECTANGULAR_HOLE_12MM_CFG,
+    RECTANGULAR_HOLE_16MM_CFG,
+):
+    _hole_cfg.spawn.visible = False
+
 
 RECTANGULAR_PEG_4MM_CFG: RigidObjectCfg = RigidObjectCfg(
     prim_path="{ENV_REGEX_NS}/RECTANGULAR_PEG_4MM",
@@ -551,7 +568,7 @@ RECTANGULAR_PEG_4MM_CFG: RigidObjectCfg = RigidObjectCfg(
         usd_path=f"{ASSET_DIR}/NIST/rectangular_peg_4mm.usd",
         rigid_props=ASSEMBLY_PLUG_RIGID_BODY_PROPS_CFG,
         activate_contact_sensors=True,
-        mass_props=sim_utils.MassPropertiesCfg(mass=0.019),
+        mass_props=sim_utils.MassPropertiesCfg(mass=0.006),
         collision_props=ASSEMBLY_PLUG_COLLISION_PROPS_CFG,
         physics_material=ASSEMBLY_CONTACT_MATERIAL_CFG,
     ),
@@ -564,7 +581,7 @@ LARGE_GEAR_CFG: RigidObjectCfg = RigidObjectCfg(
         usd_path=f"{ASSET_DIR}/NIST/gear_large.usd",
         rigid_props=ASSEMBLY_PLUG_RIGID_BODY_PROPS_CFG,
         activate_contact_sensors=True,
-        mass_props=sim_utils.MassPropertiesCfg(mass=0.019),
+        mass_props=sim_utils.MassPropertiesCfg(mass=0.051),
         collision_props=ASSEMBLY_PLUG_COLLISION_PROPS_CFG,
         physics_material=ASSEMBLY_CONTACT_MATERIAL_CFG,
     ),
@@ -577,7 +594,7 @@ MEDIUM_GEAR_CFG: RigidObjectCfg = RigidObjectCfg(
         usd_path=f"{ASSET_DIR}/NIST/gear_medium.usd",
         rigid_props=ASSEMBLY_PLUG_RIGID_BODY_PROPS_CFG,
         activate_contact_sensors=True,
-        mass_props=sim_utils.MassPropertiesCfg(mass=0.012),
+        mass_props=sim_utils.MassPropertiesCfg(mass=0.025),
         collision_props=ASSEMBLY_PLUG_COLLISION_PROPS_CFG,
         physics_material=ASSEMBLY_CONTACT_MATERIAL_CFG,
     ),
@@ -590,7 +607,7 @@ SMALL_GEAR_CFG: RigidObjectCfg = RigidObjectCfg(
         usd_path=f"{ASSET_DIR}/NIST/gear_small.usd",
         rigid_props=ASSEMBLY_PLUG_RIGID_BODY_PROPS_CFG,
         activate_contact_sensors=True,
-        mass_props=sim_utils.MassPropertiesCfg(mass=0.019),
+        mass_props=sim_utils.MassPropertiesCfg(mass=0.005),
         collision_props=ASSEMBLY_PLUG_COLLISION_PROPS_CFG,
         physics_material=ASSEMBLY_CONTACT_MATERIAL_CFG,
     ),
@@ -615,7 +632,7 @@ USBA_PLUG_CFG: RigidObjectCfg = RigidObjectCfg(
         usd_path=f"{ASSET_DIR}/NIST/usb_a_plug.usd",
         rigid_props=ASSEMBLY_PLUG_RIGID_BODY_PROPS_CFG,
         activate_contact_sensors=True,
-        mass_props=sim_utils.MassPropertiesCfg(mass=0.05),
+        mass_props=sim_utils.MassPropertiesCfg(mass=0.015),
         collision_props=ASSEMBLY_PLUG_COLLISION_PROPS_CFG,
         physics_material=ASSEMBLY_CONTACT_MATERIAL_CFG,
     ),
@@ -652,7 +669,7 @@ WATERPROOF_PLUG_CFG: RigidObjectCfg = RigidObjectCfg(
         usd_path=f"{ASSET_DIR}/NIST/waterproof_plug.usd",
         rigid_props=ASSEMBLY_PLUG_RIGID_BODY_PROPS_CFG,
         activate_contact_sensors=True,
-        mass_props=sim_utils.MassPropertiesCfg(mass=0.05),
+        mass_props=sim_utils.MassPropertiesCfg(mass=0.047),
         collision_props=ASSEMBLY_PLUG_COLLISION_PROPS_CFG,
         physics_material=ASSEMBLY_CONTACT_MATERIAL_CFG,
     ),
@@ -662,7 +679,7 @@ WATERPROOF_PLUG_CFG: RigidObjectCfg = RigidObjectCfg(
 DSUB_SOCKET_CFG: RigidObjectCfg = RigidObjectCfg(
     prim_path="{ENV_REGEX_NS}/D_SUB_SOCKET",
     spawn=sim_utils.UsdFileCfg(
-        usd_path=f"{ASSET_DIR}/NIST/dsub_socket.usd",
+        usd_path=str(Path(__file__).parent / "assets/NIST/dsub_socket_real2sim.usda"),
         rigid_props=ASSEMBLY_SOCKET_RIGID_BODY_PROPS_CFG,
         activate_contact_sensors=True,
         mass_props=sim_utils.MassPropertiesCfg(mass=0.05),
@@ -675,10 +692,10 @@ DSUB_SOCKET_CFG: RigidObjectCfg = RigidObjectCfg(
 DSUB_PLUG_CFG: RigidObjectCfg = RigidObjectCfg(
     prim_path="{ENV_REGEX_NS}/D_SUB_PLUG",
     spawn=sim_utils.UsdFileCfg(
-        usd_path=f"{ASSET_DIR}/NIST/dsub_plug.usd",
+        usd_path=str(Path(__file__).parent / "assets/NIST/dsub_plug_real2sim.usda"),
         rigid_props=ASSEMBLY_PLUG_RIGID_BODY_PROPS_CFG,
         activate_contact_sensors=True,
-        mass_props=sim_utils.MassPropertiesCfg(mass=0.005),
+        mass_props=sim_utils.MassPropertiesCfg(mass=0.028),
         collision_props=ASSEMBLY_PLUG_COLLISION_PROPS_CFG,
         physics_material=ASSEMBLY_CONTACT_MATERIAL_CFG,
     ),
@@ -704,7 +721,7 @@ BNC_PLUG_CFG: RigidObjectCfg = RigidObjectCfg(
         usd_path=f"{ASSET_DIR}/NIST/bnc_plug.usd",
         rigid_props=ASSEMBLY_PLUG_RIGID_BODY_PROPS_CFG,
         activate_contact_sensors=True,
-        mass_props=sim_utils.MassPropertiesCfg(mass=0.05),
+        mass_props=sim_utils.MassPropertiesCfg(mass=0.008),
         collision_props=ASSEMBLY_PLUG_COLLISION_PROPS_CFG,
         physics_material=ASSEMBLY_CONTACT_MATERIAL_CFG,
     ),
@@ -730,7 +747,7 @@ RJ45_PLUG_CFG: RigidObjectCfg = RigidObjectCfg(
         usd_path=f"{ASSET_DIR}/NIST/rj45_plug.usd",
         rigid_props=ASSEMBLY_PLUG_RIGID_BODY_PROPS_CFG,
         activate_contact_sensors=True,
-        mass_props=sim_utils.MassPropertiesCfg(mass=0.05),
+        mass_props=sim_utils.MassPropertiesCfg(mass=0.006),
         collision_props=ASSEMBLY_PLUG_COLLISION_PROPS_CFG,
         physics_material=ASSEMBLY_CONTACT_MATERIAL_CFG,
     ),
