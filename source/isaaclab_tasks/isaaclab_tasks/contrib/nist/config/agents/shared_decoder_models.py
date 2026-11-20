@@ -115,6 +115,14 @@ class SharedDecoderActor(MLPModel):
         self.visual_encoder.accumulate_normalization(obs)
         self.state_encoder.accumulate_normalization(obs)
 
+    def as_jit(self) -> nn.Module:
+        """Export the two-wrist visual actor without state inputs or routing metadata."""
+        return _SharedDecoderVisualExport(self)
+
+    def as_onnx(self, verbose: bool = False) -> nn.Module:
+        """Return the visual-only actor with ONNX input metadata."""
+        return _SharedDecoderVisualOnnx(self, verbose)
+
 
 class SharedDecoderCritic(SimBaModel):
     """Predict each behavior branch's return from privileged observations."""
@@ -139,3 +147,59 @@ class SharedDecoderCritic(SimBaModel):
         if POLICY_BRANCH not in obs.keys():
             return values[..., :1]
         return values.gather(-1, obs[POLICY_BRANCH].long())
+
+
+class _SharedDecoderVisualExport(nn.Module):
+    """Standalone visual inference with no retained privileged encoder."""
+
+    def __init__(self, model: SharedDecoderActor) -> None:
+        super().__init__()
+        visual = model.visual_encoder
+        if len(visual.encoded_obs_groups) != 2:
+            raise ValueError("Shared-decoder export requires exactly two wrist-image groups.")
+        first, second = visual.encoded_obs_groups
+        self.obs_normalizer = copy.deepcopy(visual.obs_normalizer)
+        self.first_normalizer = copy.deepcopy(visual.encoder_normalizers[first])
+        self.second_normalizer = copy.deepcopy(visual.encoder_normalizers[second])
+        self.first_encoder = copy.deepcopy(visual.encoders[first])
+        self.second_encoder = copy.deepcopy(visual.encoders[second])
+        self.visual_head = copy.deepcopy(visual.mlp)
+        self.latent_normalizer = copy.deepcopy(model.latent_normalizer)
+        self.decoder = copy.deepcopy(model.mlp)
+        self.deterministic_output = model.distribution.as_deterministic_output_module()
+
+    def forward(self, proprio: torch.Tensor, image_1: torch.Tensor, image_2: torch.Tensor) -> torch.Tensor:
+        """Return requested actions from deployment observations only."""
+        proprio = self.obs_normalizer(proprio)
+        first = self.first_encoder(self.first_normalizer(image_1))
+        second = self.second_encoder(self.second_normalizer(image_2))
+        latent = self.latent_normalizer(self.visual_head(torch.cat((proprio, first, second), dim=-1)))
+        return self.deterministic_output(self.decoder(torch.cat((proprio, latent), dim=-1)))
+
+    @torch.jit.export
+    def reset(self) -> None:
+        """Reset recurrent state (no-op; histories are explicit observations)."""
+        pass
+
+
+class _SharedDecoderVisualOnnx(_SharedDecoderVisualExport):
+    is_recurrent = False
+
+    def __init__(self, model: SharedDecoderActor, verbose: bool) -> None:
+        super().__init__(model)
+        self.verbose = verbose
+        self.state_dim = model.obs_dim
+        self.image_groups = list(model.visual_encoder.encoded_obs_groups)
+        self.image_shapes = [model.visual_encoder.encoder_input_shapes[group] for group in self.image_groups]
+
+    def get_dummy_inputs(self) -> tuple[torch.Tensor, ...]:
+        """Return representative deployment inputs for ONNX tracing."""
+        return (torch.zeros(1, self.state_dim), *(torch.zeros(1, *shape) for shape in self.image_shapes))
+
+    @property
+    def input_names(self) -> list[str]:
+        return ["proprio", *self.image_groups]
+
+    @property
+    def output_names(self) -> list[str]:
+        return ["actions"]
