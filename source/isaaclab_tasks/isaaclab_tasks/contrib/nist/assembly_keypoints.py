@@ -261,7 +261,6 @@ class NutM16KeyPointsCfg:
     symmetry: SymmetryOffsets = SymmetryOffsets(
         origin=Offset(pos=(0.0, 0.0, sum(collision_face_heights) / 2)), axis_angles=(_X_FLIP, _FREE_YAW)
     )
-    grasp_keypoint: KeyPointCfg = KeyPointCfg(offsets=(symmetry.replace(offset=grasp_point),))
 
 
 @configclass
@@ -276,7 +275,6 @@ class NutM12KeyPointsCfg:
     symmetry: SymmetryOffsets = SymmetryOffsets(
         origin=Offset(pos=(0.0, 0.0, sum(collision_face_heights) / 2)), axis_angles=(_X_FLIP, _FREE_YAW)
     )
-    grasp_keypoint: KeyPointCfg = KeyPointCfg(offsets=(symmetry.replace(offset=grasp_point),))
 
 
 @configclass
@@ -291,7 +289,6 @@ class NutM8KeyPointsCfg:
     symmetry: SymmetryOffsets = SymmetryOffsets(
         origin=Offset(pos=(0.0, 0.0, sum(collision_face_heights) / 2)), axis_angles=(_X_FLIP, _FREE_YAW)
     )
-    grasp_keypoint: KeyPointCfg = KeyPointCfg(offsets=(symmetry.replace(offset=grasp_point),))
 
 
 @configclass
@@ -306,7 +303,6 @@ class NutM4KeyPointsCfg:
     symmetry: SymmetryOffsets = SymmetryOffsets(
         origin=Offset(pos=(0.0, 0.0, sum(collision_face_heights) / 2)), axis_angles=(_X_FLIP, _FREE_YAW)
     )
-    grasp_keypoint: KeyPointCfg = KeyPointCfg(offsets=(symmetry.replace(offset=grasp_point),))
 
 
 # =============================================================================
@@ -375,7 +371,6 @@ class Rod16MMKeyPointsCfg:
     center_axis_bottom: Offset = Offset(pos=(0.0, 0.0, 0.0))
     grasp_diameter: float = 0.016
     symmetry: SymmetryOffsets = SymmetryOffsets(origin=geometry_origin, axis_angles=(_X_FLIP, _FREE_YAW))
-    grasp_keypoint: KeyPointCfg = KeyPointCfg(offsets=(symmetry.replace(offset=grasp_point),))
 
 
 @configclass
@@ -391,7 +386,6 @@ class Rod12MMKeyPointsCfg:
     center_axis_bottom: Offset = Offset(pos=(0.0, 0.0, 0.0))
     grasp_diameter: float = 0.012
     symmetry: SymmetryOffsets = SymmetryOffsets(origin=geometry_origin, axis_angles=(_X_FLIP, _FREE_YAW))
-    grasp_keypoint: KeyPointCfg = KeyPointCfg(offsets=(symmetry.replace(offset=grasp_point),))
 
 
 @configclass
@@ -407,7 +401,6 @@ class Rod8MMKeyPointsCfg:
     center_axis_bottom: Offset = Offset(pos=(0.0, 0.0, 0.0))
     grasp_diameter: float = 0.008
     symmetry: SymmetryOffsets = SymmetryOffsets(origin=geometry_origin, axis_angles=(_X_FLIP, _FREE_YAW))
-    grasp_keypoint: KeyPointCfg = KeyPointCfg(offsets=(symmetry.replace(offset=grasp_point),))
 
 
 @configclass
@@ -423,7 +416,6 @@ class Rod4MMKeyPointsCfg:
     center_axis_bottom: Offset = Offset(pos=(0.0, 0.0, 0.0))
     grasp_diameter: float = 0.004
     symmetry: SymmetryOffsets = SymmetryOffsets(origin=geometry_origin, axis_angles=(_X_FLIP, _FREE_YAW))
-    grasp_keypoint: KeyPointCfg = KeyPointCfg(offsets=(symmetry.replace(offset=grasp_point),))
 
 
 # =============================================================================
@@ -438,7 +430,6 @@ class RectangularPeg16MMKeyPointsCfg:
     grasp_point: Offset = Offset(pos=(0.0, 0.0, 0.035))
     grasp_diameter: float = 0.01
     symmetry: SymmetryOffsets = SymmetryOffsets(origin=geometry_origin, axis_angles=(_X_FLIP, _Y_FLIP, _HALF_TURNS))
-    grasp_keypoint: KeyPointCfg = KeyPointCfg(offsets=(symmetry.replace(offset=grasp_point),))
 
 
 @configclass
@@ -456,7 +447,6 @@ class RectangularPeg12MMKeyPointsCfg:
     grasp_point: Offset = Offset(pos=(0.0, 0.0, 0.035))
     grasp_diameter: float = 0.008
     symmetry: SymmetryOffsets = SymmetryOffsets(origin=geometry_origin, axis_angles=(_X_FLIP, _Y_FLIP, _HALF_TURNS))
-    grasp_keypoint: KeyPointCfg = KeyPointCfg(offsets=(symmetry.replace(offset=grasp_point),))
 
 
 @configclass
@@ -474,7 +464,6 @@ class RectangularPeg8MMKeyPointsCfg:
     grasp_point: Offset = Offset(pos=(0.0, 0.0, 0.035))
     grasp_diameter: float = 0.008
     symmetry: SymmetryOffsets = SymmetryOffsets(origin=geometry_origin, axis_angles=(_X_FLIP, _Y_FLIP, _HALF_TURNS))
-    grasp_keypoint: KeyPointCfg = KeyPointCfg(offsets=(symmetry.replace(offset=grasp_point),))
 
 
 @configclass
@@ -492,7 +481,6 @@ class RectangularPeg4MMKeyPointsCfg:
     grasp_point: Offset = Offset(pos=(0.0, 0.0, 0.035))
     grasp_diameter: float = 0.004
     symmetry: SymmetryOffsets = SymmetryOffsets(origin=geometry_origin, axis_angles=(_X_FLIP, _Y_FLIP, _QUARTER_TURNS))
-    grasp_keypoint: KeyPointCfg = KeyPointCfg(offsets=(symmetry.replace(offset=grasp_point),))
 
 
 @configclass

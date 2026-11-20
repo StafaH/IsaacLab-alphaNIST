@@ -101,7 +101,6 @@ def _variant_context() -> tuple[AssemblyVariantContext, _MeshAsset, _MeshAsset]:
 @pytest.mark.kitless
 def test_symmetric_insertion_uses_equivalent_keypoints_and_shared_success() -> None:
     """Check both nut faces, seating limits and discrete peg yaw in real variant frames."""
-    from isaaclab_tasks.contrib.nist import assembly_keypoints as keypoints
     from isaaclab_tasks.contrib.nist.mdp.rewards import success_reward
     from isaaclab_tasks.contrib.nist.mdp.terminations import success_termination, variant_progress_context
     from isaaclab_tasks.utils import resolve_task_config
@@ -205,7 +204,8 @@ def test_symmetric_insertion_uses_equivalent_keypoints_and_shared_success() -> N
         assert progress.is_success[gear_id].item() is expected
 
     # Both axial grasp equivalents translate about the rod's geometry center.
-    grasp_poses = keypoints.ROD_8MM.grasp_keypoint.offsets_group()
+    rod = ASSEMBLY_VARIANTS[ASSEMBLY_VARIANT_NAMES.index("rod_insert_8mm")]
+    grasp_poses = rod.grasp_keypoint.offsets_group()
     torch.testing.assert_close(grasp_poses[:, 2].sort().values, torch.tensor([0.015, 0.035]))
 
     # Equivalent poses should produce the same policy observation, including arbitrary yaw on round rods.
