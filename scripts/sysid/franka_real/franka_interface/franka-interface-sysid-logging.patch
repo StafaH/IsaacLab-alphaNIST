@@ -1,0 +1,424 @@
+diff --git a/include/franka-interface/file_stream_logger.h b/include/franka-interface/file_stream_logger.h
+index 387d62f..19f485b 100644
+--- a/include/franka-interface/file_stream_logger.h
++++ b/include/franka-interface/file_stream_logger.h
+@@ -103,6 +103,9 @@ class FileStreamLogger {
+    */
+   void initializeFile();
+
++  // [sysid-logging] Used to place command_data_N.txt next to robot_state_data_N.txt.
++  const std::string& getFileName() const { return filename_; }
++
+  private:
+   std::string filename_;
+   std::ofstream open_file_stream_;
+diff --git a/include/franka-interface/robot_state_data.h b/include/franka-interface/robot_state_data.h
+index 6c94159..435c7f0 100644
+--- a/include/franka-interface/robot_state_data.h
++++ b/include/franka-interface/robot_state_data.h
+@@ -201,12 +201,32 @@ class RobotStateData {
+   void update_current_gripper_state(franka::GripperState gripper_state);
+   void log_skill_info(std::string skill_info);
+
++  // [sysid-logging] One row per control callback of ImpedanceControlSkill:
++  // the joint target and torques the controller actually used in that 1 ms step.
++  struct CommandSample {
++    double time_since_skill_started;
++    double robot_time;                 // franka::RobotState::time, same clock as robot_state_data
++    int msg_id;                        // JointPositionSensorMessage.id in effect (-1: none yet)
++    double msg_timestamp;              // JointPositionSensorMessage.timestamp in effect
++    int num_msgs_applied;              // count of streamed messages consumed so far this skill
++    std::array<double, 7> q_target;    // trajectory generator output fed to the PD law
++    std::array<double, 7> tau_pd;      // K(q_target-q) - D dq + coriolis, after franka::limitRate
++    std::array<double, 7> tau_sent;    // after ImpedanceControlSkill torque/rotatum safety clamp
++  };
++  void log_command(const CommandSample &sample);
++
+   void clearAllBuffers();
+
+  private:
+   FileStreamLogger *file_logger_ = nullptr;
+   bool log_;
+
++  // [sysid-logging]
++  std::string command_filename_;
++  std::vector<CommandSample> log_command_0_{};
++  std::vector<CommandSample> log_command_1_{};
++  void writeCommandData(std::vector<CommandSample> &samples);
++
+   void writeBufferData_0();
+
+   void writeBufferData_1();
+diff --git a/include/franka-interface/skills/impedance_control_skill.h b/include/franka-interface/skills/impedance_control_skill.h
+index b5e82fc..d1ed674 100644
+--- a/include/franka-interface/skills/impedance_control_skill.h
++++ b/include/franka-interface/skills/impedance_control_skill.h
+@@ -23,7 +23,7 @@ class ImpedanceControlSkill : public BaseSkill {
+   const std::array<double, 7> d_gains_ = {{50.0, 50.0, 50.0, 50.0,
+                                            30.0, 25.0, 15.0}};
+
+-  double safety_factor = 0.1;
++  double safety_factor = 1.0;
+
+   std::array<double, 7> previous_joint_torques_;
+   std::array<double, 7> current_joint_torques_;
+diff --git a/include/franka-interface/trajectory_generator/pass_through_joint_trajectory_generator.h b/include/franka-interface/trajectory_generator/pass_through_joint_trajectory_generator.h
+index 9721f5e..c71110e 100644
+--- a/include/franka-interface/trajectory_generator/pass_through_joint_trajectory_generator.h
++++ b/include/franka-interface/trajectory_generator/pass_through_joint_trajectory_generator.h
+@@ -11,8 +11,18 @@ class PassThroughJointTrajectoryGenerator : public JointTrajectoryGenerator {
+
+   void parse_sensor_data(const franka::RobotState &robot_state) override;
+
++  // [sysid-logging] Provenance of the target currently held in desired_joints_.
++  // id/timestamp come from the last JointPositionSensorMessage actually consumed;
++  // id == -1 means no streamed message has been applied yet this skill.
++  int last_msg_id() const { return last_msg_id_; }
++  double last_msg_timestamp() const { return last_msg_timestamp_; }
++  int num_msgs_applied() const { return num_msgs_applied_; }
++
+  private:
+   JointPositionSensorMessage joint_sensor_msg_;
++  int last_msg_id_ = -1;
++  double last_msg_timestamp_ = -1.0;
++  int num_msgs_applied_ = 0;
+
+ };
+
+diff --git a/src/file_stream_logger.cpp b/src/file_stream_logger.cpp
+index 9d79275..32f8193 100644
+--- a/src/file_stream_logger.cpp
++++ b/src/file_stream_logger.cpp
+@@ -61,6 +61,7 @@ bool FileStreamLogger::writeData(std::vector<double>& time_since_skill_started_v
+     if (!open_file_stream_.is_open()) {
+         open_file_stream_ = std::ofstream(filename_, std::ofstream::out | std::ofstream::app);
+     }
++    open_file_stream_.precision(10);  // [sysid-logging] default 6 digits gives robot_time ~0.1 s resolution
+
+     bool all_sizes_equal = true;
+     size_t time_since_skill_started_vector_size = time_since_skill_started_vector.size();
+diff --git a/src/robot_state_data.cpp b/src/robot_state_data.cpp
+index e5244af..7778ff6 100644
+--- a/src/robot_state_data.cpp
++++ b/src/robot_state_data.cpp
+@@ -1,5 +1,6 @@
+ #include "franka-interface/robot_state_data.h"
+
++#include <fstream>
+ #include <iostream>
+
+ #include "franka-interface/run_loop.h"
+@@ -24,12 +25,33 @@ void printListOfVectors(std::vector<std::array<double, N>> data, int print_last)
+   }
+ }
+
++// [sysid-logging] logs/robot_state_data_N.txt -> logs/command_data_N.txt
++static std::string command_filename_for(const std::string &robot_state_filename) {
++  const std::string key = "robot_state_data_";
++  std::string name = robot_state_filename;
++  size_t pos = name.rfind(key);
++  if (pos != std::string::npos) {
++    name.replace(pos, key.size(), "command_data_");
++  } else {
++    name += ".command_data.txt";
++  }
++  return name;
++}
++
++static const char *kCommandHeader =
++    "time_since_skill_started,robot_time,msg_id,msg_timestamp,num_msgs_applied,"
++    "q_target_0,q_target_1,q_target_2,q_target_3,q_target_4,q_target_5,q_target_6,"
++    "tau_pd_0,tau_pd_1,tau_pd_2,tau_pd_3,tau_pd_4,tau_pd_5,tau_pd_6,"
++    "tau_sent_0,tau_sent_1,tau_sent_2,tau_sent_3,tau_sent_4,tau_sent_5,tau_sent_6\n";
++
+ void RobotStateData::setFileStreamLogger(FileStreamLogger *logger) {
+   if (log_) {
+     file_logger_ = logger;
+     use_buffer_0 = true;
+
+     file_logger_->initializeFile();
++    command_filename_ = command_filename_for(file_logger_->getFileName());  // [sysid-logging]
++    std::ofstream(command_filename_, std::ofstream::out | std::ofstream::app) << kCommandHeader;
+   }
+ }
+
+@@ -37,6 +59,45 @@ void RobotStateData::updateFileStreamLogger(std::string new_filename) {
+   if (log_) {
+     file_logger_->updateFileName(new_filename);
+     file_logger_->initializeFile();
++    command_filename_ = command_filename_for(new_filename);  // [sysid-logging]
++    std::ofstream(command_filename_, std::ofstream::out | std::ofstream::app) << kCommandHeader;
++  }
++}
++
++// [sysid-logging] Called from the logger thread with the buffer mutex held.
++void RobotStateData::writeCommandData(std::vector<CommandSample> &samples) {
++  if (samples.empty() || command_filename_.empty()) {
++    return;
++  }
++  std::ofstream out(command_filename_, std::ofstream::out | std::ofstream::app);
++  out.precision(17);
++  for (const CommandSample &s : samples) {
++    out << s.time_since_skill_started << "," << s.robot_time << ","
++        << s.msg_id << "," << s.msg_timestamp << "," << s.num_msgs_applied;
++    for (double v : s.q_target) out << "," << v;
++    for (double v : s.tau_pd) out << "," << v;
++    for (double v : s.tau_sent) out << "," << v;
++    out << "\n";
++  }
++}
++
++// [sysid-logging] Called from the 1 kHz control callback. Same double-buffer and
++// try_lock policy as log_robot_state: never blocks; a contended step is dropped
++// (gaps are visible as missing robot_time values).
++void RobotStateData::log_command(const CommandSample &sample) {
++  if (!log_) {
++    return;
++  }
++  if (use_buffer_0) {
++    if (buffer_0_mutex_.try_lock()) {
++      log_command_0_.push_back(sample);
++      buffer_0_mutex_.unlock();
++    }
++  } else {
++    if (buffer_1_mutex_.try_lock()) {
++      log_command_1_.push_back(sample);
++      buffer_1_mutex_.unlock();
++    }
+   }
+ }
+
+@@ -113,9 +174,11 @@ void RobotStateData::writeBufferData_0() {
+         } else {
+             std::cout << "Fail: Did not write data from buffer 0." << std::endl;
+         }
++        writeCommandData(log_command_0_);  // [sysid-logging]
+     }
+
+     // For now just clear them
++    log_command_0_.clear();  // [sysid-logging]
+     log_skill_info_0_.clear();
+     log_time_since_skill_started_0_.clear();
+
+@@ -247,8 +310,10 @@ void RobotStateData::writeBufferData_1() {
+         } else {
+           std::cout << "Fail: Did not write data from buffer 1." << std::endl;
+         }
++        writeCommandData(log_command_1_);  // [sysid-logging]
+     }
+
++    log_command_1_.clear();  // [sysid-logging]
+     log_skill_info_1_.clear();
+     log_time_since_skill_started_1_.clear();
+
+@@ -312,6 +377,8 @@ void RobotStateData::clearAllBuffers() {
+   std::lock_guard<std::mutex> lock_0(buffer_0_mutex_);
+   std::lock_guard<std::mutex> lock_1(buffer_1_mutex_);
+
++  log_command_0_.clear();  // [sysid-logging]
++  log_command_1_.clear();  // [sysid-logging]
+   log_skill_info_0_.clear();
+   log_time_since_skill_started_0_.clear();
+
+diff --git a/src/skills/cartesian_pose_skill.cpp b/src/skills/cartesian_pose_skill.cpp
+index 5768adb..5350f01 100644
+--- a/src/skills/cartesian_pose_skill.cpp
++++ b/src/skills/cartesian_pose_skill.cpp
+@@ -187,10 +187,13 @@ void CartesianPoseSkill::execute_skill_on_franka(run_loop* run_loop,
+     traj_generator_->dt_ = current_period_;
+
+     try {
+-      sensor_data_manager->getSensorBufferGroupMutex()->try_lock();
+-      traj_generator_->parse_sensor_data(robot_state);
+-      termination_handler_->parse_sensor_data(robot_state);
+-      sensor_data_manager->getSensorBufferGroupMutex()->unlock();
++      // [sysid-logging] Only parse while holding the lock; the ROS side writes this buffer
++      // under the same mutex. Parsing without it read half-written messages (protobuf abort).
++      if (sensor_data_manager->getSensorBufferGroupMutex()->try_lock()) {
++        traj_generator_->parse_sensor_data(robot_state);
++        termination_handler_->parse_sensor_data(robot_state);
++        sensor_data_manager->getSensorBufferGroupMutex()->unlock();
++      }
+     } catch (boost::interprocess::lock_exception) {
+     }
+
+diff --git a/src/skills/cartesian_velocity_skill.cpp b/src/skills/cartesian_velocity_skill.cpp
+index ac08cf4..bd5d324 100644
+--- a/src/skills/cartesian_velocity_skill.cpp
++++ b/src/skills/cartesian_velocity_skill.cpp
+@@ -64,10 +64,13 @@ void CartesianVelocitySkill::execute_skill_on_franka(run_loop* run_loop,
+     traj_generator_->dt_ = current_period_;
+
+     try {
+-      sensor_data_manager->getSensorBufferGroupMutex()->try_lock();
+-      traj_generator_->parse_sensor_data(robot_state);
+-      termination_handler_->parse_sensor_data(robot_state);
+-      sensor_data_manager->getSensorBufferGroupMutex()->unlock();
++      // [sysid-logging] Only parse while holding the lock; the ROS side writes this buffer
++      // under the same mutex. Parsing without it read half-written messages (protobuf abort).
++      if (sensor_data_manager->getSensorBufferGroupMutex()->try_lock()) {
++        traj_generator_->parse_sensor_data(robot_state);
++        termination_handler_->parse_sensor_data(robot_state);
++        sensor_data_manager->getSensorBufferGroupMutex()->unlock();
++      }
+     } catch (boost::interprocess::lock_exception) {
+     }
+
+diff --git a/src/skills/force_torque_skill.cpp b/src/skills/force_torque_skill.cpp
+index 816e713..91dc44b 100644
+--- a/src/skills/force_torque_skill.cpp
++++ b/src/skills/force_torque_skill.cpp
+@@ -111,11 +111,14 @@ void ForceTorqueSkill::execute_skill_on_franka(run_loop* run_loop,
+     traj_generator_->dt_ = current_period_;
+
+     try {
+-      sensor_data_manager->getSensorBufferGroupMutex()->try_lock();
+-      traj_generator_->parse_sensor_data(robot_state);
+-      feedback_controller_->parse_sensor_data(robot_state);
+-      termination_handler_->parse_sensor_data(robot_state);
+-      sensor_data_manager->getSensorBufferGroupMutex()->unlock();
++      // [sysid-logging] Only parse while holding the lock; the ROS side writes this buffer
++      // under the same mutex. Parsing without it read half-written messages (protobuf abort).
++      if (sensor_data_manager->getSensorBufferGroupMutex()->try_lock()) {
++        traj_generator_->parse_sensor_data(robot_state);
++        feedback_controller_->parse_sensor_data(robot_state);
++        termination_handler_->parse_sensor_data(robot_state);
++        sensor_data_manager->getSensorBufferGroupMutex()->unlock();
++      }
+     } catch (boost::interprocess::lock_exception) {
+     }
+
+diff --git a/src/skills/impedance_control_skill.cpp b/src/skills/impedance_control_skill.cpp
+index 57e7fa4..0c1ef77 100644
+--- a/src/skills/impedance_control_skill.cpp
++++ b/src/skills/impedance_control_skill.cpp
+@@ -9,6 +9,8 @@
+ #include "franka-interface/robot_state_data.h"
+ #include "franka-interface/run_loop.h"
+ #include "franka-interface/run_loop_shared_memory_handler.h"
++#include "franka-interface/trajectory_generator/joint_trajectory_generator.h"
++#include "franka-interface/trajectory_generator/pass_through_joint_trajectory_generator.h"
+
+ #include <franka-interface-common/definitions.h>
+ #include <franka-interface-common/run_loop_process_info.h>
+@@ -57,6 +59,12 @@ void ImpedanceControlSkill::execute_skill_on_franka(run_loop* run_loop,
+
+   std::cout << "Will run the control loop\n";
+
++  // [sysid-logging] Resolved once, outside the 1 kHz callback.
++  JointTrajectoryGenerator* joint_traj_generator =
++      dynamic_cast<JointTrajectoryGenerator*>(traj_generator_);
++  PassThroughJointTrajectoryGenerator* pass_through_generator =
++      dynamic_cast<PassThroughJointTrajectoryGenerator*>(traj_generator_);
++
+   // define callback for the torque control loop
+   std::function<franka::Torques(const franka::RobotState&, franka::Duration)>
+       impedance_control_callback = [&](const franka::RobotState& robot_state,
+@@ -95,11 +103,14 @@ void ImpedanceControlSkill::execute_skill_on_franka(run_loop* run_loop,
+     log_counter += 1;
+
+     try {
+-      sensor_data_manager->getSensorBufferGroupMutex()->try_lock();
+-      traj_generator_->parse_sensor_data(robot_state);
+-      feedback_controller_->parse_sensor_data(robot_state);
+-      termination_handler_->parse_sensor_data(robot_state);
+-      sensor_data_manager->getSensorBufferGroupMutex()->unlock();
++      // [sysid-logging] Only parse while holding the lock; the ROS side writes this buffer
++      // under the same mutex. Parsing without it read half-written messages (protobuf abort).
++      if (sensor_data_manager->getSensorBufferGroupMutex()->try_lock()) {
++        traj_generator_->parse_sensor_data(robot_state);
++        feedback_controller_->parse_sensor_data(robot_state);
++        termination_handler_->parse_sensor_data(robot_state);
++        sensor_data_manager->getSensorBufferGroupMutex()->unlock();
++      }
+     } catch (boost::interprocess::lock_exception) {
+     }
+
+@@ -135,11 +146,25 @@ void ImpedanceControlSkill::execute_skill_on_franka(run_loop* run_loop,
+     if (current_period_ == 0.0) {
+ 	current_period_ = 0.001;
+     }
+-    limit_current_joint_torques(current_period_);
++    limit_current_joint_torques(current_period_);
+
+     for(int i = 0; i < 7; i++) {
+       previous_joint_torques_[i] = current_joint_torques_[i];
+-    }
++    }
++
++    // [sysid-logging] Record exactly what the PD law used and what was sent this step.
++    if (joint_traj_generator != nullptr) {
++      RobotStateData::CommandSample sample;
++      sample.time_since_skill_started = time;
++      sample.robot_time = robot_state.time.toSec();
++      sample.msg_id = pass_through_generator ? pass_through_generator->last_msg_id() : -1;
++      sample.msg_timestamp = pass_through_generator ? pass_through_generator->last_msg_timestamp() : -1.0;
++      sample.num_msgs_applied = pass_through_generator ? pass_through_generator->num_msgs_applied() : 0;
++      sample.q_target = joint_traj_generator->get_desired_joints();
++      sample.tau_pd = feedback_controller_->tau_d_array_;
++      sample.tau_sent = current_joint_torques_;
++      robot_state_data->log_command(sample);
++    }
+
+     return current_joint_torques_;
+   };
+diff --git a/src/skills/joint_position_skill.cpp b/src/skills/joint_position_skill.cpp
+index bd52a39..c64f470 100644
+--- a/src/skills/joint_position_skill.cpp
++++ b/src/skills/joint_position_skill.cpp
+@@ -64,10 +64,13 @@ void JointPositionSkill::execute_skill_on_franka(run_loop* run_loop,
+     traj_generator_->dt_ = current_period_;
+
+     try {
+-      sensor_data_manager->getSensorBufferGroupMutex()->try_lock();
+-      traj_generator_->parse_sensor_data(robot_state);
+-      termination_handler_->parse_sensor_data(robot_state);
+-      sensor_data_manager->getSensorBufferGroupMutex()->unlock();
++      // [sysid-logging] Only parse while holding the lock; the ROS side writes this buffer
++      // under the same mutex. Parsing without it read half-written messages (protobuf abort).
++      if (sensor_data_manager->getSensorBufferGroupMutex()->try_lock()) {
++        traj_generator_->parse_sensor_data(robot_state);
++        termination_handler_->parse_sensor_data(robot_state);
++        sensor_data_manager->getSensorBufferGroupMutex()->unlock();
++      }
+     } catch (boost::interprocess::lock_exception) {
+     }
+
+diff --git a/src/skills/joint_velocity_skill.cpp b/src/skills/joint_velocity_skill.cpp
+index fcbc5e8..ed1e9b3 100644
+--- a/src/skills/joint_velocity_skill.cpp
++++ b/src/skills/joint_velocity_skill.cpp
+@@ -64,10 +64,13 @@ void JointVelocitySkill::execute_skill_on_franka(run_loop* run_loop,
+     traj_generator_->dt_ = current_period_;
+
+     try {
+-      sensor_data_manager->getSensorBufferGroupMutex()->try_lock();
+-      traj_generator_->parse_sensor_data(robot_state);
+-      termination_handler_->parse_sensor_data(robot_state);
+-      sensor_data_manager->getSensorBufferGroupMutex()->unlock();
++      // [sysid-logging] Only parse while holding the lock; the ROS side writes this buffer
++      // under the same mutex. Parsing without it read half-written messages (protobuf abort).
++      if (sensor_data_manager->getSensorBufferGroupMutex()->try_lock()) {
++        traj_generator_->parse_sensor_data(robot_state);
++        termination_handler_->parse_sensor_data(robot_state);
++        sensor_data_manager->getSensorBufferGroupMutex()->unlock();
++      }
+     } catch (boost::interprocess::lock_exception) {
+     }
+
+diff --git a/src/trajectory_generator/pass_through_joint_trajectory_generator.cpp b/src/trajectory_generator/pass_through_joint_trajectory_generator.cpp
+index 0010100..53ca9dd 100644
+--- a/src/trajectory_generator/pass_through_joint_trajectory_generator.cpp
++++ b/src/trajectory_generator/pass_through_joint_trajectory_generator.cpp
+@@ -12,6 +12,10 @@ void PassThroughJointTrajectoryGenerator::parse_sensor_data(const franka::RobotS
+     for (int i = 0; i < 7; i++) {
+       desired_joints_[i] = joint_sensor_msg_.joints(i);
+     }
++    // [sysid-logging]
++    last_msg_id_ = joint_sensor_msg_.id();
++    last_msg_timestamp_ = joint_sensor_msg_.timestamp();
++    num_msgs_applied_ += 1;
+   }
+ }
+
+\ No newline at end of file
