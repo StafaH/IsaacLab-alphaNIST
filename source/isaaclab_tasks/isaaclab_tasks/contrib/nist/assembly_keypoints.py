@@ -66,8 +66,8 @@ class NistBoardKeyPointsCfg:
     bnc_socket: Offset = Offset(pos=(0.2797, -0.1915, 0.0), quat=(0.7071, 0.7071, 0.0, 0.0))
     dsub_plug: Offset = Offset(pos=(0.2129, -0.2659, -0.0405), quat=(0.7071, -0.7071, 0.0, 0.0))
     dsub_socket: Offset = Offset(pos=(0.2129, -0.2659, -0.0405), quat=(0.7071, -0.7071, 0.0, 0.0))
-    rj45_plug: Offset = Offset(pos=(0.3473, -0.3415, 0.0), quat=(0.0, 1.0, 0.0, 0.0))
-    rj45_socket: Offset = Offset(pos=(0.3473, -0.3415, 0.0), quat=(0.0, 1.0, 0.0, 0.0))
+    rj45_plug: Offset = Offset(pos=(0.3473, -0.3415, -0.004), quat=(0.0, 1.0, 0.0, 0.0))
+    rj45_socket: Offset = Offset(pos=(0.3473, -0.3415, -0.004), quat=(0.0, 1.0, 0.0, 0.0))
     waterproof_plug: Offset = Offset(pos=(0.1981, -0.1166, -0.0002), quat=(0.0, 1.0, 0.0, 0.0))
     waterproof_socket: Offset = Offset(pos=(0.1981, -0.1166, -0.0002), quat=(0.0, 1.0, 0.0, 0.0))
     usba_plug: Offset = Offset(pos=(0.2721, -0.0415, -0.0001), quat=(0.7071, 0.7071, 0.0, 0.0))
@@ -436,8 +436,8 @@ class BNCSocketKeyPointsCfg:
 @configclass
 class DSUBPlugKeyPointsCfg:
     insertion_tip: Offset = Offset(pos=(0.0, 0.0, 0.0))
-    grasp_point: Offset = Offset(pos=(0.0, 0.0, 0.052))
-    grasp_diameter: float = 0.016
+    grasp_point: Offset = Offset(pos=(0.0, 0.0, 0.0345))
+    grasp_diameter: float = 0.0165
 
 
 @configclass
