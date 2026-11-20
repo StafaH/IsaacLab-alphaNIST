@@ -8,10 +8,11 @@
 from __future__ import annotations
 
 from collections.abc import Generator
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, Literal
 
 import torch
 import warp as wp
+from newton import ModelFlags
 
 from isaaclab.controllers import DifferentialIKControllerCfg
 from isaaclab.envs.mdp.actions.actions_cfg import DifferentialInverseKinematicsActionCfg
@@ -467,3 +468,147 @@ class reset_variant_end_effector_around_asset(ManagerTermBase):
 
 
 # @torch.jit.script
+
+
+@wp.struct
+class _VariantContact:
+    stiffness: wp.array2d(dtype=wp.float32)
+    friction: wp.array2d(dtype=wp.float32)
+    damping: wp.array2d(dtype=wp.float32)
+    restitution: wp.array2d(dtype=wp.float32)
+    samples: wp.array2d(dtype=wp.vec3f)
+
+
+@wp.func
+def _write_variant_contact(contact: _VariantContact, env_id: int, shape: int, friction: float):
+    contact.friction[env_id, shape] = friction
+    contact.damping[env_id, shape] = 2.0 * contact.samples[env_id, shape][1] * wp.sqrt(contact.stiffness[env_id, shape])
+    contact.restitution[env_id, shape] = contact.samples[env_id, shape][2]
+
+
+@wp.kernel
+def _apply_variant_properties(
+    env_ids: wp.array(dtype=Any),
+    variant_ids: wp.array(dtype=wp.int32),
+    fixed: _VariantContact,
+    held: _VariantContact,
+    acrylic: wp.array(dtype=wp.bool),
+    acrylic_friction: wp.array2d(dtype=wp.float32),
+    held_bodies: wp.array(dtype=wp.int32),
+    inertial_samples: wp.array(dtype=wp.vec4f),
+    mass: wp.array(dtype=wp.float32),
+    inv_mass: wp.array(dtype=wp.float32),
+    inertia: wp.array(dtype=wp.mat33f),
+    inv_inertia: wp.array(dtype=wp.mat33f),
+    com: wp.array(dtype=wp.vec3f),
+):
+    selection, shape = wp.tid()
+    env_id = int(env_ids[selection])
+    if shape < fixed.friction.shape[1]:
+        friction = fixed.samples[env_id, shape][0]
+        if acrylic[variant_ids[selection]]:
+            friction = acrylic_friction[env_id, shape]
+        _write_variant_contact(fixed, env_id, shape, friction)
+    if shape < held.friction.shape[1]:
+        _write_variant_contact(held, env_id, shape, held.samples[env_id, shape][0])
+    if shape == 0:
+        body = held_bodies[env_id]
+        sample = inertial_samples[env_id]
+        scale = sample[0]
+        inverse_scale = 1.0 / scale
+        mass[body] *= scale
+        inv_mass[body] *= inverse_scale
+        inertia[body] = inertia[body] * scale
+        inv_inertia[body] = inv_inertia[body] * inverse_scale
+        com[body] += wp.vec3f(sample[1], sample[2], sample[3])
+
+
+_PropertyDistribution = tuple[tuple[float, float], Literal["uniform", "log_uniform"]]
+
+
+class randomize_variant_asset_properties(ManagerTermBase):
+    """Sample both assets' properties at startup and apply them in one kernel after a mesh swap."""
+
+    def _sample(self, cfg: _PropertyDistribution, shape: tuple[int, ...]) -> torch.Tensor:
+        (low, high), distribution = cfg
+        if distribution == "uniform":
+            return math_utils.sample_uniform(low, high, shape, device=self.device)
+        if distribution == "log_uniform" and low > 0.0:
+            return math_utils.sample_log_uniform(low, high, shape, device=self.device)
+        raise ValueError(f"Invalid property distribution {cfg!r}.")
+
+    def _contact(
+        self,
+        asset: RigidObject,
+        model,
+        friction: _PropertyDistribution,
+        damping: _PropertyDistribution,
+        restitution: _PropertyDistribution,
+    ) -> _VariantContact:
+        view = asset._root_view
+        contact = _VariantContact()
+        contact.stiffness = view.get_attribute("shape_material_ke", model)[:, 0]
+        contact.friction = view.get_attribute("shape_material_mu", model)[:, 0]
+        contact.damping = view.get_attribute("shape_material_kd", model)[:, 0]
+        contact.restitution = view.get_attribute("shape_material_restitution", model)[:, 0]
+        shape = contact.friction.shape
+        samples = torch.stack([self._sample(cfg, shape) for cfg in (friction, damping, restitution)], dim=-1)
+        contact.samples = wp.from_torch(samples, dtype=wp.vec3f)
+        return contact
+
+    def __call__(
+        self,
+        env: ManagerBasedRLEnv,
+        env_ids: torch.Tensor | None,
+        held_friction: _PropertyDistribution,
+        fixed_friction: _PropertyDistribution,
+        damping_ratio: _PropertyDistribution,
+        restitution: _PropertyDistribution,
+        mass_scale: _PropertyDistribution,
+        com_offset: _PropertyDistribution,
+        acrylic_variants: tuple[str, ...],
+        acrylic_friction: _PropertyDistribution,
+    ) -> None:
+        context = assembly_variant_context(env)
+        self._manager = env.sim.backend_manager
+        model = self._manager.backend.model
+        fixed = self._contact(context.fixed_asset, model, fixed_friction, damping_ratio, restitution)
+        held = self._contact(context.held_asset, model, held_friction, damping_ratio, restitution)
+        self._max_shapes = max(fixed.friction.shape[1], held.friction.shape[1], 1)
+        acrylic = wp.array(
+            [name in acrylic_variants for name in context.variant_names], dtype=wp.bool, device=self.device
+        )
+        acrylic_samples = wp.from_torch(self._sample(acrylic_friction, fixed.friction.shape))
+        mass_samples = self._sample(mass_scale, (env.num_envs, 1))
+        com_samples = self._sample(com_offset, (env.num_envs, 3))
+        inertial_samples = wp.from_torch(torch.cat((mass_samples, com_samples), dim=-1), dtype=wp.vec4f)
+        self._kernel_inputs = (
+            fixed,
+            held,
+            acrylic,
+            acrylic_samples,
+            context.held_asset._variant_body_indices,
+            inertial_samples,
+            model.body_mass,
+            model.body_inv_mass,
+            model.body_inertia,
+            model.body_inv_inertia,
+            model.body_com,
+        )
+        context.apply_variant_properties = self._apply_properties
+        rows = torch.arange(env.num_envs, device=self.device)
+        self._apply_properties(rows, context.variant_ids)
+        context.held_asset.data._reset_body_com_pose_b_dependents()
+
+    def _apply_properties(self, env_ids: torch.Tensor, variant_ids: torch.Tensor) -> None:
+        if not env_ids.numel():
+            return
+        stream = wp.stream_from_torch(torch.cuda.current_stream(self.device)) if env_ids.is_cuda else None
+        wp.launch(
+            _apply_variant_properties,
+            dim=(env_ids.numel(), self._max_shapes),
+            inputs=[wp.from_torch(env_ids), wp.from_torch(variant_ids), *self._kernel_inputs],
+            device=self.device,
+            stream=stream,
+        )
+        self._manager.add_model_change(ModelFlags.SHAPE_PROPERTIES | ModelFlags.BODY_INERTIAL_PROPERTIES)
