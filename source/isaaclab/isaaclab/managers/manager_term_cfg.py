@@ -189,9 +189,13 @@ class ObservationTermCfg(ManagerTermBaseCfg):
     noise: NoiseCfg | NoiseModelCfg | None = None
     """The noise to add to the observation. Defaults to None, in which case no noise is added."""
 
-    clip: tuple[float, float] | None = None
-    """The clipping range for the observation after adding noise. Defaults to None,
-    in which case no clipping is applied."""
+    clip: tuple[float | tuple[float, ...], float | tuple[float, ...]] | None = None
+    """Lower and upper observation bounds, applied after noise and before scaling and history.
+
+    The standard Torch observation manager accepts per-feature bounds broadcastable over the
+    observation's non-batch dimensions and caches them as device tensors. Scalar pairs apply
+    one range to every feature. Defaults to None.
+    """
 
     scale: tuple[float, ...] | float | None = None
     """The scale to apply to the observation after clipping. Defaults to None,

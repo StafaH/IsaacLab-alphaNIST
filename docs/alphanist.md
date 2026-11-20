@@ -253,6 +253,45 @@ updates, 32 rollout steps, four minibatches, and five learning epochs. Start a
 fresh checkpoint for this distribution contract. This capability does not
 establish reproduction or performance of the historical reference experiment.
 
+## Processed joint-command limits
+
+The `rate_limited_gripper` action preset bounds processed arm increments to
+`[0.14, 0.14, 0.13, 0.11, 0.21, 0.33, 0.63]` radians, in joint-number order.
+The existing `env.actions.arm_action.clip` configuration applies these bounds
+**after action scaling and before adding the current joint positions**. The
+bounds remain in radians when the action scale changes.
+
+The rate-limited gripper also inherits the standard action term's `clip` option.
+It limits the final finger joint-position targets in meters, after binary
+open/close selection and command holding. For example, limit opening to 30 mm
+per finger:
+
+```bash
+uv run isaaclab train --rl_library rsl_rl \
+  --task IsaacContrib-Factory-Variant-Franka presets=rate_limited_gripper \
+  "env.actions.gripper_action.clip={'panda_finger.*':[0.0,0.03]}"
+```
+
+The gripper has no extra clipping by default; its ordinary open/close targets
+are 0.04/0 meters per finger. The controller-aware and heteroscedastic tasks use
+this rate-limited action preset. Other Factory tasks acquire these arm bounds
+only when selecting the same preset; the default action preset is unchanged.
+
+The standard environment and action manager retain **requested actions** in
+their action buffers and action costs. The controller-aware recipe's five-frame
+`prev_action` observation instead contains **capped arm commands in policy units**
+and the original gripper request. This also applies to the heteroscedastic task,
+which inherits those observations. The observation config divides the preset's
+physical limits by its arm scales to build the policy-unit bounds. Both use the
+same constants. If you override the arm scale or limits at launch, set
+`env.observations.policy.prev_action.clip` to the matching bounds as well.
+The accepted gripper command and cooldown remain separate controller observations.
+Other Factory recipes retain their existing requested-action observations.
+
+PPO and JIT/ONNX exports retain requested policy actions. Exported policies need
+the same action processing and action-history observations during deployment.
+No environment subclass or capped-policy export adapter is used.
+
 ## Research development and reproducible runtimes
 
 Research code lives in `research/alpha_nist_tools` and its tests in

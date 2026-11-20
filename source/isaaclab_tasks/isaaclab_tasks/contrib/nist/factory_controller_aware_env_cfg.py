@@ -8,7 +8,7 @@
 from isaaclab.managers import ObservationTermCfg, RewardTermCfg, SceneEntityCfg
 from isaaclab.utils import configclass
 
-from .config.franka_factory_cfg import RobotActionsCfg
+from .config.franka_factory_cfg import FRANKA_ARM_LIMITS, FRANKA_ARM_SCALES, RobotActionsCfg
 from .factory_variant_env_cfg import FactoryVariantEnvCfg, FactoryVariantObservationsCfg, FactoryVariantRewardsCfg
 
 
@@ -18,6 +18,12 @@ class FactoryControllerAwareObservationsCfg(FactoryVariantObservationsCfg):
 
     @configclass
     class PolicyCfg(FactoryVariantObservationsCfg.PolicyCfg):
+        prev_action = FactoryVariantObservationsCfg.PolicyCfg().prev_action.replace(
+            clip=(
+                (*(FRANKA_ARM_LIMITS[joint][0] / scale for joint, scale in FRANKA_ARM_SCALES.items()), -float("inf")),
+                (*(FRANKA_ARM_LIMITS[joint][1] / scale for joint, scale in FRANKA_ARM_SCALES.items()), float("inf")),
+            )
+        )
         joint_velocity_ratio = ObservationTermCfg(
             func="isaaclab_tasks.contrib.nist.mdp.decision_control:factory_normalized_joint_velocity",
             params={"asset_cfg": SceneEntityCfg("robot", joint_names="panda_joint[1-7]")},
