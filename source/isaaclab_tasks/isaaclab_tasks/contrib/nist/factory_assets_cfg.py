@@ -230,8 +230,7 @@ TABLE_CFG = RigidObjectCfg(
 
 x, y, z = NIST_BOARD_CFG.nist_board_center.pos
 # NIST Board
-# Measured on the real board: 9 mm plate on posts over a 3.5 mm backstop, 30.5 mm from the backstop bottom to the
-# plate top. The board rests on the table, so its top face (the asset root) sits 30.5 mm above the table.
+# Measured board top height above the table.
 NIST_BOARD_TOP_HEIGHT = 0.0305
 NISTBOARD_CFG = RigidObjectCfg(
     prim_path="{ENV_REGEX_NS}/NistBoard",
@@ -549,8 +548,7 @@ RECTANGULAR_HOLE_4MM_CFG: RigidObjectCfg = RigidObjectCfg(
     ),
 )
 
-# The real board's holes are cut through the plate itself, so the hole blocks only mark the hole frames and add the
-# matching collision walls flush inside the plate; hide them so the plate's own holes are what renders.
+# The board plate renders the holes.
 for _hole_cfg in (
     HOLE_4MM_CFG,
     HOLE_8MM_CFG,
