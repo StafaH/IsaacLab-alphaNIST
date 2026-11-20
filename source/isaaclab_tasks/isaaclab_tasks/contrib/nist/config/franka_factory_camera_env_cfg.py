@@ -22,6 +22,7 @@ from isaaclab.utils.configclass import configclass
 from isaaclab_tasks.utils import PresetCfg
 
 from ..assembly_keypoints import NIST_BOARD_CFG
+from ..factory_assets_cfg import NIST_BOARD_TOP_HEIGHT
 from ..factory_variant_env_cfg import (
     FactoryVariantEnvCfg,
     FactoryVariantEventCfg,
@@ -94,7 +95,7 @@ class FrankaFactoryStateTeacherEnvCfg(FactoryVariantEnvCfg):
         # Place the board's center, accounting for its authored half-turn.
         board = self.scene.nistboard
         center_offset = Rotation.from_quat(board.init_state.rot).apply(NIST_BOARD_CFG.nist_board_center.pos)
-        board.init_state.pos = tuple(np.asarray((0.65, 0.0, 0.0206)) - center_offset)
+        board.init_state.pos = tuple(np.asarray((0.65, 0.0, NIST_BOARD_TOP_HEIGHT)) - center_offset)
         # Keep task appearance in configuration; shared USD spawning owns material binding.
         appearances = (
             ("table", (0.36, 0.32, 0.27)),
