@@ -12,6 +12,7 @@
   4. join the 1 kHz state/command rows with the sent targets (join_run.py)
 
 Usage: run_profile.py --profile fit/j7_slow_reversal --session s001 [--repeat 0] [--goto-start]
+       run_profile.py --profiles-dir <dir> --profile task/<name> --session t001 --goto-start --task-replay
 """
 
 import argparse
@@ -73,9 +74,12 @@ def main():
     p.add_argument("--session", required=True)
     p.add_argument("--repeat", type=int, default=0)
     p.add_argument("--goto-start", action="store_true")
+    p.add_argument("--profiles-dir", default=PROFILES)
+    p.add_argument("--task-replay", action="store_true", help="passed to player.py")
+    p.add_argument("--ignore-virtual-walls", action="store_true", help="passed to player.py")
     a = p.parse_args()
 
-    csv_path = os.path.join(PROFILES, a.profile + ".csv")
+    csv_path = os.path.join(a.profiles_dir, a.profile + ".csv")
     split, name = a.profile.split("/")
     run = f"{name}_r{a.repeat}"
     run_dir = os.path.join(DATA, a.session, run)
@@ -93,7 +97,10 @@ def main():
     sh(docker(["cp", os.path.join(HERE, "player.py"), f"{CONTAINER}:/tmp/player.py"]))
     player = (
         f"{ROS_SRC}; rm -rf {tmp}; python /tmp/player.py --profile /tmp/profile_{run}.csv "
-        f"--split {split} --repeat {a.repeat} --out {tmp}" + (" --goto-start" if a.goto_start else "")
+        f"--split {split} --repeat {a.repeat} --out {tmp}"
+        + (" --goto-start" if a.goto_start else "")
+        + (" --task-replay" if a.task_replay else "")
+        + (" --ignore-virtual-walls" if a.ignore_virtual_walls else "")
     )
     t_start = time.time()
     proc = subprocess.run(
@@ -117,6 +124,8 @@ def main():
 
     info = {
         "profile": a.profile,
+        "profiles_dir": a.profiles_dir,
+        "task_replay": a.task_replay,
         "session": a.session,
         "repeat": a.repeat,
         "run_dir": run_dir,

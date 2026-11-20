@@ -48,7 +48,7 @@ def load_profile(path):
     return t, q, fingers
 
 
-def validate(t, q, fingers):
+def validate(t, q, fingers, task_replay=False):
     dt = np.diff(t)
     hz = 1.0 / np.median(dt)
     if np.max(np.abs(dt - 1.0 / hz)) > 1e-6:
@@ -56,7 +56,7 @@ def validate(t, q, fingers):
     if np.any(q < JOINT_LOWER + 0.05) or np.any(q > JOINT_UPPER - 0.05):
         raise ValueError("profile within 0.05 rad of a joint limit")
     speed = np.max(np.abs(np.diff(q, axis=0)) / dt[:, None])
-    if speed > MAX_PROFILE_SPEED * 1.05:
+    if speed > MAX_PROFILE_SPEED * 1.05 and not task_replay:
         raise ValueError(f"profile speed {speed:.3f} rad/s exceeds {MAX_PROFILE_SPEED}")
     if np.ptp(fingers) > 1e-9:
         raise ValueError("gripper motion in an arm profile; use the gripper bridge for gripper profiles")
@@ -103,10 +103,20 @@ def main():
         help="rad; refuse to stream if further than this from the first row",
     )
     p.add_argument("--dry-run", action="store_true")
+    p.add_argument(
+        "--task-replay",
+        action="store_true",
+        help="policy-target replay: no profile speed limit and no tracking-error abort",
+    )
+    p.add_argument(
+        "--ignore-virtual-walls",
+        action="store_true",
+        help="skip frankapy's workspace-wall check on the move to start (franka-interface still checks)",
+    )
     a = p.parse_args()
 
     t, q, fingers = load_profile(a.profile)
-    hz, speed = validate(t, q, fingers)
+    hz, speed = validate(t, q, fingers, a.task_replay)
     with open(a.profile, "rb") as f:
         sha = hashlib.sha256(f.read()).hexdigest()
     plan = {
@@ -115,6 +125,8 @@ def main():
         "hz": hz,
         "duration_s": float(t[-1]),
         "max_speed_rad_s": float(speed),
+        "task_replay": a.task_replay,
+        "ignore_virtual_walls": a.ignore_virtual_walls,
         "start_q": q[0].tolist(),
         "finger_width_m": float(fingers[0].sum()),
     }
@@ -149,6 +161,7 @@ def main():
         stream_hz=hz,
     )
     sent = []
+    meta["max_tracking_err_rad"] = 0.0
 
     def terminate():
         msg = ShouldTerminateSensorMessage(timestamp=time.monotonic(), should_terminate=True)
@@ -173,7 +186,7 @@ def main():
                 raise RuntimeError(f"{dev:.3f} rad from the profile start; rerun with --goto-start")
             dur = max(5.0, dev / GOTO_SPEED)
             print(f"moving to profile start ({dev:.3f} rad, {dur:.1f} s)", flush=True)
-            fa.goto_joints(q[0].tolist(), duration=dur)
+            fa.goto_joints(q[0].tolist(), duration=dur, ignore_virtual_walls=a.ignore_virtual_walls)
             dev = float(np.max(np.abs(fa.get_joints() - q[0])))
             meta["start_deviation_after_goto_rad"] = dev
             if dev > a.max_start_dev:
@@ -215,7 +228,8 @@ def main():
                 if q_meas is None or now - recv > ABORT_STATE_AGE:
                     raise RuntimeError("robot state stale while streaming")
                 err = float(np.max(np.abs(q_meas - q[i])))
-                if err > ABORT_TRACKING_ERR:
+                meta["max_tracking_err_rad"] = max(meta["max_tracking_err_rad"], err)
+                if err > ABORT_TRACKING_ERR and not a.task_replay:
                     raise RuntimeError(f"tracking error {err:.3f} rad exceeds {ABORT_TRACKING_ERR}")
         time.sleep(0.5)  # hold the final target briefly (zero-order hold on the controller)
         terminate()

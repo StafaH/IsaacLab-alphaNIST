@@ -6,6 +6,8 @@ The control law is in [`CONTROL_LAW.md`](CONTROL_LAW.md).
 
 **Download:** [`franka_sysid_srl_2026-11-19_s002.tar`](https://drive.google.com/file/d/1jEMIZMYMp2ibgx2iBhoa-2XJqFELEFLx/view?usp=drive_link) (432 MB, Google Drive; shared with the AlphaNIST group)
 
+**Task replay (policy-speed motion):** [`franka_task_replay_srl_2026-11-20.tar`](https://drive.google.com/file/d/1g0Rw_dbhDGuDI_HtZWwdy6GmWut-meG8/view?usp=drive_link) (55 MB): AlphaNIST policy targets replayed open loop at 0.1–1.0× action scale. See [`task_replay/README.md`](task_replay/README.md).
+
 ## Layout
 
 ```

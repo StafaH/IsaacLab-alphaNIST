@@ -44,6 +44,13 @@ dynamic joint-impedance skill (`player.py`), cuts the run out of the 1 kHz logs 
 (`thor_extract.py`), and joins it with the sent targets (`join_run.py` → `joined_1khz.npz`,
 `summary.json`, `tracking.png`).
 
+## Task replay
+
+`task_replay/` replays AlphaNIST policy motion open loop: log the sim targets (`rollout_log.py`), scale the
+policy action and lift the path (`make_profiles.py`), then stream with `run_profile.py --task-replay`, which
+drops the speed limit and tracking-error abort. See [`task_replay/README.md`](task_replay/README.md) for the
+data, faults and training notes.
+
 ## Gripper bridge
 
 `gripper_bridge/` owns the Hand's libfranka connection, so `franka_gripper_node` must be stopped while
