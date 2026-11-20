@@ -182,6 +182,7 @@ class ParsedArgs:
     cluster_overrides: set[str] = field(default_factory=set)
     pool: str = ""
     priority: str | None = None
+    queue: bool = False
     fixed: dict[str, str] = field(default_factory=dict)
     sweep: dict[str, list[str]] = field(default_factory=dict)
     cli_flags: list[str] = field(default_factory=list)
@@ -189,7 +190,7 @@ class ParsedArgs:
     run_name: str = ""
 
 
-_CLUSTER_KEYS = set(CLUSTER_DEFAULTS) | {"pool", "priority", "run_name", "target_node", "expected_gpu_uuids"}
+_CLUSTER_KEYS = set(CLUSTER_DEFAULTS) | {"pool", "priority", "queue", "run_name", "target_node", "expected_gpu_uuids"}
 
 
 def _try_cluster_key(arg: str, next_arg: str | None, p: ParsedArgs) -> int:
@@ -219,6 +220,11 @@ def _set_cluster_key(key_bare: str, val: str, p: ParsedArgs):
             print(f"Error: priority must be one of {sorted(WORKFLOW_PRIORITIES)}, got '{val}'.", file=sys.stderr)
             sys.exit(2)
         p.priority = priority
+    elif key_bare == "queue":
+        if not (_is_truthy(val) or _is_falsy(val)):
+            print(f"Error: queue must be a boolean, got '{val}'.", file=sys.stderr)
+            sys.exit(2)
+        p.queue = _is_truthy(val)
     elif key_bare == "run_name":
         p.run_name = val
     elif key_bare in CLUSTER_DEFAULTS or key_bare in {"target_node", "expected_gpu_uuids"}:
@@ -457,6 +463,9 @@ def apply_auto_resources(p: ParsedArgs, nodes: list[PoolNodeResources] | None = 
             sys.exit(1)
         available_fit = _nodes_that_fit(nodes, num_gpu, final_cpu, final_memory, final_storage, available=True)
         if len(available_fit) < num_node:
+            if p.queue:
+                plan.warnings.append(f"pool '{p.pool}' has insufficient free capacity; the workflow may queue.")
+                return plan
             if target_node:
                 plan.warnings.append(f"target_node='{target_node}' is busy; this explicit request may queue.")
                 return plan
