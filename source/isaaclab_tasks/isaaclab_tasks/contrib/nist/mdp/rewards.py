@@ -17,8 +17,6 @@ from typing import TYPE_CHECKING
 
 import torch
 
-from isaaclab.managers import ManagerTermBase
-
 if TYPE_CHECKING:
     from isaaclab.envs import ManagerBasedRLEnv
 
@@ -34,11 +32,7 @@ def action_l2_clamped(env: ManagerBasedRLEnv) -> torch.Tensor:
 
 
 def success_reward(env: ManagerBasedRLEnv, context: str = "progress_context") -> torch.Tensor:
-    context_term: ManagerTermBase = env.termination_manager.get_term_cfg(context).func  # type: ignore
-    orientation_aligned: torch.Tensor = getattr(context_term, "orientation_aligned")
-    position_centered: torch.Tensor = getattr(context_term, "position_centered")
-    z_distance_reached: torch.Tensor = getattr(context_term, "z_distance_reached")
-    return torch.where(orientation_aligned & position_centered & z_distance_reached, 1.0, 0.0)
+    return env.termination_manager.get_term_cfg(context).func.is_success.float()
 
 
 def zero_reward_on_solver_reset(env: ManagerBasedRLEnv) -> torch.Tensor:

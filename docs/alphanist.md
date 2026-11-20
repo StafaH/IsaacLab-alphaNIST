@@ -292,6 +292,31 @@ PPO and JIT/ONNX exports retain requested policy actions. Exported policies need
 the same action processing and action-history observations during deployment.
 No environment subclass or capped-policy export adapter is used.
 
+## Symmetry-aware insertion
+
+NIST variant tasks use equivalent keypoints for insertion success, policy pose
+observations, and reset generation by default. This changes the pose features
+and success criteria seen by existing variant checkpoints. Nuts and rods allow either end or face,
+and the 4 mm square peg allows quarter turns. Rectangular 8, 12, and 16 mm pegs and
+the BNC connector allow half turns. Gears allow rotation around the shaft axis.
+BNC and gears keep the authored insertion end.
+
+The observation selects the same insertion keypoint as the success reward and
+termination. It removes axial twist for round rods and retains the phase of nut
+threads and gear teeth, where rotation can affect contact dynamics. Point clouds
+and robot state describe the actual scene.
+
+Assembly resets sample equivalent insertion ends or orientations before
+checking collisions. The existing assembly profiles supply depth, thread and
+bayonet motion, and continuous yaw where configured. In-hand resets sample
+equivalent grasp keypoints. Grasp IK for parts already on the board chooses
+the equivalent frame closest to the current gripper. The upright pick approach
+uses the actual part pose and table orientation.
+
+For nuts, the selected collision face must be within 0.5 mm laterally and
+0.025 rad of axial alignment. The signed gap from the legacy-depth target plane
+must be between -0.5 mm and the configured success threshold (1 mm by default).
+
 ## Research development and reproducible runtimes
 
 Research code lives in `research/alpha_nist_tools` and its tests in

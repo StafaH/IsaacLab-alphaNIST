@@ -62,8 +62,6 @@ from isaaclab_tasks.contrib.nist.utils.variant_event_combinators import (
 
 from .actions import RateLimitedBinaryJointPositionAction
 from .actions_cfg import RateLimitedBinaryJointPositionActionCfg
-from .diagnostics import log_joint_control_stats
-
 from .assembly_variants import (
     AssemblyVariantContext,
     assembly_variant_context,
@@ -71,6 +69,7 @@ from .assembly_variants import (
     select_assembly_variant,
 )
 from .curriculums import DifficultyScheduler, initial_final_interpolate_fn
+from .diagnostics import log_joint_control_stats
 from .events import (
     grasp_held_asset,
     reset_board_under_fixed_asset,
@@ -79,15 +78,6 @@ from .events import (
     reset_held_asset_in_gripper,
     reset_held_asset_on_fixed_asset,
     settle_held_asset,
-)
-from .variant_events import (
-    grasp_variant_held_asset,
-    reset_variant_board_under_fixed_asset,
-    reset_variant_end_effector_around_asset,
-    reset_variant_fixed_asset_uniform,
-    reset_variant_held_asset_in_gripper,
-    reset_variant_held_asset_on_fixed_asset,
-    sample_settled_asset_pose,
 )
 from .observations import (
     asset_link_velocity_in_root_asset_frame,
@@ -102,4 +92,13 @@ from .terminations import (
     progress_context,
     success_termination,
     variant_progress_context,
+)
+from .variant_events import (
+    grasp_variant_held_asset,
+    reset_variant_board_under_fixed_asset,
+    reset_variant_end_effector_around_asset,
+    reset_variant_fixed_asset_uniform,
+    reset_variant_held_asset_in_gripper,
+    reset_variant_held_asset_on_fixed_asset,
+    sample_settled_asset_pose,
 )

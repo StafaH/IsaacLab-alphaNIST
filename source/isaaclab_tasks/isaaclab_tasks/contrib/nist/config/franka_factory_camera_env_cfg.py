@@ -39,7 +39,6 @@ from ..mdp.gaze import (
     motor_last_action,
 )
 from ..mdp.grasp import GraspFixationContext, update_grasp_fixation
-from ..mdp.terminations import SymmetricVariantProgress
 from ..mdp.vision import GraspGatedDinoTokens, UniformDinoTokens, grasp_gated_gaze_angles
 from .camera_cfg import (
     D415_DEPTH_CAMERA_CFG,
@@ -90,7 +89,6 @@ class FrankaFactoryStateTeacherEnvCfg(FactoryVariantEnvCfg):
 
     def __post_init__(self) -> None:
         super().__post_init__()
-        self.terminations.progress_context.func = SymmetricVariantProgress
         # Place the board's center, accounting for its authored half-turn.
         board = self.scene.nistboard
         center_offset = Rotation.from_quat(board.init_state.rot).apply(NIST_BOARD_CFG.nist_board_center.pos)

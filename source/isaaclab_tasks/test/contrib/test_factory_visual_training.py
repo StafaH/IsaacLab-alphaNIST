@@ -836,6 +836,7 @@ def test_32_step_bptt_reaches_early_vision_but_stops_at_episode_reset(reset_midw
 @pytest.mark.parametrize("axis", ["x", "y"])
 @pytest.mark.parametrize("error", ["none", "lateral", "depth", "tilt"])
 def test_visual_success_accepts_equivalent_ends_without_relaxing_tolerances(axis, error):
+    import warp as wp
     from scipy.spatial.transform import Rotation
 
     from isaaclab.utils.math import combine_frame_transforms
@@ -844,14 +845,15 @@ def test_visual_success_accepts_equivalent_ends_without_relaxing_tolerances(axis
     from isaaclab_tasks.contrib.nist.mdp.terminations import success_termination
 
     context, fixed, held = _variant_context()
+    fixed.mesh_variant_ids.warp = wp.from_torch(fixed.mesh_variant_ids.torch)
     count = fixed.num_instances
+    fixed_pos = torch.tensor([0.4, -0.2, 0.1]).expand(count, -1)
+    fixed_quat = torch.tensor(Rotation.from_euler("xyz", [0.3, -0.4, 0.7]).as_quat(), dtype=torch.float32)
+    fixed_pose = torch.cat((fixed_pos, fixed_quat.expand(count, -1)), dim=-1)
     fixed.data = SimpleNamespace(
-        root_pos_w=SimpleNamespace(torch=torch.tensor([0.4, -0.2, 0.1]).expand(count, -1)),
-        root_quat_w=SimpleNamespace(
-            torch=torch.tensor(Rotation.from_euler("xyz", [0.3, -0.4, 0.7]).as_quat(), dtype=torch.float32).expand(
-                count, -1
-            )
-        ),
+        root_pos_w=SimpleNamespace(torch=fixed_pose[:, :3]),
+        root_quat_w=SimpleNamespace(torch=fixed_pose[:, 3:]),
+        body_link_pose_w=SimpleNamespace(warp=wp.from_torch(fixed_pose[:, None], dtype=wp.transformf)),
     )
     target_pos, target_quat = context.apply("assembled", fixed)
     relative_pos = torch.zeros(count, 3)
@@ -864,9 +866,11 @@ def test_visual_success_accepts_equivalent_ends_without_relaxing_tolerances(axis
     ).expand(count, -1)
     pose = combine_frame_transforms(target_pos, target_quat, relative_pos, relative_quat)
     root_pos, root_quat = context.subtract("held_align", *pose)
+    held_pose = torch.cat((root_pos, root_quat), dim=-1)
     held.data = SimpleNamespace(
-        root_pos_w=SimpleNamespace(torch=root_pos.clone()),
-        root_quat_w=SimpleNamespace(torch=root_quat.clone()),
+        root_pos_w=SimpleNamespace(torch=held_pose[:, :3]),
+        root_quat_w=SimpleNamespace(torch=held_pose[:, 3:]),
+        body_link_pose_w=SimpleNamespace(warp=wp.from_torch(held_pose[:, None], dtype=wp.transformf)),
     )
     cfg = FactoryFoveatedEnvCfg().terminations.progress_context
     env = SimpleNamespace(

@@ -9,7 +9,11 @@ from isaaclab.managers import ObservationTermCfg, RewardTermCfg, SceneEntityCfg
 from isaaclab.utils import configclass
 
 from .config.franka_factory_cfg import FRANKA_ARM_LIMITS, FRANKA_ARM_SCALES, RobotActionsCfg
-from .factory_variant_env_cfg import FactoryVariantEnvCfg, FactoryVariantObservationsCfg, FactoryVariantRewardsCfg
+from .factory_variant_env_cfg import (
+    FactoryVariantEnvCfg,
+    FactoryVariantObservationsCfg,
+    FactoryVariantRewardsCfg,
+)
 
 
 @configclass
@@ -53,7 +57,7 @@ class FactoryControllerAwareRewardsCfg(FactoryVariantRewardsCfg):
 
 @configclass
 class FactoryControllerAwareEnvCfg(FactoryVariantEnvCfg):
-    """Controller-aware training variant retaining the vanilla assemblies, resets, and success rules.
+    """Controller-aware training variant using the shared NIST variant geometry and resets.
 
     This recipe does not load historical reset banks or change success geometry. It
     uses the standard Gaussian agent recipe without claiming reference-run reproduction.

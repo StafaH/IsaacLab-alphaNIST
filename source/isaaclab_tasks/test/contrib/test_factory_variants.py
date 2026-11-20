@@ -68,7 +68,8 @@ class _MeshAsset:
         self.device = "cpu"
         self.num_instances = len(variant_ids)
         self.num_mesh_variants = len(ASSEMBLY_VARIANTS)
-        self.mesh_variant_ids = SimpleNamespace(torch=variant_ids.clone())
+        ids = variant_ids.clone()
+        self.mesh_variant_ids = SimpleNamespace(torch=ids, warp=wp.from_torch(ids))
 
     def write_mesh_variant_to_sim(self, variant_ids: torch.Tensor, env_ids: torch.Tensor) -> None:
         self.mesh_variant_ids.torch[env_ids] = variant_ids
@@ -95,6 +96,166 @@ def _variant_context() -> tuple[AssemblyVariantContext, _MeshAsset, _MeshAsset]:
         },
     )
     return AssemblyVariantContext(cfg, env), fixed, held
+
+
+@pytest.mark.kitless
+def test_symmetric_insertion_uses_equivalent_keypoints_and_shared_success() -> None:
+    """Check both nut faces, seating limits and discrete peg yaw in real variant frames."""
+    from isaaclab_tasks.contrib.nist.mdp.rewards import success_reward
+    from isaaclab_tasks.contrib.nist.mdp.terminations import success_termination, variant_progress_context
+    from isaaclab_tasks.utils import resolve_task_config
+
+    context, fixed, held = _variant_context()
+    count = len(ASSEMBLY_VARIANTS)
+    fixed_pos = torch.tensor([[0.4, -0.2, 0.3]]).repeat(count, 1)
+    fixed_pos[:, 0] += torch.arange(count) * 0.1
+    fixed_quat = math_utils.quat_from_euler_xyz(
+        torch.full((count,), 0.3), torch.full((count,), -0.2), torch.full((count,), 0.7)
+    )
+    fixed_pose = torch.cat((fixed_pos, fixed_quat), dim=-1)
+    held_pose = torch.zeros_like(fixed_pose)
+    held_pos, held_quat = held_pose[:, :3], held_pose[:, 3:]
+    for asset, pose in ((fixed, fixed_pose), (held, held_pose)):
+        asset.data = SimpleNamespace(
+            root_pos_w=SimpleNamespace(torch=pose[:, :3]),
+            root_quat_w=SimpleNamespace(torch=pose[:, 3:]),
+            body_link_pose_w=SimpleNamespace(warp=wp.from_torch(pose[:, None], dtype=wp.transformf)),
+        )
+    env = SimpleNamespace(
+        scene={"fixed_asset": fixed, "held_asset": held},
+        num_envs=count,
+        device="cpu",
+        extras={},
+        event_manager=SimpleNamespace(get_term_cfg=lambda _: SimpleNamespace(func=context)),
+    )
+    task = "IsaacContrib-Factory-State-Heteroscedastic-Franka"
+    task_cfg, _ = resolve_task_config(task, None, overrides=[])
+    obs_cfg = task_cfg.observations.policy.held_asset_in_fixed_asset_frame
+    assert obs_cfg.func is factory_observations.target_asset_pose_in_root_asset_frame
+    observe = obs_cfg.func(obs_cfg, env)
+    cfg = task_cfg.terminations.progress_context
+    assert cfg.func is variant_progress_context
+    progress = cfg.func(cfg, env)
+    env.termination_manager = SimpleNamespace(get_term_cfg=lambda _: SimpleNamespace(func=progress))
+
+    # Independent collision face heights and legacy-depth target planes [m], ordered M4/M8/M12/M16.
+    lower = torch.tensor([0.004810, 0.009338, 0.012987, 0.012656])
+    upper = torch.tensor([0.008017, 0.015842, 0.023012, 0.025656])
+    plane = torch.tensor([0.013190, 0.018038, 0.021787, 0.024656])
+    for flipped in (False, True):
+        for gap, lateral, tilt, expected in (
+            (0.0, 0.0, 0.0, True),
+            (0.00099, 0.00049, 0.024, True),
+            (-0.00049, 0.0, 0.0, True),
+            (0.00101, 0.0, 0.0, False),
+            (-0.00051, 0.0, 0.0, False),
+            (0.0, 0.00051, 0.0, False),
+            (0.0, 0.0, 0.026, False),
+            (0.0, 0.0, 0.0, True),
+        ):
+            local_pos = torch.zeros(count, 3)
+            local_quat = torch.tensor([[0.0, 0.0, 0.0, 1.0]]).repeat(count, 1)
+            local_quat[:4] = math_utils.quat_from_euler_xyz(
+                torch.full((4,), (np.pi if flipped else 0.0) + tilt), torch.zeros(4), torch.full((4,), 0.73)
+            )
+            axis = math_utils.quat_apply(local_quat[:4], torch.tensor([[0.0, 0.0, 1.0]]).repeat(4, 1))
+            face = torch.stack((torch.full((4,), lateral), torch.zeros(4), plane + gap), -1)
+            local_pos[:4] = face - (upper if flipped else lower)[:, None] * axis
+            position, rotation = math_utils.combine_frame_transforms(fixed_pos, fixed_quat, local_pos, local_quat)
+            held_pos.copy_(position)
+            held_quat.copy_(rotation)
+            progress(env, **cfg.params)
+            torch.testing.assert_close(success_termination(env)[:4], torch.full((4,), expected))
+            torch.testing.assert_close(success_reward(env).bool(), progress.is_success)
+            torch.testing.assert_close(env.extras["successes"], progress.is_success)
+            torch.testing.assert_close(progress.z_distance[:4], torch.full((4,), gap), atol=1e-7, rtol=0.0)
+            torch.testing.assert_close(progress.xy_distance[:4], torch.full((4,), lateral), atol=1e-7, rtol=0.0)
+
+    # The square peg allows quarter turns. The rectangular peg and BNC allow half turns.
+    assembled_pos, assembled_quat = context.apply("assembled", fixed)
+    offsets = torch.tensor([variant.held_align.pos for variant in ASSEMBLY_VARIANTS])
+    ids = [ASSEMBLY_VARIANT_NAMES.index(name) for name in ("peg_insert_4mm", "peg_insert_8mm", "bnc")]
+    for roll, yaw, expected in (
+        (0.0, np.pi / 2, [True, False, False]),
+        (0.0, np.pi, [True, True, True]),
+        (np.pi, 0.0, [False]),
+    ):
+        local_quat = math_utils.quat_from_euler_xyz(
+            torch.full((count,), roll), torch.zeros(count), torch.full((count,), yaw)
+        )
+        local_pos = -math_utils.quat_apply(local_quat, offsets)
+        position, rotation = math_utils.combine_frame_transforms(assembled_pos, assembled_quat, local_pos, local_quat)
+        held_pos.copy_(position)
+        held_quat.copy_(rotation)
+        progress(env, **cfg.params)
+        assert progress.is_success[ids[-len(expected) :]].tolist() == expected
+
+    gear_id = ASSEMBLY_VARIANT_NAMES.index("gear_mesh_small")
+    gear_offset = torch.tensor(ASSEMBLY_VARIANTS[gear_id].held_align.pos).view(1, 3)
+    for roll, expected in ((0.0, True), (np.pi, False)):
+        local_quat = math_utils.quat_from_euler_xyz(torch.tensor([roll]), torch.zeros(1), torch.tensor([0.73]))
+        local_pos = -math_utils.quat_apply(local_quat, gear_offset)
+        position, rotation = math_utils.combine_frame_transforms(
+            assembled_pos[gear_id : gear_id + 1], assembled_quat[gear_id : gear_id + 1], local_pos, local_quat
+        )
+        held_pos[gear_id : gear_id + 1] = position
+        held_quat[gear_id : gear_id + 1] = rotation
+        progress(env, **cfg.params)
+        assert progress.is_success[gear_id].item() is expected
+
+    # Both axial grasp equivalents translate about the rod's geometry center.
+    rod = ASSEMBLY_VARIANTS[ASSEMBLY_VARIANT_NAMES.index("rod_insert_8mm")]
+    grasp_poses = rod.grasp_keypoint.offsets_group()
+    torch.testing.assert_close(grasp_poses[:, 2].sort().values, torch.tensor([0.015, 0.035]))
+
+    # Equivalent poses should produce the same policy observation, including arbitrary yaw on round rods.
+    bnc_id, rod_id = [ASSEMBLY_VARIANT_NAMES.index(name) for name in ("bnc", "rod_insert_8mm")]
+    sample_ids = torch.tensor([bnc_id, rod_id], dtype=torch.long)
+    reference = None
+    for yaw in ((0.0, 0.0), (np.pi, 0.73)):
+        yaw = torch.tensor(yaw)
+        zeros = torch.zeros_like(yaw)
+        local_quat = math_utils.quat_from_euler_xyz(zeros, zeros, yaw)
+        root_pos, root_quat = math_utils.combine_frame_transforms(
+            assembled_pos[sample_ids],
+            assembled_quat[sample_ids],
+            -math_utils.quat_apply(local_quat, offsets[sample_ids]),
+            local_quat,
+        )
+        held_pos[sample_ids] = root_pos
+        held_quat[sample_ids] = root_quat
+        observation = observe(env, **obs_cfg.params)[sample_ids]
+        if reference is None:
+            reference = observation
+        else:
+            torch.testing.assert_close(observation, reference, atol=1e-6, rtol=0)
+
+    # The reset generator samples both BNC yaw choices at the same assembled tip.
+    sample_ids = torch.full((256,), bnc_id, dtype=torch.long)
+    target_pos = assembled_pos[bnc_id].expand(256, -1)
+    target_quat = assembled_quat[bnc_id].expand(256, -1)
+    torch.manual_seed(42)
+    reset_pos, reset_quat = context.subtract_sampled_keypoint("held_align", target_pos, target_quat, sample_ids)
+    tip, _ = context.combine("held_align", reset_pos, reset_quat, sample_ids)
+    torch.testing.assert_close(tip, target_pos, atol=1e-6, rtol=0)
+    angles = math_utils.quat_error_magnitude(reset_quat, target_quat)
+    assert torch.isclose(angles, torch.zeros_like(angles), atol=1e-6).any()
+    assert torch.isclose(angles, torch.full_like(angles, np.pi), atol=1e-6).any()
+
+    # In-hand reset samples the two rod grasp positions while keeping the selected grasp at the gripper.
+    sample_ids = torch.full_like(sample_ids, rod_id)
+    root_pos, root_quat = context.subtract_sampled_keypoint("held_grasp_point", target_pos, target_quat, sample_ids)
+    rod = ASSEMBLY_VARIANTS[rod_id]
+    candidates = rod.grasp_keypoint.offsets_group()
+    grasp_pos, _ = math_utils.combine_frame_transforms(
+        root_pos[:, None].expand(-1, 2, -1),
+        root_quat[:, None].expand(-1, 2, -1),
+        candidates[None, :, :3].expand(256, -1, -1),
+        candidates[None, :, 3:].expand(256, -1, -1),
+    )
+    nearest = (grasp_pos - target_pos[:, None]).norm(dim=-1)
+    torch.testing.assert_close(nearest.amin(dim=-1), torch.zeros(256), atol=1e-6, rtol=0)
+    assert nearest.argmin(dim=-1).unique().numel() == 2
 
 
 def test_factory_variant_uses_the_nist_composition_root() -> None:
@@ -196,14 +357,14 @@ def test_context_gathers_all_variant_geometry_from_mesh_ids() -> None:
         [[variant.grasped_pose_range[axis] for axis in axes] for variant in ASSEMBLY_VARIANTS]
     )
     torch.testing.assert_close(context.pose_range("grasped", env_ids), expected_ranges)
-    static_offset = wp.to_torch(context.offset_warp(Offset(pos=(0.25, 0.0, 0.0))))
-    torch.testing.assert_close(static_offset[:, 0], torch.full((len(ASSEMBLY_VARIANTS),), 0.25))
     torch.manual_seed(7)
     profile_pos, profile_quat = context.sample_profile((0.0, 0.0), env_ids)
     torch.manual_seed(7)
     expected_profile = [AssemblyProfile(variant.profile).sample((0.0, 0.0), 1, "cpu") for variant in ASSEMBLY_VARIANTS]
     torch.testing.assert_close(profile_pos, torch.cat([sample[0] for sample in expected_profile]))
-    torch.testing.assert_close(profile_quat, torch.cat([sample[1] for sample in expected_profile]))
+    pegs = torch.tensor([variant.name.startswith("peg_insert_") for variant in ASSEMBLY_VARIANTS])
+    torch.testing.assert_close(profile_quat[~pegs], torch.cat([sample[1] for sample in expected_profile])[~pegs])
+    torch.testing.assert_close(profile_quat[pegs], identity[pegs])
     torch.testing.assert_close(context.one_hot(), torch.eye(len(ASSEMBLY_VARIANTS)))
 
     prepared = env_ids.flip(0)
@@ -252,105 +413,15 @@ def test_reset_partition_defaults_to_first_choice() -> None:
     torch.testing.assert_close(selected, torch.ones(4, dtype=torch.long))
 
 
-def test_pose_observation_caches_inputs_and_tracks_live_variant_ids() -> None:
-    """Resolve invariant inputs once while following mesh changes."""
-    target_pose = torch.tensor(
-        [
-            [[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0], [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]],
-            [[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0], [2.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]],
-        ]
-    )
-    root_pose = torch.tensor(
-        [
-            [[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]],
-            [[0.5, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]],
-        ]
-    )
-    scene_reads: list[str] = []
+def test_pose_observation_uses_static_assembly_symmetry_and_directed_body_frames() -> None:
+    """Run both static mating and directed body poses through the shared observation."""
+    from isaaclab_tasks.utils import resolve_task_config
 
-    class Scene(dict):
-        def __getitem__(self, name: str):
-            scene_reads.append(name)
-            return super().__getitem__(name)
-
-    variant_reads: list[str] = []
-    variant_ids = torch.tensor([0, 1], dtype=torch.int32)
-    variant_offsets = wp.array(
-        [
-            [0.5, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0],
-            [0.75, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0],
-        ],
+    target_pose = wp.array(
+        [[[8.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0], [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]]],
         dtype=wp.transformf,
         device="cpu",
     )
-
-    def offset_warp(offset: Offset | str) -> wp.array(dtype=wp.transformf):
-        if isinstance(offset, str):
-            return variant_offsets
-        return wp.full(2, wp.transformf(*offset.pose), dtype=wp.transformf, device="cpu")
-
-    variants = SimpleNamespace(variant_ids_warp=wp.from_torch(variant_ids), offset_warp=offset_warp)
-    env = SimpleNamespace(
-        num_envs=2,
-        device="cpu",
-        scene=Scene(
-            target=SimpleNamespace(
-                data=SimpleNamespace(
-                    body_link_pose_w=SimpleNamespace(
-                        warp=wp.array(target_pose.numpy(), dtype=wp.transformf, device="cpu")
-                    )
-                )
-            ),
-            root=SimpleNamespace(
-                data=SimpleNamespace(
-                    body_link_pose_w=SimpleNamespace(
-                        warp=wp.array(root_pose.numpy(), dtype=wp.transformf, device="cpu")
-                    )
-                )
-            ),
-        ),
-        event_manager=SimpleNamespace(
-            get_term_cfg=lambda name: variant_reads.append(name) or SimpleNamespace(func=variants)
-        ),
-    )
-    cfg = ObservationTermCfg(
-        func=target_asset_pose_in_root_asset_frame,
-        params={
-            "target_asset_cfg": SceneEntityCfg("target", body_ids=[1]),
-            "root_asset_cfg": SceneEntityCfg("root", body_ids=[0]),
-            "target_asset_offset": "target_frame",
-            "root_asset_offset": Offset(pos=(0.25, 0.0, 0.0)),
-        },
-    )
-
-    term = target_asset_pose_in_root_asset_frame(cfg, env)
-    assert isinstance(term, ManagerTermBase)
-    expected = torch.tensor([[1.25, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0], [2.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]])
-    torch.testing.assert_close(term(env, **cfg.params), expected)
-
-    variant_ids.copy_(torch.tensor([1, 0], dtype=torch.int32))
-    expected = torch.tensor([[1.5, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0], [1.75, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]])
-    torch.testing.assert_close(term(env, **cfg.params), expected)
-
-    assert scene_reads == ["target", "root"]
-    assert variant_reads == ["assembly_variants"]
-
-
-def test_pose_observation_uses_one_offset_parameter_per_frame() -> None:
-    """Keep static and variant offsets in the same parameters."""
-    parameters = inspect.signature(target_asset_pose_in_root_asset_frame.__call__).parameters
-    assert "target_asset_offset" in parameters
-    assert "root_asset_offset" in parameters
-    assert isinstance(parameters["target_asset_offset"].default, Offset)
-    assert isinstance(parameters["root_asset_offset"].default, Offset)
-    assert "variant_context" not in parameters
-    assert "target_variant_offset" not in parameters
-    assert "root_variant_offset" not in parameters
-
-
-def test_pose_observation_supports_v1_static_offsets_without_variant_context() -> None:
-    """Keep the canonical observation usable by the static V1 composition."""
-    target_pose = wp.array([[[1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]]], dtype=wp.transformf, device="cpu")
     root_pose = wp.array([[[0.2, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]]], dtype=wp.transformf, device="cpu")
     env = SimpleNamespace(
         num_envs=1,
@@ -363,7 +434,7 @@ def test_pose_observation_supports_v1_static_offsets_without_variant_context() -
     cfg = ObservationTermCfg(
         func=target_asset_pose_in_root_asset_frame,
         params={
-            "target_asset_cfg": SceneEntityCfg("target"),
+            "target_asset_cfg": SceneEntityCfg("target", body_ids=[1]),
             "root_asset_cfg": SceneEntityCfg("root"),
             "target_asset_offset": Offset(pos=(0.3, 0.0, 0.0)),
             "root_asset_offset": Offset(pos=(0.1, 0.0, 0.0)),
@@ -373,9 +444,20 @@ def test_pose_observation_supports_v1_static_offsets_without_variant_context() -
     output = target_asset_pose_in_root_asset_frame(cfg, env)(env, **cfg.params)
     torch.testing.assert_close(output, torch.tensor([[1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]]))
 
+    env.scene.update(fixed_asset=env.scene["root"], held_asset=env.scene["target"])
+    task, _ = resolve_task_config("IsaacContrib-Factory-Franka", None, overrides=["presets=bnc"])
+    cfg = task.observations.policy.held_asset_in_fixed_asset_frame
+    assert cfg.func is target_asset_pose_in_root_asset_frame
+    observe = cfg.func(cfg, env)
+    target = wp.to_torch(target_pose)
+    target[0, 0, 3:] = torch.tensor([0.0, 0.0, 0.0, 1.0])
+    canonical = observe(env, **cfg.params).clone()
+    target[0, 0, 3:] = torch.tensor([0.0, 0.0, 1.0, 0.0])
+    torch.testing.assert_close(observe(env, **cfg.params), canonical, atol=1e-6, rtol=0.0)
 
-def test_policy_observes_scene_geometry_and_directed_mating_pose() -> None:
-    """Combine scene geometry with one directed mating-frame observation."""
+
+def test_policy_observes_scene_geometry_and_symmetric_mating_pose() -> None:
+    """Combine scene geometry with one symmetry-aware mating-frame observation."""
     observations = FactoryVariantObservationsCfg()
     policy = observations.policy
     perception = observations.perception
@@ -391,13 +473,7 @@ def test_policy_observes_scene_geometry_and_directed_mating_pose() -> None:
         "flatten": True,
     }
     assert perception.scene_point_cloud.history_length == 0
-    assert policy.held_asset_in_fixed_asset_frame.func is target_asset_pose_in_root_asset_frame
-    assert policy.held_asset_in_fixed_asset_frame.params == {
-        "target_asset_cfg": SceneEntityCfg("held_asset"),
-        "root_asset_cfg": SceneEntityCfg("fixed_asset"),
-        "target_asset_offset": "held_align",
-        "root_asset_offset": "fixed_tip",
-    }
+    assert policy.held_asset_in_fixed_asset_frame.func is factory_observations.target_asset_pose_in_root_asset_frame
     assert policy.held_asset_in_fixed_asset_frame.history_length == 5
     assert policy.end_effector_vel_lin_ang_b.history_length == 5
     assert policy.joint_pos.history_length == 5

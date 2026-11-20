@@ -19,6 +19,8 @@ from isaaclab_tasks.contrib.nist.utils import SamplerCfg, UniformSamplingStrateg
 from isaaclab_tasks.utils import PresetCfg, preset
 
 from . import mdp
+from .assembly_profile import AssemblyProfile
+from .assembly_variants import ASSEMBLY_VARIANTS
 from .config.franka_factory_cfg import RobotActionsCfg
 from .factory_presets import (
     EndEffectorBodyCfg,
@@ -30,6 +32,15 @@ from .factory_presets import (
 )
 from .factory_scenes_cfg import FactorySceneCfg
 from .reset_env_cfg import ACCUMULATOR_RESET
+
+_INSERTION_GEOMETRY = {
+    variant.name: (
+        variant.insertion_keypoint,
+        AssemblyProfile(variant.profile).assembled_offset,
+        variant.strip_insertion_twist,
+    )
+    for variant in ASSEMBLY_VARIANTS
+}
 
 
 @configclass
@@ -61,7 +72,7 @@ class FactoryObservationsCfg:
             params={
                 "target_asset_cfg": SceneEntityCfg("held_asset"),
                 "root_asset_cfg": SceneEntityCfg("fixed_asset"),
-                "target_asset_offset": HeldAssetAlignOffsetCfg(),
+                "insertion": preset(default=_INSERTION_GEOMETRY["nut_thread_m16"], **_INSERTION_GEOMETRY),
                 "root_asset_offset": FixedAssetTipCfg(),
             },
         )
