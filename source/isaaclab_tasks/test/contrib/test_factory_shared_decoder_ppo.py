@@ -19,6 +19,7 @@ from tensordict import TensorDict
 from isaaclab_tasks.contrib.nist.config.agents.rsl_rl_shared_decoder_cfg import FactorySharedDecoderPPORunnerCfg
 from isaaclab_tasks.contrib.nist.config.agents.shared_decoder_models import POLICY_BRANCH
 from isaaclab_tasks.contrib.nist.config.agents.shared_decoder_ppo import STATE_LATENT_TARGET, SharedDecoderPPO
+from isaaclab_tasks.utils import resolve_task_config
 
 pytestmark = pytest.mark.kitless
 
@@ -201,6 +202,22 @@ def test_single_sample_branch_advantage_normalization_stays_finite():
     metrics = algorithm.update()
     assert all(torch.isfinite(torch.tensor(value)) for value in metrics.values())
     assert metrics["state_rollout_fraction"] == 1.0
+
+
+def test_registered_shared_recipe_exposes_terminal_observations():
+    env, runner = resolve_task_config(
+        "IsaacContrib-Factory-SharedDecoder-Franka", "rsl_rl_cfg_entry_point", overrides=[]
+    )
+    assert env.compute_final_obs
+    # Exercise construction using the resolved launch configuration, not a duplicate runner fixture.
+    runner.num_steps_per_env = 1
+    cfg = runner.to_dict()
+    cfg["multi_gpu"] = None
+    algorithm = SharedDecoderPPO.construct_algorithm(
+        _observations(2), SimpleNamespace(num_envs=2, num_actions=8), cfg, "cpu"
+    )
+    with torch.inference_mode():
+        assert algorithm.act(_observations(2)).shape == (2, 8)
 
 
 def _distributed_worker(rank, directory, init_uri):

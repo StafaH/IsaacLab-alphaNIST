@@ -87,3 +87,10 @@ class FactoryDepthEnvCfg(FactoryVariantEnvCfg):
 
     scene: FactoryDepthSceneCfg = FactoryDepthSceneCfg()
     observations: FactoryDepthObservationsCfg = FactoryDepthObservationsCfg()
+
+
+@configclass
+class FactorySharedDecoderEnvCfg(FactoryDepthEnvCfg):
+    """Expose terminal observations for branch-correct timeout bootstrapping."""
+
+    compute_final_obs: bool = True

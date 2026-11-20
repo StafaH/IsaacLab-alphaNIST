@@ -26,8 +26,8 @@ During training, a `shared_decoder_branch` observation of shape `[N, 1]` selects
 vision (`0`) or state (`1`) independently for each environment. The privileged critic
 selects the corresponding value head. The collector is responsible for keeping the
 branch fixed over an episode and retaining its behavior likelihood and branch label.
-Those PPO changes are a separate contribution; these models alone do not implement
-concurrent shared-decoder PPO or latent-alignment loss.
+The [shared-decoder PPO recipe](nist_shared_decoder_training.md) implements that
+collection/update contract and adds a latent-alignment loss.
 
 Without the branch field, the actor runs only the visual path and needs no privileged
 observations. `actor.as_jit()` returns a scriptable deployment module whose inputs are
