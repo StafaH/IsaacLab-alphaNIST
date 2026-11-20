@@ -13,10 +13,40 @@ from typing import TYPE_CHECKING
 import torch
 
 from isaaclab.managers import ManagerTermBase, SceneEntityCfg
+from isaaclab.utils.string import resolve_matching_names_values
 
 if TYPE_CHECKING:
     from isaaclab.envs import ManagerBasedRLEnv
     from isaaclab.managers import RewardTermCfg
+
+
+def factory_command_limits(env: ManagerBasedRLEnv) -> tuple[torch.Tensor, torch.Tensor]:
+    """Resolve per-feature policy-unit bounds from the arm action; leave gripper requests unbounded.
+
+    Called once by observation clipping initialization. The Factory arm uses zero-offset relative
+    joint actions followed by the gripper request; history continues to read reset-safe manager actions.
+    """
+    arm = env.action_manager.get_term("arm_action")
+    if not arm.cfg.use_zero_offset:
+        raise ValueError("Factory command limits require zero-offset relative arm actions.")
+    _, joint_names = env.scene[arm.cfg.asset_name].find_joints(
+        arm.cfg.joint_names, preserve_order=arm.cfg.preserve_order, as_proxy=True
+    )
+    scale = env.action_manager.action.new_ones(arm.action_dim)
+    if isinstance(arm.cfg.scale, dict):
+        indices, _, values = resolve_matching_names_values(arm.cfg.scale, joint_names)
+        scale[indices] = scale.new_tensor(values)
+    else:
+        scale.fill_(arm.cfg.scale)
+    if not torch.isfinite(scale).all() or (scale == 0).any():
+        raise ValueError("Factory command limits require finite, nonzero arm scales.")
+    bounds = scale.new_tensor([[-torch.inf, torch.inf]]).repeat(env.action_manager.action.shape[1], 1)
+    if arm.cfg.clip is not None:
+        indices, _, values = resolve_matching_names_values(arm.cfg.clip, joint_names)
+        bounds[indices] = scale.new_tensor(values)
+    bounds[: arm.action_dim].div_(scale[:, None])
+    # Negative scales reverse the normalized arm bounds; gripper bounds remain infinite.
+    return bounds.amin(dim=1), bounds.amax(dim=1)
 
 
 def factory_gripper_controller_state(env: ManagerBasedRLEnv) -> torch.Tensor:

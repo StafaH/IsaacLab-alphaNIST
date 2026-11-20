@@ -1,1 +1,1 @@
-Per-feature observation clipping and action-bound references are documented in configuration docstrings and docs/alphanist.md.
+Per-feature observation clipping and initialization-time bounds resolution are documented in configuration docstrings and docs/alphanist.md; user requested no new RST changes.

@@ -127,19 +127,6 @@ class JointAction(ActionTerm):
     def processed_actions(self) -> torch.Tensor:
         return self._processed_actions
 
-    def get_raw_action_bounds(self) -> torch.Tensor | None:
-        """Return resolved clip bounds in policy units, in joint order, or None if unclipped."""
-        if self.cfg.clip is None:
-            return None
-        # Action configuration is shared across environments.
-        scale = self._scale[0, :, None] if isinstance(self._scale, torch.Tensor) else self._scale
-        offset = self._offset[0, :, None] if isinstance(self._offset, torch.Tensor) else self._offset
-        scale = torch.as_tensor(scale, device=self.device)
-        if not torch.isfinite(scale).all() or (scale == 0).any():
-            raise ValueError("Raw action clip bounds require finite, nonzero joint action scales.")
-        bounds = (self._clip[0] - offset) / scale
-        return torch.where(scale < 0, bounds.flip(-1), bounds)
-
     @property
     def IO_descriptor(self) -> GenericActionIODescriptor:
         """The IO descriptor of the action term.

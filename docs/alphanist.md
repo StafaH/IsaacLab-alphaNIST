@@ -284,10 +284,9 @@ and the original gripper request. This also applies to the heteroscedastic task,
 which inherits those observations. The observation uses the configured arm scales
 and physical bounds; changing either does not require separate observation limits.
 The term retains the standard `last_action` observation and five-frame history.
-`clip_from_action="arm_action"` reads the action term's resolved joint limits once
-when the observation manager initializes. The action term converts those limits
-to policy units using its configured scale and offset, and the observation manager
-caches the bounds on the device.
+Its `clip` resolver derives per-joint bounds once when the observation manager
+initializes; the training loop only clamps against cached device tensors.
+It expects zero-offset relative arm actions with finite, nonzero scales.
 The accepted gripper command and cooldown remain separate controller observations.
 Other Factory recipes retain their existing requested-action observations.
 
