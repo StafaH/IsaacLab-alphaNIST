@@ -9,13 +9,27 @@ Replay consumes this standard robot configuration. Training keeps its existing
 robot selection until the explicit libfranka actuator execution is integrated.
 """
 
-from .franka_nominal_cfg import FRANKA_PANDA_LIBFRANKA_CFG
+from isaaclab.actuators import ImplicitActuatorCfg
+
+from .franka_libfranka_actuator import FrankaLibfrankaActuatorCfg
+from .franka_nominal_cfg import (
+    FRANKA_ARM_DAMPING,
+    FRANKA_ARM_JOINT_NAMES,
+    FRANKA_ARM_STIFFNESS,
+    FRANKA_PANDA_LIBFRANKA_CFG,
+)
 
 FRANKA_S002_SESSION = "franka_sysid_srl_2026-11-19_s002"
 
+# Declare every calibrated actuator here so its settings can be read in one place.
 FRANKA_CALIBRATED_ACTUATORS_CFG = {
-    **FRANKA_PANDA_LIBFRANKA_CFG.actuators,
-    "panda_arm": FRANKA_PANDA_LIBFRANKA_CFG.actuators["panda_arm"].replace(
+    "panda_arm": FrankaLibfrankaActuatorCfg(
+        joint_names_expr=["panda_joint[1-7]"],
+        actuator_effort_limit={"panda_joint[1-4]": 87.0, "panda_joint[5-7]": 12.0},
+        actuator_velocity_limit={"panda_joint[1-4]": 2.175, "panda_joint[5-7]": 2.61},
+        joint_velocity_limit={"panda_joint[1-4]": 20.0, "panda_joint[5-7]": 25.0},
+        stiffness=dict(zip(FRANKA_ARM_JOINT_NAMES, FRANKA_ARM_STIFFNESS, strict=True)),
+        damping=dict(zip(FRANKA_ARM_JOINT_NAMES, FRANKA_ARM_DAMPING, strict=True)),
         armature={
             "panda_joint1": 0.6583392175746855,
             "panda_joint2": 0.5963461556326097,
@@ -53,7 +67,25 @@ FRANKA_CALIBRATED_ACTUATORS_CFG = {
             "panda_joint7": 0.3457185136334978,
         },
     ),
-    "panda_hand": FRANKA_PANDA_LIBFRANKA_CFG.actuators["panda_hand"].replace(command_delay_s=0.24),
+    "panda_hand": FrankaLibfrankaActuatorCfg(
+        joint_names_expr=["panda_finger_joint1"],
+        actuator_effort_limit=70.0,
+        actuator_velocity_limit=0.2,
+        joint_velocity_limit=2.0,
+        stiffness=350.0,
+        damping=175.0,
+        armature=0.1,
+        command_delay_s=0.24,
+    ),
+    "panda_finger2_passive": ImplicitActuatorCfg(
+        joint_names_expr=["panda_finger_joint2"],
+        joint_effort_limit=1.0,
+        actuator_velocity_limit=0.2,
+        joint_velocity_limit=2.0,
+        stiffness=0.0,
+        damping=0.0,
+        armature=0.1,
+    ),
 }
 
 FRANKA_PANDA_CALIBRATED_CFG = FRANKA_PANDA_LIBFRANKA_CFG.replace(actuators=FRANKA_CALIBRATED_ACTUATORS_CFG)

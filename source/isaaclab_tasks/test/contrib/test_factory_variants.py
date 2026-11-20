@@ -1181,6 +1181,18 @@ def test_training_composition_keeps_state_and_backend_independent_of_vision():
             if isinstance(node, ast.ImportFrom):
                 assert "scripts" not in (node.module or "").split(".")
                 assert "factory_assets_cfg" not in (node.module or "").split(".")
+    calibrated_tree = ast.parse((robot_root / "franka_s002_calibrated_cfg.py").read_text())
+    actuators = next(
+        node.value
+        for node in calibrated_tree.body
+        if isinstance(node, ast.Assign)
+        and any(
+            isinstance(target, ast.Name) and target.id == "FRANKA_CALIBRATED_ACTUATORS_CFG" for target in node.targets
+        )
+    )
+    # Calibrated actuator settings are declared directly, without spreads or replacement chains.
+    assert isinstance(actuators, ast.Dict) and all(key is not None for key in actuators.keys)
+    assert all(isinstance(value, ast.Call) and isinstance(value.func, ast.Name) for value in actuators.values)
     for name in (
         "FRANKA_ACTUATORS_CFG",
         "FRANKA_DEFAULT_STATE_CFG",
