@@ -477,3 +477,33 @@ def scale_variant_held_asset_mass(
     inertias = asset.data.body_inertia.torch[env_ids] * scale.unsqueeze(-1)
     asset.set_masses_index(masses=masses.contiguous(), env_ids=env_ids)
     asset.set_inertias_index(inertias=inertias.contiguous(), env_ids=env_ids)
+
+
+class randomize_contact_damping_ratio(ManagerTermBase):
+    """Set the asset's contact damping ``kd = 2 * zeta * sqrt(ke)`` with ``zeta`` drawn from ``damping_ratio_range``.
+
+    Newton's MuJoCo solver ignores material restitution; bounce comes from the contact damping ratio.
+    """
+
+    def __init__(self, cfg: EventTermCfg, env: ManagerBasedRLEnv):
+        super().__init__(cfg, env)
+        asset = env.scene[cfg.params["asset_cfg"].name]
+        model = env.sim.backend_manager.backend.model
+        self._manager = env.sim.backend_manager
+        self._ke = wp.to_torch(asset._root_view.get_attribute("shape_material_ke", model)[:, 0])
+        self._kd = wp.to_torch(asset._root_view.get_attribute("shape_material_kd", model)[:, 0])
+
+    def __call__(
+        self,
+        env: ManagerBasedRLEnv,
+        env_ids: torch.Tensor | None,
+        asset_cfg: SceneEntityCfg,
+        damping_ratio_range: tuple[float, float] = (0.5, 1.0),
+    ) -> None:
+        from newton import ModelFlags
+
+        if env_ids is None or isinstance(env_ids, slice):
+            env_ids = torch.arange(env.scene.num_envs, device=env.device)
+        zeta = math_utils.sample_uniform(*damping_ratio_range, (len(env_ids), self._kd.shape[1]), device=env.device)
+        self._kd[env_ids] = 2.0 * zeta * self._ke[env_ids].sqrt()
+        self._manager.add_model_change(ModelFlags.SHAPE_PROPERTIES)
