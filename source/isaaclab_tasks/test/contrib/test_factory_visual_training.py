@@ -598,8 +598,15 @@ def test_foveated_board_center_accounts_for_authored_rotation() -> None:
     np.testing.assert_allclose(center, [0.65, 0.0, 0.0206], atol=1e-7)
 
 
-@pytest.mark.parametrize("device", ["cpu", "cuda"])
-def test_recurrent_oracle_ppo_supervises_only_gaze_with_aligned_reset_labels(device):
+@pytest.mark.parametrize(
+    ("device", "distribution"),
+    [
+        ("cpu", "GaussianDistribution"),
+        ("cuda", "GaussianDistribution"),
+        ("cuda", "HeteroscedasticGaussianDistribution"),
+    ],
+)
+def test_recurrent_oracle_ppo_supervises_only_gaze_with_aligned_reset_labels(device, distribution):
     from rsl_rl.models import MLPModel
     from rsl_rl.utils import unpad_trajectories
 
@@ -614,7 +621,7 @@ def test_recurrent_oracle_ppo_supervises_only_gaze_with_aligned_reset_labels(dev
     actor = _model(
         obs,
         use_mixed_precision=True,
-        distribution_cfg={"class_name": "GaussianDistribution", "init_std": 0.3},
+        distribution_cfg={"class_name": distribution, "init_std": 0.3},
     ).to(device)
     critic = MLPModel(obs, {"critic": ["proprio"]}, "critic", 1, hidden_dims=[16]).to(device)
     storage = RolloutStorage("rl", 4, 8, obs, [8], device)
@@ -633,6 +640,9 @@ def test_recurrent_oracle_ppo_supervises_only_gaze_with_aligned_reset_labels(dev
     with torch.inference_mode():
         for step in range(8):
             algorithm.act(obs)
+            assert actor.output_mean.dtype == torch.float32
+            assert actor.output_std.dtype == torch.float32
+            assert actor.output_entropy.dtype == torch.float32
             dones = torch.tensor([step == 1, step == 3, step == 5, False], device=device)
             obs = _observations(4).to(device)
             obs["oracle"] = torch.tensor([[0.7, -0.3, 1.0]], device=device).expand(4, -1).clone()
@@ -645,9 +655,10 @@ def test_recurrent_oracle_ppo_supervises_only_gaze_with_aligned_reset_labels(dev
     assert losses["oracle"] > 0 and losses["oracle_valid"] == 1
     assert all(np.isfinite(v) for v in losses.values())
     after = dict(actor.named_parameters())
-    head = f"mlp.{len(actor.mlp) - 1}.weight"
-    torch.testing.assert_close(before[head][:-2], after[head][:-2], rtol=0, atol=0)
-    assert not torch.equal(before[head][-2:], after[head][-2:])
+    head_index = len(actor.mlp) - (2 if isinstance(actor.mlp[-1], torch.nn.Unflatten) else 1)
+    head = f"mlp.{head_index}.weight"
+    torch.testing.assert_close(before[head][:6], after[head][:6], rtol=0, atol=0)
+    assert not torch.equal(before[head][6:8], after[head][6:8])
     for name in ("fusion.cls", "fusion.spatial_projection.weight", "rnn.rnn.weight_hh_l0"):
         assert not torch.equal(before[name], after[name])
     assert all(p.grad is None or torch.isfinite(p.grad).all() for p in actor.parameters())
