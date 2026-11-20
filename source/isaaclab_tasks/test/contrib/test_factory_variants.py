@@ -68,7 +68,8 @@ class _MeshAsset:
         self.device = "cpu"
         self.num_instances = len(variant_ids)
         self.num_mesh_variants = len(ASSEMBLY_VARIANTS)
-        self.mesh_variant_ids = SimpleNamespace(torch=variant_ids.clone())
+        ids = variant_ids.clone()
+        self.mesh_variant_ids = SimpleNamespace(torch=ids, warp=wp.from_torch(ids))
 
     def write_mesh_variant_to_sim(self, variant_ids: torch.Tensor, env_ids: torch.Tensor) -> None:
         self.mesh_variant_ids.torch[env_ids] = variant_ids
@@ -112,10 +113,14 @@ def test_symmetric_insertion_uses_equivalent_keypoints_and_shared_success() -> N
     fixed_quat = math_utils.quat_from_euler_xyz(
         torch.full((count,), 0.3), torch.full((count,), -0.2), torch.full((count,), 0.7)
     )
-    held_pos, held_quat = torch.zeros_like(fixed_pos), torch.zeros_like(fixed_quat)
-    for asset, position, rotation in ((fixed, fixed_pos, fixed_quat), (held, held_pos, held_quat)):
+    fixed_pose = torch.cat((fixed_pos, fixed_quat), dim=-1)
+    held_pose = torch.zeros_like(fixed_pose)
+    held_pos, held_quat = held_pose[:, :3], held_pose[:, 3:]
+    for asset, pose in ((fixed, fixed_pose), (held, held_pose)):
         asset.data = SimpleNamespace(
-            root_pos_w=SimpleNamespace(torch=position), root_quat_w=SimpleNamespace(torch=rotation)
+            root_pos_w=SimpleNamespace(torch=pose[:, :3]),
+            root_quat_w=SimpleNamespace(torch=pose[:, 3:]),
+            root_link_pose_w=SimpleNamespace(warp=wp.from_torch(pose, dtype=wp.transformf)),
         )
     env = SimpleNamespace(
         scene={"fixed_asset": fixed, "held_asset": held},

@@ -31,6 +31,74 @@ _RANGE_NAMES = ("grasped", "grasped_centered")
 _AXES = ("x", "y", "z", "roll", "pitch", "yaw")
 
 
+@wp.kernel
+def _evaluate_insertion(
+    variant_ids: wp.array(dtype=wp.int32),
+    fixed: wp.array(dtype=wp.transformf),
+    held: wp.array(dtype=wp.transformf),
+    assembled: wp.array(dtype=wp.transformf),
+    assembled_in_tip: wp.array(dtype=wp.transformf),
+    candidates: wp.array2d(dtype=wp.transformf),
+    counts: wp.array(dtype=wp.int32),
+    axes: wp.array(dtype=wp.vec3f),
+    modes: wp.array(dtype=wp.int32),
+    observe: bool,
+    observations: wp.array(dtype=wp.transformf),
+    progress: wp.array(dtype=wp.vec4f),
+):
+    env_id = wp.tid()
+    variant = variant_ids[env_id]
+    mode = modes[variant]
+    goal = fixed[env_id] * assembled[variant]
+    root = held[env_id]
+    goal_q = wp.transform_get_rotation(goal)
+    local_p = wp.quat_rotate_inv(goal_q, wp.transform_get_translation(root) - wp.transform_get_translation(goal))
+    local_q = wp.quat_inverse(goal_q) * wp.transform_get_rotation(root)
+
+    axis = axes[variant]
+    best = candidates[variant, 0]
+    best_q = local_q * wp.transform_get_rotation(best)
+    if mode != 0:
+        best_score = float(-2.0)
+        for j in range(counts[variant]):
+            candidate = candidates[variant, j]
+            q = local_q * wp.transform_get_rotation(candidate)
+            # Rank equivalent unit rotations without computing inverse trigonometric functions.
+            score = wp.abs(q[3])
+            if mode >= 2:
+                score = wp.dot(wp.quat_rotate(q, axis), axis)
+            if score > best_score:
+                best_score = score
+                best = candidate
+                best_q = q
+    pos = local_p + wp.quat_rotate(local_q, wp.transform_get_translation(best))
+
+    if observe:
+        if mode == 3:
+            # Round rods alone discard twist. Thread/tooth phase affects contact.
+            axial = axis * wp.dot(wp.vec3f(best_q[0], best_q[1], best_q[2]), axis)
+            twist = wp.normalize(wp.quatf(axial[0], axial[1], axial[2], best_q[3]))
+            best_q = best_q * wp.quat_inverse(twist)
+        pose = assembled_in_tip[variant] * wp.transformf(pos, best_q)
+        q = wp.transform_get_rotation(pose)
+        if q[3] < 0.0:
+            q = -q
+        observations[env_id] = wp.transformf(wp.transform_get_translation(pose), q)
+    else:
+        error = float(0.0)
+        x, y, z, w = best_q[0], best_q[1], best_q[2], best_q[3]
+        if mode == 0:
+            roll = wp.atan2(2.0 * (w * x + y * z), 1.0 - 2.0 * (x * x + y * y))
+            pitch = wp.asin(wp.clamp(2.0 * (w * y - z * x), -1.0, 1.0))
+            error = wp.abs(roll) + wp.abs(pitch)
+        elif mode == 1:
+            error = 2.0 * wp.atan2(wp.length(wp.vec3f(x, y, z)), wp.abs(w))
+        else:
+            rotated = wp.quat_rotate(best_q, axis)
+            error = wp.atan2(wp.length(wp.cross(rotated, axis)), wp.dot(rotated, axis))
+        progress[env_id] = wp.vec4f(pos[0], pos[1], pos[2], error)
+
+
 class AssemblyVariantContext(ManagerTermBase):
     """Own the per-environment assembly index and its packed task geometry."""
 
@@ -94,6 +162,10 @@ class AssemblyVariantContext(ManagerTermBase):
             for variant in ASSEMBLY_VARIANTS
         )
         self._prepare_symmetry(env.device)
+        self.insertion_observations = wp.empty(env.num_envs, dtype=wp.transformf, device=env.device)
+        self.insertion_progress = wp.empty(env.num_envs, dtype=wp.vec4f, device=env.device)
+        self.insertion_observation_torch = wp.to_torch(self.insertion_observations)
+        self.insertion_progress_torch = wp.to_torch(self.insertion_progress)
         self._next_variant_ids = torch.zeros(env.num_envs, dtype=torch.int32, device=env.device)
 
     @property
@@ -158,7 +230,7 @@ class AssemblyVariantContext(ManagerTermBase):
 
     def _prepare_symmetry(self, device: str) -> None:
         insertion, reset_insertions, grasps, grasp_middles = [], [], [], []
-        axes, axial, symmetric = [], [], []
+        axes, modes = [], []
         for variant in ASSEMBLY_VARIANTS:
             entry = variant.insertion_keypoint.offsets[0]
             rotations = entry.axis_angles if isinstance(entry, SymmetryOffsets) else ()
@@ -177,23 +249,28 @@ class AssemblyVariantContext(ManagerTermBase):
                 middle = grasp.replace(offset=middle)
             grasp_middles.append(KeyPointCfg(offsets=(middle,)).offsets_group())
             axes.append(axis or (0.0, 0.0, 1.0))
-            axial.append(axis is not None)
-            symmetric.append(bool(rotations))
+            # Fixed frame, finite rotations, free axis, or free axis with observation twist removed.
+            modes.append(3 if variant.name.startswith("rod_insert_") else 2 if axis else int(bool(rotations)))
 
-        self.insertion_axes = torch.tensor(axes, device=device)
-        self.axial_insertion = torch.tensor(axial, device=device)
-        self.symmetric_insertion = torch.tensor(symmetric, device=device)
-        self.strip_insertion_twist = torch.tensor(
-            [variant.name.startswith("rod_insert_") for variant in ASSEMBLY_VARIANTS], device=device
-        )
         tip = self._offsets[:, _OFFSET_NAMES.index("fixed_tip")]
-        assembled = self._offsets[:, _OFFSET_NAMES.index("assembled")]
-        self.assembled_in_tip = math_utils.subtract_frame_transforms(
+        assembled = self._offsets[:, _OFFSET_NAMES.index("assembled")].contiguous()
+        tip_pos, tip_quat = math_utils.subtract_frame_transforms(
             tip[:, :3], tip[:, 3:], assembled[:, :3], assembled[:, 3:]
+        )
+        width = max(map(len, insertion))
+        poses = torch.stack([torch.cat((group, group[:1].expand(width - len(group), -1))) for group in insertion]).to(
+            device
+        )
+        self.insertion_geometry = (
+            wp.from_torch(assembled, dtype=wp.transformf),
+            wp.from_torch(torch.cat((tip_pos, tip_quat), dim=-1), dtype=wp.transformf),
+            wp.from_torch(poses, dtype=wp.transformf),
+            wp.array([len(group) for group in insertion], dtype=wp.int32, device=device),
+            wp.array(axes, dtype=wp.vec3f, device=device),
+            wp.array(modes, dtype=wp.int32, device=device),
         )
         self._keypoint_tables = {}
         for name, groups in (
-            ("observation", insertion),
             ("held_align", reset_insertions),
             ("held_grasp_point", grasps),
             ("held_grasp_middle", grasp_middles),
@@ -203,35 +280,22 @@ class AssemblyVariantContext(ManagerTermBase):
             counts = torch.tensor([len(group) for group in groups], device=device)
             self._keypoint_tables[name] = poses.to(device), counts
 
-    def closest_insertion(self) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-        """Return the selected insertion pose and angular error in the assembled frame."""
-        ids = self._rows(None)
-        candidates = self._keypoint_tables["observation"][0][ids]
-        pos, quat = math_utils.subtract_frame_transforms(
-            *self.apply("assembled", self.fixed_asset),
-            self.held_asset.data.root_pos_w.torch,
-            self.held_asset.data.root_quat_w.torch,
+    def closest_insertion(self) -> tuple[torch.Tensor, torch.Tensor]:
+        """Return the selected insertion position and angular error in the assembled frame."""
+        wp.launch(
+            _evaluate_insertion,
+            dim=self.num_envs,
+            inputs=[
+                self.variant_ids_warp,
+                self.fixed_asset.data.root_link_pose_w.warp,
+                self.held_asset.data.root_link_pose_w.warp,
+                *self.insertion_geometry,
+                False,
+            ],
+            outputs=[self.insertion_observations, self.insertion_progress],
+            device=self.device,
         )
-        pos, quat = math_utils.combine_frame_transforms(
-            pos[:, None].expand_as(candidates[..., :3]),
-            quat[:, None].expand_as(candidates[..., 3:]),
-            candidates[..., :3],
-            candidates[..., 3:],
-        )
-        axis = self.insertion_axes[ids, None].expand_as(pos)
-        rotated_axis = math_utils.quat_apply(quat, axis)
-        tilt = torch.atan2(torch.linalg.cross(rotated_axis, axis).norm(dim=-1), (rotated_axis * axis).sum(dim=-1))
-        full_angle = 2 * torch.atan2(quat[..., :3].norm(dim=-1), quat[..., 3].abs())
-        errors = torch.where(self.axial_insertion[ids, None], tilt, full_angle)
-        roll, pitch, _ = math_utils.euler_xyz_from_quat(quat[:, 0])
-        legacy = math_utils.wrap_to_pi(roll).abs() + math_utils.wrap_to_pi(pitch).abs()
-        errors = torch.where(self.symmetric_insertion[ids, None], errors, legacy[:, None])
-        best = errors.argmin(dim=1, keepdim=True)
-        return (
-            pos.gather(1, best[..., None].expand(-1, -1, 3)).squeeze(1),
-            quat.gather(1, best[..., None].expand(-1, -1, 4)).squeeze(1),
-            errors.gather(1, best).squeeze(1),
-        )
+        return self.insertion_progress_torch[:, :3], self.insertion_progress_torch[:, 3]
 
     def closest_grasp_middle(
         self, reference_quat: torch.Tensor, env_ids: torch.Tensor

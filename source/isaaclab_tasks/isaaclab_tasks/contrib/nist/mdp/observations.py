@@ -10,15 +10,13 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 import torch
-import torch.nn.functional as F
 import warp as wp
 
-import isaaclab.utils.math as math_utils
 from isaaclab.managers import ManagerTermBase, SceneEntityCfg
 from isaaclab.sim.utils import resolve_matching_prims_from_source
 
 from ..utils.pose_offset import Offset
-from .assembly_variants import assembly_variant_context
+from .assembly_variants import _evaluate_insertion, assembly_variant_context
 
 if TYPE_CHECKING:
     from isaaclab.assets import Articulation, RigidObject
@@ -264,16 +262,20 @@ class scene_point_cloud_b(ManagerTermBase):
 def insertion_pose_in_fixed_tip_frame(env: ManagerBasedEnv) -> torch.Tensor:
     """Observe the closest equivalent insertion pose in the fixed asset's tip frame."""
     variants = assembly_variant_context(env)
-    pos, quat, _ = variants.closest_insertion()
-    ids = variants.variant_ids.long()
-    axis = variants.insertion_axes[ids]
-    twist = torch.cat((axis * (quat[:, :3] * axis).sum(dim=-1, keepdim=True), quat[:, 3:]), dim=-1)
-    swing = math_utils.quat_mul(quat, math_utils.quat_conjugate(F.normalize(twist, dim=-1)))
-    # Thread and tooth phase can still affect dynamics. Remove free twist only for round rods.
-    quat = torch.where(variants.strip_insertion_twist[ids, None], swing, quat)
-    tip_pos, tip_quat = variants.assembled_in_tip
-    pos, quat = math_utils.combine_frame_transforms(tip_pos[ids], tip_quat[ids], pos, quat)
-    return torch.cat((pos, math_utils.quat_unique(quat)), dim=-1)
+    wp.launch(
+        _evaluate_insertion,
+        dim=env.num_envs,
+        inputs=[
+            variants.variant_ids_warp,
+            variants.fixed_asset.data.root_link_pose_w.warp,
+            variants.held_asset.data.root_link_pose_w.warp,
+            *variants.insertion_geometry,
+            True,
+        ],
+        outputs=[variants.insertion_observations, variants.insertion_progress],
+        device=env.device,
+    )
+    return variants.insertion_observation_torch
 
 
 class target_asset_pose_in_root_asset_frame(ManagerTermBase):

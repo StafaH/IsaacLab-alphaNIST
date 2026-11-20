@@ -154,7 +154,7 @@ class variant_progress_context(_ProgressContextBase):
         fixed_asset_cfg: SceneEntityCfg,
         variant_context: str = "assembly_variants",
     ) -> torch.Tensor:
-        selected_pos, _, error = self.variants.closest_insertion()
+        selected_pos, error = self.variants.closest_insertion()
         plane, lateral_limit, minimum_depth = self.geometry[self.variants.variant_ids.long()].unbind(-1)
         self.euler_xy_diff.copy_(error)
         self.xy_distance.copy_(selected_pos[:, :2].norm(dim=-1))
