@@ -31,7 +31,7 @@ from .. import assembly_keypoints as keypoints
 from ..assembly_keypoints import Offset
 from ..assembly_profile import AssemblyProfile
 from ..assembly_profile_cfg import AssemblyProfileCfg
-from ..assembly_variants import ASSEMBLY_VARIANTS
+from ..assembly_variants import ASSEMBLY_VARIANTS, INSERTION_SYMMETRIES, NUT_FACE_HEIGHTS
 from .assembly_variants import assembly_variant_context
 
 if TYPE_CHECKING:
@@ -257,3 +257,84 @@ class SymmetricVariantProgress(variant_progress_context):
             torch.where(reverse[:, None], opposite_quat, held_quat),
         )
         return self._update(env, held_pose, fixed_pose)
+
+
+class KeypointVariantProgress(variant_progress_context):
+    """Evaluate equivalent insertion keypoints and use the closest candidate's alignment and seating."""
+
+    def __init__(self, cfg: DoneTermCfg, env: ManagerBasedRLEnv) -> None:
+        super().__init__(cfg, env)
+        poses, yaw_axes, axis_only, geometry = [], [], [], []
+        for variant in ASSEMBLY_VARIANTS:
+            offset = variant.held_align
+            face_heights = NUT_FACE_HEIGHTS.get(variant.name)
+            if face_heights is None:
+                geometry.append((0.0, 0.0025, -float("inf")))
+            else:
+                lower, _ = face_heights
+                geometry.append((lower - offset.pos[2], 0.0005, -0.0005))
+                offset = offset.replace(pos=(*offset.pos[:2], lower))
+            symmetry = INSERTION_SYMMETRIES.get(variant.name)
+            origin, rotations = symmetry if symmetry is not None else (Offset(), ())
+            free_axis = next((axis for axis, angles in rotations if not angles), None)
+            poses.append(keypoints.symmetry_group(origin, offset, rotations))
+            yaw_axes.append(free_axis or (0.0, 0.0, 1.0))
+            axis_only.append(free_axis is not None)
+
+        count = max(len(pose) for pose in poses)
+        self.poses = torch.stack([torch.cat((pose, pose[:1].expand(count - len(pose), -1))) for pose in poses]).to(
+            env.device
+        )
+        self.axes = torch.tensor(yaw_axes, device=env.device)
+        self.axis_only = torch.tensor(axis_only, device=env.device)
+        self.symmetric = torch.tensor([v.name in INSERTION_SYMMETRIES for v in ASSEMBLY_VARIANTS], device=env.device)
+        self.geometry = torch.tensor(geometry, device=env.device)
+
+    def __call__(
+        self,
+        env: ManagerBasedRLEnv,
+        success_threshold: float,
+        held_asset_cfg: SceneEntityCfg,
+        fixed_asset_cfg: SceneEntityCfg,
+        variant_context: str = "assembly_variants",
+    ) -> torch.Tensor:
+        ids = self.variants.variant_ids.long()
+        poses = self.poses[ids]
+        count = poses.shape[1]
+        fixed_pose = self.variants.apply("assembled", self.fixed_asset)
+        pos, quat = math_utils.subtract_frame_transforms(
+            *fixed_pose, self.held_asset.data.root_pos_w.torch, self.held_asset.data.root_quat_w.torch
+        )
+        pos = pos[:, None].expand(-1, count, -1)
+        quat = quat[:, None].expand(-1, count, -1)
+        pos, quat = combine_frame_transforms(pos, quat, poses[..., :3], poses[..., 3:])
+        axis = self.axes[ids, None].expand(-1, count, -1)
+        rotated_axis = quat_apply(quat, axis)
+        tilt = torch.atan2(torch.linalg.cross(rotated_axis, axis).norm(dim=-1), (rotated_axis * axis).sum(dim=-1))
+        identity = torch.zeros_like(quat)
+        identity[..., 3] = 1.0
+        angle = math_utils.quat_error_magnitude(quat, identity)
+        error = torch.where(self.axis_only[ids, None], tilt, angle)
+        # Preserve the legacy roll/pitch acceptance for assets with no insertion symmetry configured.
+        roll, pitch, _ = math_utils.euler_xyz_from_quat(quat[:, 0])
+        legacy_error = math_utils.wrap_to_pi(roll).abs() + math_utils.wrap_to_pi(pitch).abs()
+        error = torch.where(self.symmetric[ids, None], error, legacy_error[:, None])
+
+        best = error.argmin(dim=1, keepdim=True)
+        selected_pos = pos.gather(1, best[..., None].expand(-1, -1, 3)).squeeze(1)
+        plane, lateral_limit, minimum_depth = self.geometry[ids].unbind(-1)
+        self.euler_xy_diff.copy_(error.gather(1, best).squeeze(1))
+        self.xy_distance.copy_(selected_pos[:, :2].norm(dim=-1))
+        self.z_distance.copy_(selected_pos[:, 2] - plane)
+        bounded = minimum_depth.isfinite()
+        self.orientation_aligned.copy_(torch.where(bounded, self.euler_xy_diff <= 0.025, self.euler_xy_diff < 0.025))
+        self.position_centered.copy_(
+            torch.where(bounded, self.xy_distance <= lateral_limit, self.xy_distance < lateral_limit)
+        )
+        self.z_distance_reached.copy_(
+            (self.z_distance >= minimum_depth)
+            & torch.where(bounded, self.z_distance <= success_threshold, self.z_distance < success_threshold)
+        )
+        self.is_success.copy_(self.orientation_aligned & self.position_centered & self.z_distance_reached)
+        env.extras["successes"] = self.is_success
+        return self.dummy_false_tensor

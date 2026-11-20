@@ -11,6 +11,9 @@ Positions are in meters relative to the asset's root frame.
 
 from __future__ import annotations
 
+import torch
+
+import isaaclab.utils.math as math_utils
 from isaaclab.utils import configclass
 
 # ``Offset`` lives in the shared util layer — pure rigid-body math, no
@@ -19,6 +22,39 @@ from isaaclab.utils import configclass
 from .utils.pose_offset import Offset
 
 __all__ = ["Offset"]
+
+
+def symmetry_group(
+    origin: Offset, offset: Offset, axis_angles: tuple[tuple[tuple[float, float, float], tuple[float, ...]], ...]
+) -> torch.Tensor:
+    """Enumerate equivalent keypoint poses about a local origin, using finite rotations.
+
+    Empty angle sequences leave an axis free for the caller to compare analytically.
+    The result contains position and quaternion together so a flip moves the keypoint.
+    """
+    rotation = torch.tensor([[0.0, 0.0, 0.0, 1.0]])
+    for axis, angles in axis_angles:
+        if angles:
+            directions = torch.tensor(axis).expand(len(angles), -1)
+            turns = math_utils.quat_from_angle_axis(torch.tensor(angles), directions)
+            left = turns[:, None].expand(-1, len(rotation), -1).reshape(-1, 4)
+            right = rotation.repeat(len(turns), 1)
+            rotation = math_utils.quat_mul(left, right)
+
+    origin_pos, origin_quat = (
+        torch.tensor(origin.pos).expand(len(rotation), -1),
+        torch.tensor(origin.quat).expand(len(rotation), -1),
+    )
+    pos, quat = math_utils.subtract_frame_transforms(
+        origin_pos,
+        origin_quat,
+        torch.tensor(offset.pos).expand_as(origin_pos),
+        torch.tensor(offset.quat).expand_as(origin_quat),
+    )
+    pos, quat = math_utils.combine_frame_transforms(
+        origin_pos, origin_quat, math_utils.quat_apply(rotation, pos), math_utils.quat_mul(rotation, quat)
+    )
+    return torch.cat((pos, quat), dim=-1)
 
 
 @configclass

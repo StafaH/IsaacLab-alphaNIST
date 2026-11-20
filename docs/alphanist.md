@@ -292,6 +292,21 @@ PPO and JIT/ONNX exports retain requested policy actions. Exported policies need
 the same action processing and action-history observations during deployment.
 No environment subclass or capped-policy export adapter is used.
 
+## Optional symmetry-aware insertion
+
+Select `presets=face_independent_nuts` on the controller-aware or heteroscedastic
+Factory task to evaluate equivalent insertion keypoints. The evaluator applies
+each allowed rotation about the part's symmetry center to both the keypoint
+position and orientation. Rods and nuts allow free axial yaw and either end
+or face. The 4 mm square peg allows quarter turns, while the rectangular
+8, 12, and 16 mm pegs allow half turns.
+
+For nuts, the selected collision face center must be within 0.5 mm laterally
+and 0.025 rad of axial alignment, and the signed seating gap must be between
+-0.5 mm and the configured success threshold (1 mm by default). The gap uses
+the legacy-depth target plane in the assembled frame. It measures geometry,
+without checking thread engagement.
+
 ## Research development and reproducible runtimes
 
 Research code lives in `research/alpha_nist_tools` and its tests in

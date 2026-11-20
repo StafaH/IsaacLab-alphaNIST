@@ -97,6 +97,85 @@ def _variant_context() -> tuple[AssemblyVariantContext, _MeshAsset, _MeshAsset]:
     return AssemblyVariantContext(cfg, env), fixed, held
 
 
+@pytest.mark.kitless
+def test_symmetric_insertion_uses_equivalent_keypoints_and_shared_success() -> None:
+    """Check both nut faces, seating limits and discrete peg yaw in real variant frames."""
+    from isaaclab_tasks.contrib.nist.mdp.rewards import success_reward
+    from isaaclab_tasks.contrib.nist.mdp.terminations import KeypointVariantProgress, success_termination
+    from isaaclab_tasks.utils import resolve_task_config
+
+    context, fixed, held = _variant_context()
+    count = len(ASSEMBLY_VARIANTS)
+    fixed_pos = torch.tensor([[0.4, -0.2, 0.3]]).repeat(count, 1)
+    fixed_pos[:, 0] += torch.arange(count) * 0.1
+    fixed_quat = math_utils.quat_from_euler_xyz(
+        torch.full((count,), 0.3), torch.full((count,), -0.2), torch.full((count,), 0.7)
+    )
+    held_pos, held_quat = torch.zeros_like(fixed_pos), torch.zeros_like(fixed_quat)
+    for asset, position, rotation in ((fixed, fixed_pos, fixed_quat), (held, held_pos, held_quat)):
+        asset.data = SimpleNamespace(
+            root_pos_w=SimpleNamespace(torch=position), root_quat_w=SimpleNamespace(torch=rotation)
+        )
+    env = SimpleNamespace(
+        scene={"fixed_asset": fixed, "held_asset": held},
+        num_envs=count,
+        device="cpu",
+        extras={},
+        event_manager=SimpleNamespace(get_term_cfg=lambda _: SimpleNamespace(func=context)),
+    )
+    task = "IsaacContrib-Factory-State-Heteroscedastic-Franka"
+    default_env, _ = resolve_task_config(task, None, overrides=[])
+    selected_env, _ = resolve_task_config(task, None, overrides=["presets=face_independent_nuts"])
+    cfg = selected_env.terminations.progress_context
+    assert default_env.terminations.progress_context.func != cfg.func
+    progress = KeypointVariantProgress(cfg, env)
+    env.termination_manager = SimpleNamespace(get_term_cfg=lambda _: SimpleNamespace(func=progress))
+
+    # Independent collision face heights and legacy-depth target planes [m], ordered M4/M8/M12/M16.
+    lower = torch.tensor([0.004810, 0.009338, 0.012987, 0.012656])
+    upper = torch.tensor([0.008017, 0.015842, 0.023012, 0.025656])
+    plane = torch.tensor([0.013190, 0.018038, 0.021787, 0.024656])
+    for flipped in (False, True):
+        for gap, lateral, tilt, expected in (
+            (0.0, 0.0, 0.0, True),
+            (0.00099, 0.00049, 0.024, True),
+            (-0.00049, 0.0, 0.0, True),
+            (0.00101, 0.0, 0.0, False),
+            (-0.00051, 0.0, 0.0, False),
+            (0.0, 0.00051, 0.0, False),
+            (0.0, 0.0, 0.026, False),
+            (0.0, 0.0, 0.0, True),
+        ):
+            local_pos = torch.zeros(count, 3)
+            local_quat = torch.tensor([[0.0, 0.0, 0.0, 1.0]]).repeat(count, 1)
+            local_quat[:4] = math_utils.quat_from_euler_xyz(
+                torch.full((4,), (np.pi if flipped else 0.0) + tilt), torch.zeros(4), torch.full((4,), 0.73)
+            )
+            axis = math_utils.quat_apply(local_quat[:4], torch.tensor([[0.0, 0.0, 1.0]]).repeat(4, 1))
+            face = torch.stack((torch.full((4,), lateral), torch.zeros(4), plane + gap), -1)
+            local_pos[:4] = face - (upper if flipped else lower)[:, None] * axis
+            position, rotation = math_utils.combine_frame_transforms(fixed_pos, fixed_quat, local_pos, local_quat)
+            held_pos.copy_(position)
+            held_quat.copy_(rotation)
+            progress(env, **cfg.params)
+            torch.testing.assert_close(success_termination(env)[:4], torch.full((4,), expected))
+            torch.testing.assert_close(success_reward(env).bool(), progress.is_success)
+            torch.testing.assert_close(env.extras["successes"], progress.is_success)
+            torch.testing.assert_close(progress.z_distance[:4], torch.full((4,), gap), atol=1e-7, rtol=0.0)
+            torch.testing.assert_close(progress.xy_distance[:4], torch.full((4,), lateral), atol=1e-7, rtol=0.0)
+
+    # The 4 mm square peg allows quarter turns. An 8 mm rectangular peg requires half turns.
+    for yaw, expected in ((np.pi / 2, [True, False]), (np.pi, [True, True])):
+        local_pos = torch.tensor([tuple(-x for x in variant.held_align.pos) for variant in ASSEMBLY_VARIANTS])
+        local_quat = math_utils.quat_from_euler_xyz(torch.zeros(count), torch.zeros(count), torch.full((count,), yaw))
+        position, rotation = math_utils.combine_frame_transforms(fixed_pos, fixed_quat, local_pos, local_quat)
+        held_pos.copy_(position)
+        held_quat.copy_(rotation)
+        progress(env, **cfg.params)
+        peg_ids = [ASSEMBLY_VARIANT_NAMES.index(f"peg_insert_{size}mm") for size in (4, 8)]
+        assert progress.is_success[peg_ids].tolist() == expected
+
+
 def test_factory_variant_uses_the_nist_composition_root() -> None:
     """Register the variant task without preserving the former v2 API."""
     spec = gym.spec("IsaacContrib-Factory-Variant-Franka")

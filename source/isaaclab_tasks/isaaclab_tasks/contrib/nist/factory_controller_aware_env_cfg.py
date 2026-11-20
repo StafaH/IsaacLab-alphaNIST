@@ -8,8 +8,15 @@
 from isaaclab.managers import ObservationTermCfg, RewardTermCfg, SceneEntityCfg
 from isaaclab.utils import configclass
 
+from isaaclab_tasks.utils import PresetCfg
+
 from .config.franka_factory_cfg import FRANKA_ARM_LIMITS, FRANKA_ARM_SCALES, RobotActionsCfg
-from .factory_variant_env_cfg import FactoryVariantEnvCfg, FactoryVariantObservationsCfg, FactoryVariantRewardsCfg
+from .factory_variant_env_cfg import (
+    FactoryVariantEnvCfg,
+    FactoryVariantObservationsCfg,
+    FactoryVariantRewardsCfg,
+    FactoryVariantTerminationsCfg,
+)
 
 
 @configclass
@@ -52,6 +59,19 @@ class FactoryControllerAwareRewardsCfg(FactoryVariantRewardsCfg):
 
 
 @configclass
+class FactoryControllerAwareProgressCfg(PresetCfg):
+    """Select the default or symmetry-aware insertion criteria."""
+
+    default = FactoryVariantTerminationsCfg().progress_context
+    face_independent_nuts = default.replace(func="isaaclab_tasks.contrib.nist.mdp.terminations:KeypointVariantProgress")
+
+
+@configclass
+class FactoryControllerAwareTerminationsCfg(FactoryVariantTerminationsCfg):
+    progress_context = FactoryControllerAwareProgressCfg()
+
+
+@configclass
 class FactoryControllerAwareEnvCfg(FactoryVariantEnvCfg):
     """Controller-aware training variant retaining the vanilla assemblies, resets, and success rules.
 
@@ -62,3 +82,4 @@ class FactoryControllerAwareEnvCfg(FactoryVariantEnvCfg):
     observations: FactoryControllerAwareObservationsCfg = FactoryControllerAwareObservationsCfg()
     actions = RobotActionsCfg().rate_limited_gripper
     rewards: FactoryControllerAwareRewardsCfg = FactoryControllerAwareRewardsCfg()
+    terminations: FactoryControllerAwareTerminationsCfg = FactoryControllerAwareTerminationsCfg()

@@ -7,10 +7,12 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 
 from isaaclab.assets import RigidObjectCfg
 
+from . import assembly_keypoints as keypoints
 from . import factory_assets_cfg as assets
 from .assembly_keypoints import NIST_BOARD_CFG, Offset
 from .assembly_profile_cfg import AssemblyProfileCfg
@@ -119,3 +121,32 @@ ASSEMBLY_VARIANTS = tuple(_make_variant(*pair) for pair in _ASSET_PAIRS)
 
 ASSEMBLY_VARIANT_NAMES = tuple(variant.name for variant in ASSEMBLY_VARIANTS)
 """Assembly names in mesh-variant index order."""
+
+# Insertion keypoint geometry. An empty yaw angle list denotes continuous axial symmetry.
+_END_FLIP = ((1.0, 0.0, 0.0), (0.0, math.pi))
+_FREE_YAW = ((0.0, 0.0, 1.0), ())
+_HALF_TURNS = ((0.0, 0.0, 1.0), (0.0, math.pi))
+_QUARTER_TURNS = ((0.0, 0.0, 1.0), (0.0, math.pi / 2, math.pi, 3 * math.pi / 2))
+
+# Each nut's lower and upper collision face center in root coordinates [m].
+NUT_FACE_HEIGHTS = {
+    "nut_thread_m4": (0.004810, 0.008017),
+    "nut_thread_m8": (0.009338, 0.015842),
+    "nut_thread_m12": (0.012987, 0.023012),
+    "nut_thread_m16": (0.012656, 0.025656),
+}
+
+INSERTION_SYMMETRIES = {
+    **{
+        name: (Offset(pos=(0.0, 0.0, (lower + upper) / 2)), (_END_FLIP, _FREE_YAW))
+        for name, (lower, upper) in NUT_FACE_HEIGHTS.items()
+    },
+    "rod_insert_4mm": (keypoints.ROD_4MM.geometry_origin, (_END_FLIP, _FREE_YAW)),
+    "rod_insert_8mm": (keypoints.ROD_8MM.geometry_origin, (_END_FLIP, _FREE_YAW)),
+    "rod_insert_12mm": (keypoints.ROD_12MM.geometry_origin, (_END_FLIP, _FREE_YAW)),
+    "rod_insert_16mm": (keypoints.ROD_16MM.geometry_origin, (_END_FLIP, _FREE_YAW)),
+    "peg_insert_4mm": (keypoints.RECTANGULAR_PEG_4MM.geometry_origin, (_END_FLIP, _QUARTER_TURNS)),
+    "peg_insert_8mm": (keypoints.RECTANGULAR_PEG_8MM.geometry_origin, (_END_FLIP, _HALF_TURNS)),
+    "peg_insert_12mm": (keypoints.RECTANGULAR_PEG_12MM.geometry_origin, (_END_FLIP, _HALF_TURNS)),
+    "peg_insert_16mm": (keypoints.RECTANGULAR_PEG_16MM.geometry_origin, (_END_FLIP, _HALF_TURNS)),
+}
