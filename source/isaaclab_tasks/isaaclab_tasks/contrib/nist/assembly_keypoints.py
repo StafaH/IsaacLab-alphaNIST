@@ -544,7 +544,7 @@ class BNCSocketKeyPointsCfg:
 @configclass
 class DSUBPlugKeyPointsCfg:
     insertion_tip: Offset = Offset(pos=(0.0, 0.0, 0.0))
-    grasp_point: Offset = Offset(pos=(0.0, 0.0, 0.052))  # on the 16 mm-thick backshell hood
+    grasp_point: Offset = Offset(pos=(0.0, 0.0, 0.052))
     grasp_diameter: float = 0.016
 
 

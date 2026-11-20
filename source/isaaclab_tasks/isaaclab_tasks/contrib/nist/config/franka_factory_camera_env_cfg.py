@@ -94,8 +94,7 @@ class FrankaFactoryStateTeacherEnvCfg(FactoryVariantEnvCfg):
         board = self.scene.nistboard
         center_offset = Rotation.from_quat(board.init_state.rot).apply(NIST_BOARD_CFG.nist_board_center.pos)
         board.init_state.pos = tuple(np.asarray((0.65, 0.0, NIST_BOARD_TOP_HEIGHT)) - center_offset)
-        # Keep task appearance in configuration; shared USD spawning owns material binding. The NIST board keeps
-        # the measured materials authored in its USD (white acrylic plate, MDF backstop, posts, sticker).
+        # Keep task appearance in configuration; shared USD spawning owns material binding.
         appearances = (
             ("table", (0.36, 0.32, 0.27)),
             ("fixed_asset", (0.03, 0.42, 0.8)),

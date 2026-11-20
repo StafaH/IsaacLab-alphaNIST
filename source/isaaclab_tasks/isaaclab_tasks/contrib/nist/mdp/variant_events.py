@@ -475,16 +475,7 @@ def scale_variant_held_asset_mass(
     asset_cfg: SceneEntityCfg,
     scale_range: tuple[float, float] = (0.25, 4.0),
 ) -> None:
-    """Scale the selected held-asset variant's mass and inertia by a log-uniform factor.
-
-    Selecting a mesh variant restores that variant's nominal mass properties, and every variant reset re-selects
-    the variant, so run this after the reset strategies: it scales the nominal values and never compounds. Inertia
-    scales with mass (uniform density, same geometry).
-
-    Args:
-        asset_cfg: The held asset.
-        scale_range: ``(min, max)`` mass multiplier, sampled log-uniformly.
-    """
+    """Scale the held asset's mass and inertia by a log-uniform factor in ``scale_range``."""
     asset = env.scene[asset_cfg.name]
     if env_ids is None or isinstance(env_ids, slice):
         env_ids = torch.arange(env.scene.num_envs, device=env.device)
