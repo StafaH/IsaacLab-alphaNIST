@@ -210,7 +210,7 @@ class AssemblyVariantContext(ManagerTermBase):
         self._prepare_symmetry(env.device)
         self.insertion_progress = wp.empty(env.num_envs, dtype=wp.vec4f, device=env.device)
         self.insertion_progress_torch = wp.to_torch(self.insertion_progress)
-        self.selection_callbacks: list[Callable[[torch.Tensor, torch.Tensor], None]] = []
+        self.apply_variant_properties: Callable[[torch.Tensor, torch.Tensor], None] | None = None
         self._next_variant_ids = torch.zeros(env.num_envs, dtype=torch.int32, device=env.device)
 
     @property
@@ -241,8 +241,8 @@ class AssemblyVariantContext(ManagerTermBase):
         variant_ids = self._next_variant_ids[env_ids]
         self.fixed_asset.write_mesh_variant_to_sim(variant_ids, env_ids)
         self.held_asset.write_mesh_variant_to_sim(variant_ids, env_ids)
-        for apply_properties in self.selection_callbacks:
-            apply_properties(env_ids, variant_ids)
+        if self.apply_variant_properties is not None:
+            self.apply_variant_properties(env_ids, variant_ids)
 
     def prepare(self, variant_ids: torch.Tensor) -> None:
         """Set the assembly indices used by selection."""
