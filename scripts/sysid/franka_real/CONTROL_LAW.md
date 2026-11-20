@@ -63,8 +63,8 @@ camera mount is **not** in the Desk configuration, so the PD loop holds its weig
 |---|---|
 | Mass | 0.176 kg (measured: 2 × 88 g halves; each D405 59 g, printed plastic 58 g in total) |
 | Centre of mass (flange `panda_link8` frame) | (0, 0, 0.013) m: on the flange axis, 13 mm toward the Hand |
-| Inertia about the CoM (link8 axes; x along the camera arms) | Ixx ≈ 5e-5, Iyy ≈ 1.8e-3, Izz ≈ 1.8e-3 kg·m² |
-| Geometry | Cameras at (±0.112, 0, 0.018) m in link8. The mount plate adds 1.6 mm between the flange and the Hand. |
+| Inertia about the CoM (link8 axes; y along the camera arms) | Ixx ≈ 1.8e-3, Iyy ≈ 5e-5, Izz ≈ 1.8e-3 kg·m² |
+| Geometry | Cameras at (0, ±0.112, 0.018) m in link8. The mount plate adds 1.6 mm between the flange and the Hand. |
 
 The mass is weighed. The centre of mass and inertia combine the weights with the
 [FMB mount STEP](https://functional-manipulation-benchmark.github.io/files/index.html)
