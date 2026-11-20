@@ -377,7 +377,7 @@ class BuildnpushTest(unittest.TestCase):
         self.assertIn(f'ARG ISAACLAB_UV_SYNC_ARGS="{bp.BASE_UV_SYNC_EXTRAS}"', overlay)
         self.assertNotIn("${ISAACLAB_PATH}/.venv", overlay)
         kitless = (bp.REPO_ROOT / "docker/Dockerfile.kitless").read_text()
-        self.assertIn(f'ENV ISAACLAB_UV_SYNC_ARGS="{bp.KITLESS_UV_SYNC_EXTRAS}"', kitless)
+        self.assertIn(f'ARG IMAGE_EXTRAS="{bp.KITLESS_UV_SYNC_EXTRAS}"', kitless)
 
     def test_kitless_overlay_receives_kitless_sync_extras(self) -> None:
         ctx = _ctx(bp.BuildArgs(tag="factory", kitless=True))
