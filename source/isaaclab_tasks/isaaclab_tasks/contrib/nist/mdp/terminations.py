@@ -28,10 +28,10 @@ from isaaclab.managers import TerminationTermCfg as DoneTermCfg
 from isaaclab.utils.math import combine_frame_transforms, quat_apply, quat_apply_inverse
 
 from .. import assembly_keypoints as keypoints
-from ..assembly_keypoints import Offset
+from ..assembly_keypoints import Offset, SymmetryOffsets
 from ..assembly_profile import AssemblyProfile
 from ..assembly_profile_cfg import AssemblyProfileCfg
-from ..assembly_variants import ASSEMBLY_VARIANTS, INSERTION_SYMMETRIES, NUT_FACE_HEIGHTS
+from ..assembly_variants import ASSEMBLY_VARIANTS
 from .assembly_variants import assembly_variant_context
 
 if TYPE_CHECKING:
@@ -264,22 +264,19 @@ class KeypointVariantProgress(variant_progress_context):
 
     def __init__(self, cfg: DoneTermCfg, env: ManagerBasedRLEnv) -> None:
         super().__init__(cfg, env)
-        poses, yaw_axes, axis_only, geometry = [], [], [], []
+        poses, yaw_axes, axis_only, symmetric, geometry = [], [], [], [], []
         for variant in ASSEMBLY_VARIANTS:
-            offset = variant.held_align
-            face_heights = NUT_FACE_HEIGHTS.get(variant.name)
-            if face_heights is None:
-                geometry.append((0.0, 0.0025, -float("inf")))
-            else:
-                lower, _ = face_heights
-                geometry.append((lower - offset.pos[2], 0.0005, -0.0005))
-                offset = offset.replace(pos=(*offset.pos[:2], lower))
-            symmetry = INSERTION_SYMMETRIES.get(variant.name)
-            origin, rotations = symmetry if symmetry is not None else (Offset(), ())
+            lower = variant.seating_face_height
+            geometry.append(
+                (0.0, 0.0025, -float("inf")) if lower is None else (lower - variant.held_align.pos[2], 0.0005, -0.0005)
+            )
+            entry = variant.insertion_keypoint.offsets[0]
+            rotations = entry.axis_angles if isinstance(entry, SymmetryOffsets) else ()
             free_axis = next((axis for axis, angles in rotations if not angles), None)
-            poses.append(keypoints.symmetry_group(origin, offset, rotations))
+            poses.append(variant.insertion_keypoint.offsets_group())
             yaw_axes.append(free_axis or (0.0, 0.0, 1.0))
             axis_only.append(free_axis is not None)
+            symmetric.append(bool(rotations))
 
         count = max(len(pose) for pose in poses)
         self.poses = torch.stack([torch.cat((pose, pose[:1].expand(count - len(pose), -1))) for pose in poses]).to(
@@ -287,7 +284,7 @@ class KeypointVariantProgress(variant_progress_context):
         )
         self.axes = torch.tensor(yaw_axes, device=env.device)
         self.axis_only = torch.tensor(axis_only, device=env.device)
-        self.symmetric = torch.tensor([v.name in INSERTION_SYMMETRIES for v in ASSEMBLY_VARIANTS], device=env.device)
+        self.symmetric = torch.tensor(symmetric, device=env.device)
         self.geometry = torch.tensor(geometry, device=env.device)
 
     def __call__(

@@ -100,6 +100,7 @@ def _variant_context() -> tuple[AssemblyVariantContext, _MeshAsset, _MeshAsset]:
 @pytest.mark.kitless
 def test_symmetric_insertion_uses_equivalent_keypoints_and_shared_success() -> None:
     """Check both nut faces, seating limits and discrete peg yaw in real variant frames."""
+    from isaaclab_tasks.contrib.nist import assembly_keypoints as keypoints
     from isaaclab_tasks.contrib.nist.mdp.rewards import success_reward
     from isaaclab_tasks.contrib.nist.mdp.terminations import KeypointVariantProgress, success_termination
     from isaaclab_tasks.utils import resolve_task_config
@@ -174,6 +175,24 @@ def test_symmetric_insertion_uses_equivalent_keypoints_and_shared_success() -> N
         progress(env, **cfg.params)
         peg_ids = [ASSEMBLY_VARIANT_NAMES.index(f"peg_insert_{size}mm") for size in (4, 8)]
         assert progress.is_success[peg_ids].tolist() == expected
+
+    gear_id = ASSEMBLY_VARIANT_NAMES.index("gear_mesh_small")
+    assembled_pos, assembled_quat = context.apply("assembled", fixed)
+    gear_offset = torch.tensor(ASSEMBLY_VARIANTS[gear_id].held_align.pos).view(1, 3)
+    for roll, expected in ((0.0, True), (np.pi, False)):
+        local_quat = math_utils.quat_from_euler_xyz(torch.tensor([roll]), torch.zeros(1), torch.tensor([0.73]))
+        local_pos = -math_utils.quat_apply(local_quat, gear_offset)
+        position, rotation = math_utils.combine_frame_transforms(
+            assembled_pos[gear_id : gear_id + 1], assembled_quat[gear_id : gear_id + 1], local_pos, local_quat
+        )
+        held_pos[gear_id : gear_id + 1] = position
+        held_quat[gear_id : gear_id + 1] = rotation
+        progress(env, **cfg.params)
+        assert progress.is_success[gear_id].item() is expected
+
+    # Both axial grasp equivalents translate about the rod's geometry center.
+    grasp_poses = keypoints.ROD_8MM.grasp_keypoint.offsets_group()
+    torch.testing.assert_close(grasp_poses[:, 2].sort().values, torch.tensor([0.015, 0.035]))
 
 
 def test_factory_variant_uses_the_nist_composition_root() -> None:
