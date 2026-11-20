@@ -20,14 +20,8 @@ class FactoryControllerAwareObservationsCfg(FactoryVariantObservationsCfg):
     class PolicyCfg(FactoryVariantObservationsCfg.PolicyCfg):
         prev_action = FactoryVariantObservationsCfg.PolicyCfg().prev_action.replace(
             clip=(
-                (
-                    *(FRANKA_ARM_LIMITS[joint][0] / FRANKA_ARM_SCALES[joint] for joint in FRANKA_ARM_SCALES),
-                    -float("inf"),
-                ),
-                (
-                    *(FRANKA_ARM_LIMITS[joint][1] / FRANKA_ARM_SCALES[joint] for joint in FRANKA_ARM_SCALES),
-                    float("inf"),
-                ),
+                (*(FRANKA_ARM_LIMITS[joint][0] / scale for joint, scale in FRANKA_ARM_SCALES.items()), -float("inf")),
+                (*(FRANKA_ARM_LIMITS[joint][1] / scale for joint, scale in FRANKA_ARM_SCALES.items()), float("inf")),
             )
         )
         joint_velocity_ratio = ObservationTermCfg(
