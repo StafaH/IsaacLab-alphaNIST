@@ -100,6 +100,50 @@ class FactoryVariantEventCfg:
     # Native selection restores member materials; randomize the selected rows afterwards.
     held_asset_material = HELD_ASSET_MATERIAL_EVENT.replace(mode="reset")
     fixed_asset_material = FIXED_ASSET_MATERIAL_EVENT.replace(mode="reset")
+    # PLA fingertips, acrylic board.
+    finger_material = EventTerm(
+        func=mdp.randomize_rigid_body_material,  # type: ignore
+        mode="reset",
+        params={
+            "static_friction_range": (0.3, 0.5),
+            "dynamic_friction_range": (0.3, 0.5),
+            "restitution_range": (0.0, 0.0),
+            "num_buckets": 64,
+            "asset_cfg": SceneEntityCfg("robot", body_names="panda_(left|right)finger"),
+        },
+    )
+    board_material = EventTerm(
+        func=mdp.randomize_rigid_body_material,  # type: ignore
+        mode="reset",
+        params={
+            "static_friction_range": (0.35, 0.5),
+            "dynamic_friction_range": (0.35, 0.5),
+            "restitution_range": (0.0, 0.0),
+            "num_buckets": 64,
+            "asset_cfg": SceneEntityCfg("nistboard"),
+        },
+    )
+    table_material = EventTerm(
+        func=mdp.randomize_rigid_body_material,  # type: ignore
+        mode="reset",
+        params={
+            "static_friction_range": (0.3, 0.6),
+            "dynamic_friction_range": (0.3, 0.6),
+            "restitution_range": (0.0, 0.0),
+            "num_buckets": 64,
+            "asset_cfg": SceneEntityCfg("table"),
+        },
+    )
+    held_asset_damping = EventTerm(
+        func=mdp.randomize_contact_damping_ratio,
+        mode="reset",
+        params={"asset_cfg": SceneEntityCfg("held_asset"), "damping_ratio_range": (0.5, 1.0)},
+    )
+    fixed_asset_damping = EventTerm(
+        func=mdp.randomize_contact_damping_ratio,
+        mode="reset",
+        params={"asset_cfg": SceneEntityCfg("fixed_asset"), "damping_ratio_range": (0.5, 1.0)},
+    )
     # Runs after variant selection, which restores the nominal mass.
     held_asset_mass = EventTerm(
         func=mdp.scale_variant_held_asset_mass,

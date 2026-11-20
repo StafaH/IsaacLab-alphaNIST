@@ -30,6 +30,7 @@ __all__ = [
     "reset_variant_held_asset_on_fixed_asset",
     "reset_variant_held_asset_in_gripper",
     "scale_variant_held_asset_mass",
+    "randomize_contact_damping_ratio",
     "sample_settled_asset_pose",
     "grasp_variant_held_asset",
     "reset_variant_end_effector_around_asset",
@@ -95,6 +96,7 @@ from .terminations import (
     variant_progress_context,
 )
 from .variant_events import (
+    randomize_contact_damping_ratio,
     grasp_variant_held_asset,
     reset_variant_board_under_fixed_asset,
     reset_variant_end_effector_around_asset,
