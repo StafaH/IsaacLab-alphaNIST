@@ -100,6 +100,12 @@ class FactoryVariantEventCfg:
     # Native selection restores member materials; randomize the selected rows afterwards.
     held_asset_material = HELD_ASSET_MATERIAL_EVENT.replace(mode="reset")
     fixed_asset_material = FIXED_ASSET_MATERIAL_EVENT.replace(mode="reset")
+    # Selection also restores the variant's nominal mass; scale it 0.25-4x (log-uniform) after the reset strategies.
+    held_asset_mass = EventTerm(
+        func=mdp.scale_variant_held_asset_mass,
+        mode="reset",
+        params={"asset_cfg": SceneEntityCfg("held_asset"), "scale_range": (0.25, 4.0)},
+    )
 
 
 @configclass

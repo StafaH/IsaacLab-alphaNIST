@@ -467,3 +467,30 @@ class reset_variant_end_effector_around_asset(ManagerTermBase):
 
 
 # @torch.jit.script
+
+
+def scale_variant_held_asset_mass(
+    env: ManagerBasedRLEnv,
+    env_ids: torch.Tensor,
+    asset_cfg: SceneEntityCfg,
+    scale_range: tuple[float, float] = (0.25, 4.0),
+) -> None:
+    """Scale the selected held-asset variant's mass and inertia by a log-uniform factor.
+
+    Selecting a mesh variant restores that variant's nominal mass properties, and every variant reset re-selects
+    the variant, so run this after the reset strategies: it scales the nominal values and never compounds. Inertia
+    scales with mass (uniform density, same geometry).
+
+    Args:
+        asset_cfg: The held asset.
+        scale_range: ``(min, max)`` mass multiplier, sampled log-uniformly.
+    """
+    asset = env.scene[asset_cfg.name]
+    if env_ids is None or isinstance(env_ids, slice):
+        env_ids = torch.arange(env.scene.num_envs, device=env.device)
+    lo, hi = torch.log(torch.tensor(scale_range, device=env.device, dtype=torch.float32))
+    scale = torch.exp(math_utils.sample_uniform(lo, hi, (len(env_ids), 1), device=env.device))
+    masses = asset.data.body_mass.torch[env_ids] * scale
+    inertias = asset.data.body_inertia.torch[env_ids] * scale.unsqueeze(-1)
+    asset.set_masses_index(masses=masses.contiguous(), env_ids=env_ids)
+    asset.set_inertias_index(inertias=inertias.contiguous(), env_ids=env_ids)

@@ -29,6 +29,7 @@ __all__ = [
     "reset_variant_board_under_fixed_asset",
     "reset_variant_held_asset_on_fixed_asset",
     "reset_variant_held_asset_in_gripper",
+    "scale_variant_held_asset_mass",
     "sample_settled_asset_pose",
     "grasp_variant_held_asset",
     "reset_variant_end_effector_around_asset",
@@ -101,4 +102,5 @@ from .variant_events import (
     reset_variant_held_asset_in_gripper,
     reset_variant_held_asset_on_fixed_asset,
     sample_settled_asset_pose,
+    scale_variant_held_asset_mass,
 )
