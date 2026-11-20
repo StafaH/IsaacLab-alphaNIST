@@ -8,10 +8,11 @@
 from __future__ import annotations
 
 from collections.abc import Generator
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import torch
 import warp as wp
+from newton import ModelFlags
 
 from isaaclab.controllers import DifferentialIKControllerCfg
 from isaaclab.envs.mdp.actions.actions_cfg import DifferentialInverseKinematicsActionCfg
@@ -461,99 +462,111 @@ class reset_variant_end_effector_around_asset(ManagerTermBase):
 # @torch.jit.script
 
 
-def scale_variant_held_asset_mass(
-    env: ManagerBasedRLEnv,
-    env_ids: torch.Tensor,
-    asset_cfg: SceneEntityCfg,
-    scale_range: tuple[float, float] = (0.25, 4.0),
-) -> None:
-    """Scale the held asset's mass and inertia by a log-uniform factor in ``scale_range``."""
-    asset = env.scene[asset_cfg.name]
-    if env_ids is None or isinstance(env_ids, slice):
-        env_ids = torch.arange(env.scene.num_envs, device=env.device)
-    lo, hi = torch.log(torch.tensor(scale_range, device=env.device, dtype=torch.float32))
-    scale = torch.exp(math_utils.sample_uniform(lo, hi, (len(env_ids), 1), device=env.device))
-    masses = asset.data.body_mass.torch[env_ids] * scale
-    inertias = asset.data.body_inertia.torch[env_ids] * scale.unsqueeze(-1)
-    asset.set_masses_index(masses=masses.contiguous(), env_ids=env_ids)
-    asset.set_inertias_index(inertias=inertias.contiguous(), env_ids=env_ids)
+@wp.kernel
+def _apply_variant_material(
+    env_ids: wp.array(dtype=Any),
+    variant_ids: wp.array(dtype=wp.int32),
+    friction: wp.array2d(dtype=wp.float32),
+    damping_ratio: wp.array2d(dtype=wp.float32),
+    acrylic: wp.array(dtype=wp.bool),
+    acrylic_friction: wp.array2d(dtype=wp.float32),
+    stiffness: wp.array2d(dtype=wp.float32),
+    mu: wp.array2d(dtype=wp.float32),
+    kd: wp.array2d(dtype=wp.float32),
+    restitution: wp.array2d(dtype=wp.float32),
+):
+    selection, shape = wp.tid()
+    env_id = int(env_ids[selection])
+    value = friction[env_id, shape]
+    if acrylic.shape[0] and acrylic[variant_ids[selection]]:
+        value = acrylic_friction[env_id, shape]
+    mu[env_id, shape] = value
+    kd[env_id, shape] = 2.0 * damping_ratio[env_id, shape] * wp.sqrt(stiffness[env_id, shape])
+    restitution[env_id, shape] = 0.0
 
 
-class randomize_contact_damping_ratio(ManagerTermBase):
-    """Set the asset's contact damping ``kd = 2 * zeta * sqrt(ke)`` with ``zeta`` drawn from ``damping_ratio_range``.
-
-    Newton's MuJoCo solver ignores material restitution; bounce comes from the contact damping ratio.
-    """
+class randomize_variant_asset_properties(ManagerTermBase):
+    """Sample per-environment properties once and restore them after mesh selection."""
 
     def __init__(self, cfg: EventTermCfg, env: ManagerBasedRLEnv):
         super().__init__(cfg, env)
-        asset = env.scene[cfg.params["asset_cfg"].name]
-        model = env.sim.backend_manager.backend.model
+        self._asset = env.scene[cfg.params["asset_cfg"].name]
         self._manager = env.sim.backend_manager
-        self._ke = wp.to_torch(asset._root_view.get_attribute("shape_material_ke", model)[:, 0])
-        self._kd = wp.to_torch(asset._root_view.get_attribute("shape_material_kd", model)[:, 0])
+        model = self._manager.backend.model
+        view = self._asset._root_view
+        self._shape_properties = (
+            view.get_attribute("shape_material_ke", model)[:, 0],
+            view.get_attribute("shape_material_mu", model)[:, 0],
+            view.get_attribute("shape_material_kd", model)[:, 0],
+            view.get_attribute("shape_material_restitution", model)[:, 0],
+        )
 
     def __call__(
         self,
         env: ManagerBasedRLEnv,
         env_ids: torch.Tensor | None,
         asset_cfg: SceneEntityCfg,
-        damping_ratio_range: tuple[float, float] = (0.5, 1.0),
-    ) -> None:
-        from newton import ModelFlags
-
-        if env_ids is None or isinstance(env_ids, slice):
-            env_ids = torch.arange(env.scene.num_envs, device=env.device)
-        zeta = math_utils.sample_uniform(*damping_ratio_range, (len(env_ids), self._kd.shape[1]), device=env.device)
-        self._kd[env_ids] = 2.0 * zeta * self._ke[env_ids].sqrt()
-        self._manager.add_model_change(ModelFlags.SHAPE_PROPERTIES)
-
-
-def offset_variant_held_asset_com(
-    env: ManagerBasedRLEnv,
-    env_ids: torch.Tensor | None,
-    asset_cfg: SceneEntityCfg,
-    offset_range: tuple[float, float] = (-0.002, 0.002),
-) -> None:
-    """Offset the held asset's center of mass by a uniform per-axis draw in ``offset_range`` [m]."""
-    asset = env.scene[asset_cfg.name]
-    if env_ids is None or isinstance(env_ids, slice):
-        env_ids = torch.arange(env.scene.num_envs, device=env.device)
-    coms = asset.data.body_com_pos_b.torch[env_ids].clone()
-    coms += math_utils.sample_uniform(*offset_range, coms.shape, device=env.device)
-    asset.set_coms_index(coms=coms.contiguous(), env_ids=env_ids)
-
-
-class randomize_variant_friction(ManagerTermBase):
-    """Draw the fixed asset's friction from ``friction_range`` in envs whose selected variant is in ``variants``."""
-
-    def __init__(self, cfg: EventTermCfg, env: ManagerBasedRLEnv):
-        super().__init__(cfg, env)
-        asset = env.scene[cfg.params["asset_cfg"].name]
-        model = env.sim.backend_manager.backend.model
-        self._manager = env.sim.backend_manager
-        self._mu = wp.to_torch(asset._root_view.get_attribute("shape_material_mu", model)[:, 0])
-        self._selected: torch.Tensor | None = None
-
-    def __call__(
-        self,
-        env: ManagerBasedRLEnv,
-        env_ids: torch.Tensor | None,
-        asset_cfg: SceneEntityCfg,
-        variants: tuple[str, ...],
         friction_range: tuple[float, float],
+        damping_ratio_range: tuple[float, float],
+        mass_scale_range: tuple[float, float] | None = None,
+        com_offset_range: tuple[float, float] | None = None,
+        acrylic_variants: tuple[str, ...] = (),
+        acrylic_friction_range: tuple[float, float] = (0.35, 0.5),
     ) -> None:
-        from newton import ModelFlags
-
-        if env_ids is None or isinstance(env_ids, slice):
-            env_ids = torch.arange(env.scene.num_envs, device=env.device)
         context = assembly_variant_context(env)
-        if self._selected is None:
-            self._selected = torch.tensor([n in variants for n in context.variant_names], device=env.device)
-        env_ids = env_ids[self._selected[context.variant_ids[env_ids].long()]]
-        if env_ids.numel() == 0:
+        shape = self._shape_properties[0].shape
+        friction = math_utils.sample_uniform(*friction_range, shape, device=self.device)
+        damping = math_utils.sample_uniform(*damping_ratio_range, shape, device=self.device)
+        acrylic = [name in acrylic_variants for name in context.variant_names] if acrylic_variants else []
+        acrylic_friction = friction
+        if acrylic_variants:
+            acrylic_friction = math_utils.sample_uniform(*acrylic_friction_range, shape, device=self.device)
+        self._material_samples = (
+            wp.from_torch(friction),
+            wp.from_torch(damping),
+            wp.array(acrylic, dtype=wp.bool, device=self.device),
+            wp.from_torch(acrylic_friction),
+        )
+        self._mass_scale = None
+        if mass_scale_range is not None:
+            lo, hi = torch.log(torch.tensor(mass_scale_range, device=self.device))
+            self._mass_scale = math_utils.sample_uniform(
+                lo, hi, self._asset.data.body_mass.torch.shape, self.device
+            ).exp()
+        self._com_offset = None
+        if com_offset_range is not None:
+            self._com_offset = math_utils.sample_uniform(
+                *com_offset_range, self._asset.data.body_com_pos_b.torch.shape, device=self.device
+            )
+
+        # Newton copies nominal properties from the bank on every selection.
+        context.selection_callbacks.append(self._apply_properties)
+        rows = torch.arange(env.num_envs, device=self.device)
+        self._apply_properties(rows, context.variant_ids)
+
+    def _apply_properties(self, env_ids: torch.Tensor, variant_ids: torch.Tensor) -> None:
+        if not env_ids.numel():
             return
-        self._mu[env_ids] = math_utils.sample_uniform(
-            *friction_range, (len(env_ids), self._mu.shape[1]), device=env.device
+        stream = wp.stream_from_torch(torch.cuda.current_stream(self.device)) if env_ids.is_cuda else None
+        wp.launch(
+            _apply_variant_material,
+            dim=(env_ids.numel(), self._shape_properties[0].shape[1]),
+            inputs=[
+                wp.from_torch(env_ids),
+                wp.from_torch(variant_ids),
+                *self._material_samples,
+                *self._shape_properties,
+            ],
+            device=self.device,
+            stream=stream,
         )
         self._manager.add_model_change(ModelFlags.SHAPE_PROPERTIES)
+        if self._mass_scale is not None:
+            scale = self._mass_scale[env_ids]
+            masses = self._asset.data.body_mass.torch[env_ids] * scale
+            inertias = self._asset.data.body_inertia.torch[env_ids] * scale.unsqueeze(-1)
+            self._asset.set_masses_index(masses=masses, env_ids=env_ids)
+            self._asset.set_inertias_index(inertias=inertias, env_ids=env_ids)
+        if self._com_offset is not None:
+            coms = self._asset.data.body_com_pos_b.torch[env_ids] + self._com_offset[env_ids]
+            self._asset.set_coms_index(coms=coms.contiguous(), env_ids=env_ids)
