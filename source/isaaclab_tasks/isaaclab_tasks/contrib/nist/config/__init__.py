@@ -88,6 +88,17 @@ gym.register(
     },
 )
 
+gym.register(
+    id="IsaacContrib-Factory-SharedDecoder-Franka",
+    entry_point="isaaclab.envs:ManagerBasedRLEnv",
+    disable_env_checker=True,
+    kwargs={
+        "env_cfg_entry_point": f"{__name__}.franka_factory_camera_env_cfg:FrankaFactoryStateGuidedDepthEnvCfg",
+        "rsl_rl_cfg_entry_point": f"{agents.__name__}.rsl_rl_shared_decoder_cfg:FactorySharedDecoderPPORunnerCfg",
+        "default_agent": "rsl_rl",
+    },
+)
+
 
 gym.register(
     id="IsaacContrib-Factory-State-Heteroscedastic-Franka",

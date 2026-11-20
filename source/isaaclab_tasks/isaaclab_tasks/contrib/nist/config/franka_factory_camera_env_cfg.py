@@ -116,6 +116,13 @@ class FrankaFactoryDepthEnvCfg(FactoryVariantEnvCfg):
 
 
 @configclass
+class FrankaFactoryStateGuidedDepthEnvCfg(FrankaFactoryDepthEnvCfg):
+    """Provide terminal observations for branch-correct state-guided PPO bootstrapping."""
+
+    compute_final_obs: bool = True
+
+
+@configclass
 class FrankaFactoryTrainingSceneCfg(FactoryVariantSceneCfg):
     eye = None
     board_material = VisualMaterialCfg(
