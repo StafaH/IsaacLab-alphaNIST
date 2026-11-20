@@ -11,6 +11,7 @@ import pytest
 import torch
 import warp as wp
 
+from isaaclab.envs.mdp import last_action
 from isaaclab.managers import ActionManager, ObservationGroupCfg, ObservationManager
 from isaaclab.utils import configclass
 from isaaclab.utils.string import resolve_matching_names
@@ -129,6 +130,7 @@ def test_command_observation_caps_arm_history_without_changing_requests(
     class HistoryCfg(ObservationGroupCfg):
         prev_action = cfg.observations.policy.prev_action
 
+    assert cfg.observations.policy.prev_action.func is last_action
     observations = ObservationManager({"policy": HistoryCfg()}, env)
     assert observations.compute()["policy"].shape == (2, 40)
     requests = torch.tensor([[10, -10, 10, -10, 20, -20, 10, 3], [0.5] * 8], dtype=torch.float32)

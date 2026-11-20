@@ -283,6 +283,9 @@ their action buffers and action costs. The controller-aware recipe's five-frame
 and the original gripper request. This also applies to the heteroscedastic task,
 which inherits those observations. The observation uses the configured arm scales
 and physical bounds; changing either does not require separate observation limits.
+The term retains the standard `last_action` observation and five-frame history.
+Its `clip` resolver derives per-joint bounds once when the observation manager
+initializes; the training loop only clamps against cached device tensors.
 It expects zero-offset relative arm actions with finite, nonzero scales.
 The accepted gripper command and cooldown remain separate controller observations.
 Other Factory recipes retain their existing requested-action observations.

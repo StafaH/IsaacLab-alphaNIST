@@ -16,7 +16,7 @@ import torch
 from prettytable import PrettyTable
 
 from ..envs.utils.io_descriptors import _warn_io_descriptors_deprecated
-from ..utils import instantiate, noise, tensor_processors, to_dict
+from ..utils import instantiate, noise, string_to_callable, tensor_processors, to_dict
 from ..utils.buffers import CircularBuffer, DelayBuffer
 from .manager_base import ManagerBase, ManagerTermBase
 from .manager_term_cfg import ObservationGroupCfg, ObservationTermCfg
@@ -304,7 +304,7 @@ class ObservationManager(ManagerBase):
                 for k, v in item.items():
                     # Check if v is a tuple and convert to list
                     if isinstance(v, tuple):
-                        v = list(v)
+                        v = [item.detach().cpu().tolist() if isinstance(item, torch.Tensor) else item for item in v]
                     # Check if v is a tensor and convert to list
                     if isinstance(v, torch.Tensor):
                         v = v.detach().cpu().numpy().tolist()
@@ -452,7 +452,7 @@ class ObservationManager(ManagerBase):
             elif isinstance(term_cfg.noise, noise.NoiseModelCfg) and term_cfg.noise.func is not None:
                 obs = term_cfg.noise.func(obs)
                 owned = False
-            if term_cfg.clip:
+            if term_cfg.clip is not None:
                 obs = (
                     obs.clip_(min=term_cfg.clip[0], max=term_cfg.clip[1])
                     if owned
@@ -673,6 +673,29 @@ class ObservationManager(ManagerBase):
                 self._group_obs_term_cfgs[group_name].append(term_cfg)
                 # call function the first time to fill up dimensions
                 obs_dims = self._prepare_term_output(group_name, term_name, term_cfg)
+
+                # Resolve environment-dependent bounds once; clipping in compute only reads cached limits.
+                if isinstance(term_cfg.clip, str):
+                    term_cfg.clip = string_to_callable(term_cfg.clip)
+                if callable(term_cfg.clip):
+                    term_cfg.clip = term_cfg.clip(self._env)
+                if term_cfg.clip is not None:
+                    if len(term_cfg.clip) != 2:
+                        raise ValueError(f"Clipping '{group_name}/{term_name}' requires two bounds.")
+                    if not all(isinstance(bound, (int, float)) for bound in term_cfg.clip):
+                        bounds = [torch.as_tensor(bound, device=self._env.device) for bound in term_cfg.clip]
+                        try:
+                            bounds = torch.stack(torch.broadcast_tensors(*bounds))
+                            if torch.broadcast_shapes(bounds.shape[1:], obs_dims[1:]) != obs_dims[1:]:
+                                raise ValueError("Bounds introduce dimensions outside the observation features.")
+                        except (RuntimeError, ValueError) as error:
+                            raise ValueError(
+                                f"Clip bounds for observation '{group_name}/{term_name}' must broadcast to"
+                                f" its feature shape {obs_dims[1:]} without a batch dimension."
+                            ) from error
+                        if torch.isnan(bounds).any() or (bounds[0] > bounds[1]).any():
+                            raise ValueError(f"Invalid clip bounds for observation '{group_name}/{term_name}'.")
+                        term_cfg.clip = bounds.unbind(0)
 
                 # if scale is set, check if single float or tuple
                 if term_cfg.scale is not None:

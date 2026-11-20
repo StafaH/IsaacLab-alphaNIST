@@ -273,7 +273,13 @@ def test_compute(setup_env):
     """Test the observation computation."""
 
     pos_scale_tuple = (2.0, 3.0, 1.0)
+    env.data.pos_w[:2] = torch.tensor([[-1.0, 0.4, 2.0], [0.1, 1.0, -2.0]])
     original_pos = torch.clone(env.data.pos_w)
+    clip_resolutions = []
+
+    def resolve_bounds(env):
+        clip_resolutions.append(env)
+        return (0.0, 0.25, -torch.inf), (0.2, 0.5, torch.inf)
 
     @configclass
     class MyObservationManagerCfg:
@@ -287,6 +293,7 @@ def test_compute(setup_env):
             term_2 = ObservationTermCfg(func=grilled_chicken_with_curry, scale=0.0, params={"hot": False})
             term_3 = ObservationTermCfg(func=pos_w_data, clip=(0.0, 0.5), scale=pos_scale_tuple)
             term_4 = ObservationTermCfg(func=lin_vel_w_data, scale=1.5)
+            term_5 = ObservationTermCfg(func=pos_w_data, clip=resolve_bounds, scale=pos_scale_tuple)
 
         @configclass
         class CriticCfg(ObservationGroupCfg):
@@ -298,7 +305,12 @@ def test_compute(setup_env):
         @configclass
         class ImageCfg(ObservationGroupCfg):
             term_1 = ObservationTermCfg(func=grilled_chicken_image, scale=1.5, params={"bland": 0.5, "channel": 1})
-            term_2 = ObservationTermCfg(func=grilled_chicken_image, scale=0.5, params={"bland": 0.1, "channel": 3})
+            term_2 = ObservationTermCfg(
+                func=grilled_chicken_image,
+                scale=0.5,
+                clip=(0.0, (0.05, 0.1, 0.2)),
+                params={"bland": 0.1, "channel": 3},
+            )
 
         policy: ObservationGroupCfg = PolicyCfg()
         critic: ObservationGroupCfg = CriticCfg()
@@ -316,7 +328,7 @@ def test_compute(setup_env):
     obs_image: torch.Tensor = observations["image"]
 
     # check the observation shape
-    assert obs_policy.shape == (env.num_envs, 11)
+    assert obs_policy.shape == (env.num_envs, 14)
     assert obs_critic.shape == (env.num_envs, 12)
     assert obs_image.shape == (env.num_envs, 128, 256, 4)
     # check that the scales are applied correctly
@@ -330,6 +342,11 @@ def test_compute(setup_env):
     torch.testing.assert_close(env.data.pos_w, original_pos)
     torch.testing.assert_close(obs_policy[:, 5:8], original_pos.clamp(0.0, 0.5) * torch.tensor(pos_scale_tuple))
     assert torch.equal(obs_policy[:, 8:11], obs_critic[:, 3:6])
+
+    torch.testing.assert_close(obs_policy[:2, 11:14], torch.tensor([[0.0, 1.2, 2.0], [0.2, 1.5, -2.0]]))
+    torch.testing.assert_close(obs_image[0, 0, 0, 1:], torch.tensor([0.025, 0.05, 0.05]))
+    obs_man.compute()
+    assert len(clip_resolutions) == 1 and clip_resolutions[0] is env
 
 
 def destination_position(env, bias: float = 0.0, *, out: torch.Tensor | None = None):
@@ -542,6 +559,12 @@ def test_invalid_observation_config(setup_env):
     # check the invalid config
     with pytest.raises(ValueError):
         ObservationManager(cfg, env)
+
+    for bounds in (((0.0, 0.0), (1.0, 1.0)), ((0.0, 0.0, 0.0), (-1.0, 1.0, 1.0))):
+        group = ObservationGroupCfg()
+        group.position = ObservationTermCfg(func=pos_w_data, clip=bounds)
+        with pytest.raises(ValueError, match="[Cc]lip bounds"):
+            ObservationManager({"policy": group}, env)
 
 
 def test_callable_class_term(setup_env):

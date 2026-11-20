@@ -19,7 +19,7 @@ class FactoryControllerAwareObservationsCfg(FactoryVariantObservationsCfg):
     @configclass
     class PolicyCfg(FactoryVariantObservationsCfg.PolicyCfg):
         prev_action = FactoryVariantObservationsCfg.PolicyCfg().prev_action.replace(
-            func="isaaclab_tasks.contrib.nist.mdp.decision_control:FactoryCommandHistory"
+            clip="isaaclab_tasks.contrib.nist.mdp.decision_control:factory_command_limits"
         )
         joint_velocity_ratio = ObservationTermCfg(
             func="isaaclab_tasks.contrib.nist.mdp.decision_control:factory_normalized_joint_velocity",
