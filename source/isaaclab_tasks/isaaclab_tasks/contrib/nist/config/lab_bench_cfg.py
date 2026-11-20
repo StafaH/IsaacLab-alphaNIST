@@ -60,7 +60,7 @@ LAB_MOUNT_BOARD_CFG = _support(
     ((_TABLE_FRONT_X + _MOUNT_REAR_X) / 2, 0.0, -_MOUNT_THICKNESS / 2),
     (0.045, 0.047, 0.050),
 )
-# The NIST taskboard is centered on the black mat; its top is NIST_BOARD_TOP_HEIGHT (measured 30 mm) above it.
+# The NIST taskboard is centered on the black mat; its top is NIST_BOARD_TOP_HEIGHT (measured 30.5 mm) above it.
 LAB_TASKBOARD_CENTER = (*LAB_MOUNT_BOARD_CFG.init_state.pos[:2], NIST_BOARD_TOP_HEIGHT)
 
 LAB_GROUND_CFG = GROUND_CFG.replace(
