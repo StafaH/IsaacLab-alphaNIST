@@ -67,7 +67,7 @@ class NistReachPPORunnerCfg(FrankaReachPPORunnerCfg):
     max_iterations = 5000
     num_steps_per_env = 32
     save_interval = 100
-    clip_actions = 1.0
+    clip_actions = None
     obs_groups = ReachObservationSetsCfg()
     actor = ReachActorCfg()
     critic = ReachCriticCfg()

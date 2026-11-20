@@ -44,7 +44,7 @@ def velocity_to_offset(
 
 
 class ReachTeacher:
-    """Produce bounded seven-joint labels in the task's actual command units."""
+    """Produce seven-joint labels in normalized command units, bounded only by joint limits."""
 
     def __init__(self, env, cfg: ReachTeacherCfg | None = None) -> None:
         self.cfg = cfg or ReachTeacherCfg()
@@ -85,10 +85,8 @@ class ReachTeacher:
             (bounds[..., 1] - positions < self.cfg.joint_limit_margin) & (velocity > 0)
         )
         offset = solve(jacobian * (~blocked).unsqueeze(1)) * self.conversion
-        scales = self.action.scales
-        offset /= (offset.abs() / scales).amax(-1, keepdim=True).clamp_min(1)
         target = (positions + offset).clamp(bounds[..., 0], bounds[..., 1])
-        return ((target - positions) / scales).clamp(-1, 1)
+        return (target - positions) / self.action.scales
 
 
 class ReachReplay:
@@ -152,14 +150,14 @@ def save_actor_checkpoint(path: str | Path, actor: nn.Module, metadata: dict) ->
 
 
 class ReachDeploymentActor(nn.Module):
-    """Export normalized mean actions with the same request bound as the task."""
+    """Export unbounded normalized mean actions, matching the task's action contract."""
 
     def __init__(self, actor: nn.Module) -> None:
         super().__init__()
         self.policy = actor.as_jit()
 
     def forward(self, observations: torch.Tensor) -> torch.Tensor:
-        return self.policy(observations).clamp(-1, 1)
+        return self.policy(observations)
 
     @torch.jit.export
     def reset(self) -> None:
@@ -180,12 +178,12 @@ def controller_contract(env) -> dict:
         "physics": type(env.cfg.sim.physics).__name__,
         "solver_substeps": getattr(env.cfg.sim.physics, "num_substeps", None),
         "action_scales_rad": action.scales[0].tolist(),
-        "normalized_action_range": [-1.0, 1.0],
+        "normalized_action_range": None,
         "hold_target": action.cfg.hold_target,
         "policy_period_s": env.step_dt,
         "physics_period_s": env.physics_dt,
         "target_period_s": env.step_dt if action.cfg.hold_target else env.physics_dt,
-        "target_rule": "clamp(q_measured + scale * bounded_action, soft_joint_limits)",
+        "target_rule": "clamp(q_measured + scale * action, soft_joint_limits)",
         "soft_joint_limits_rad": command.robot.data.soft_joint_pos_limits.torch[0, ids].tolist(),
         "stiffness": command.robot.data.joint_stiffness.torch[0, ids].tolist(),
         "damping": command.robot.data.joint_damping.torch[0, ids].tolist(),
@@ -194,7 +192,7 @@ def controller_contract(env) -> dict:
         "tcp_rotation_xyzw": list(command.cfg.tcp_rotation),
         "history_length": history["history_length"],
         "history_includes_actions": history["include_actions"],
-        "history_order": "newest first: all joint positions, then all bounded normalized requests",
+        "history_order": "newest first: all joint positions, then all normalized requests",
         "observation_slices": {
             "joint_position_history": [0, joint_width],
             "bounded_action_history": [joint_width, joint_width + action_width],

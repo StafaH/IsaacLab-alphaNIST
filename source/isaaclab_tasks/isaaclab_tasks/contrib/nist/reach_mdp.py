@@ -35,8 +35,8 @@ class ReachRelativeJointPositionAction(RelativeJointPositionAction):
 
     def __init__(self, cfg: ReachRelativeJointPositionActionCfg, env: ManagerBasedRLEnv):
         """Initialize a held command with a positive normalized action bound."""
-        if cfg.normalized_action_limit <= 0.0:
-            raise ValueError("normalized_action_limit must be positive.")
+        if cfg.normalized_action_limit is not None and cfg.normalized_action_limit <= 0.0:
+            raise ValueError("normalized_action_limit must be positive or None.")
         super().__init__(cfg, env)
         self._held_target = torch.zeros_like(self.raw_actions)
         self.joint_increment = torch.zeros_like(self.raw_actions)
@@ -45,9 +45,9 @@ class ReachRelativeJointPositionAction(RelativeJointPositionAction):
         self.scales = torch.full_like(self.raw_actions, self._scale) if isinstance(self._scale, float) else self._scale
 
     def process_actions(self, actions: torch.Tensor) -> None:
-        """Clip normalized commands and resolve the initial joint target [rad]."""
+        """Optionally bound normalized commands and resolve the initial joint target [rad]."""
         limit = self.cfg.normalized_action_limit
-        super().process_actions(actions.clamp(-limit, limit))
+        super().process_actions(actions if limit is None else actions.clamp(-limit, limit))
         self._resolve_bounded_target()
 
     def apply_actions(self) -> None:
@@ -73,8 +73,8 @@ class ReachRelativeJointPositionActionCfg(RelativeJointPositionActionCfg):
 
     class_type: type = ReachRelativeJointPositionAction
     hold_target: bool = True
-    normalized_action_limit: float = 1.0
-    """Symmetric bound on normalized commands, applied before joint scaling."""
+    normalized_action_limit: float | None = None
+    """Symmetric bound on normalized commands before joint scaling; None leaves them unbounded like AlphaNIST."""
 
 
 class ReachJointHistory(ManagerTermBase):

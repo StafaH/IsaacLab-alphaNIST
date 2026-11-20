@@ -124,7 +124,7 @@ def test_tcp_offset_velocity_and_rotation_rows_have_explicit_frame_conventions()
 
 
 @pytest.mark.parametrize("held", [True, False])
-def test_real_action_term_clips_before_scaling_and_holds_or_rebases_actual_targets(held):
+def test_real_action_term_optional_clip_before_scaling_and_holds_or_rebases_actual_targets(held):
     positions = torch.zeros(1, 9)
     captured = []
     ids = ProxyArray(wp.array(list(range(7)), dtype=wp.int32, device="cpu"))
@@ -146,6 +146,7 @@ def test_real_action_term_clips_before_scaling_and_holds_or_rebases_actual_targe
         scale={name: 0.2 if i == 6 else 0.02 for i, name in enumerate(names)},
         use_zero_offset=True,
         hold_target=held,
+        normalized_action_limit=1.0,
     )
     action = ReachRelativeJointPositionAction(cfg, env)
     requested = torch.tensor([[-2.0, -0.5, 0.0, 0.5, 2.0, 0.0, 3.0]])
@@ -227,3 +228,27 @@ def test_reach_recipes_resolve_through_the_launch_path(task, overrides):
     algorithm = PPO.construct_algorithm(observations, SimpleNamespace(num_envs=2, num_actions=7), settings, "cpu")
     with torch.inference_mode():
         assert algorithm.act(observations).shape == (2, 7)
+
+
+def test_real_action_term_is_unbounded_by_default():
+    positions = torch.zeros(1, 9)
+    targets = []
+    ids = ProxyArray(wp.array(list(range(7)), dtype=wp.int32, device="cpu"))
+    names = [f"panda_joint{i}" for i in range(1, 8)]
+    robot = SimpleNamespace(
+        num_joints=9,
+        find_joints=lambda *args, **kwargs: (ids, names),
+        data=SimpleNamespace(
+            joint_pos=SimpleNamespace(torch=positions),
+            soft_joint_pos_limits=SimpleNamespace(torch=torch.tensor([[[-1.0, 1.0]] * 9])),
+        ),
+        set_joint_position_target_index=lambda *, target, joint_ids: targets.append(target.clone()),
+    )
+    env = SimpleNamespace(scene={"robot": robot}, num_envs=1, device="cpu", sim=SimpleNamespace())
+    cfg = ReachRelativeJointPositionActionCfg(
+        asset_name="robot", joint_names=names, preserve_order=True, scale=0.02, use_zero_offset=True
+    )
+    action = ReachRelativeJointPositionAction(cfg, env)
+    action.process_actions(torch.tensor([[-5.0, -2.0, 0.0, 2.0, 5.0, 0.0, 3.0]]))
+    action.apply_actions()
+    torch.testing.assert_close(targets[0], torch.tensor([[-0.1, -0.04, 0.0, 0.04, 0.1, 0.0, 0.06]]))

@@ -146,7 +146,6 @@ class NistReachEnvCfg(FrankaPreciseReachEnvCfg):
             preserve_order=True,
             scale=ReachActionScaleCfg(),
             use_zero_offset=True,
-            clip={".*": (-1.0, 1.0)},
         )
         previous = self.commands.ee_pose
         self.commands.ee_pose = reach_mdp.NistReachPoseCommandCfg(

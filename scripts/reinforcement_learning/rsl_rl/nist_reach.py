@@ -176,7 +176,7 @@ def train(args, cfg, agent, overrides):
                     with torch.inference_mode():
                         for _ in range(args.rollout_steps):
                             labels = teacher()
-                            requested = actor(obs).clamp(-1, 1)
+                            requested = actor(obs)
                             selected = torch.rand(env.num_envs, 1, device=env.device) < fraction
                             replay.add(obs["policy"], labels)
                             raw_obs, _, _, _, _ = env.step(torch.where(selected, labels, requested))
@@ -237,7 +237,7 @@ def evaluate(args, cfg):
                     goals = command.command[:count].clone()
                     with torch.inference_mode():
                         for _ in range(steps_per_goal):
-                            requested = actor(obs).clamp(-1, 1)
+                            requested = actor(obs)
                             saturated.add_((requested[:count].abs() >= 1 - 1e-6).sum())
                             raw_obs, _, terminated, truncated, _ = env.step(requested)
                             clipped.add_(action.joint_limit_clipped[:count].sum())
@@ -317,7 +317,7 @@ def export(args):
         source_checkpoint=str(args.checkpoint),
         checkpoint_sha256=hashlib.sha256(args.checkpoint.read_bytes()).hexdigest(),
         teacher_at_deployment=False,
-        output="bounded deterministic mean in normalized policy units",
+        output="deterministic mean in normalized policy units (unbounded)",
     )
     manifest["sha256"] = {
         name: hashlib.sha256((args.output / name).read_bytes()).hexdigest() for name in ("actor.pt", "actor.onnx")

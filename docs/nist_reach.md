@@ -20,12 +20,16 @@ and requires an environment with that backend installed.
 
 ## Task and control contract
 
-The NIST policy runs at 25 Hz. Its normalized requests are bounded to `[-1, 1]` and
-scaled by 0.02 rad for joints 1–6 and 0.2 rad for joint 7. The target is:
+The NIST policy runs at 25 Hz. Like AlphaNIST, its normalized requests are not clipped;
+they are scaled by 0.02 rad for joints 1–6 and 0.2 rad for joint 7. The target is:
 
 ```text
-q_target = clamp(q_measured + scale * bounded_request, soft_joint_limits)
+q_target = clamp(q_measured + scale * request, soft_joint_limits)
 ```
+
+Set `env.actions.arm_action.normalized_action_limit` to bound requests symmetrically before
+scaling. The Beta actor presets stay within `[-1, 1]` by construction. Unclipped requests can
+exceed real Franka joint speed and torque limits, so a robot-side wrapper must enforce them.
 
 With the default `env.actions.arm_action.hold_target=true`, the target is resolved
 once per policy step and held. With `false`, it is rebased at each 100 Hz outer
@@ -38,7 +42,7 @@ Default observation packing, newest sample first:
 | Slice | Contents |
 | --- | --- |
 | `0:35` | Five samples of seven measured arm joint positions in radians |
-| `35:70` | Five samples of seven bounded normalized requests |
+| `35:70` | Five samples of seven normalized requests |
 | `70:79` | Current root-frame goal XYZ and the first two **rows** of its rotation matrix |
 
 Quaternions use `xyzw`. History repeats initial positions and clears actions on reset.
@@ -64,8 +68,7 @@ workflow. Historical results do not establish PPO-only convergence for this reci
 
 ```bash
 uv run python scripts/reinforcement_learning/rsl_rl/nist_reach.py train \
-    --output logs/nist_reach/fresh_simba_beta --num_envs 1024 --iterations 3000 \
-    presets=simba_beta
+    --output logs/nist_reach/fresh --num_envs 1024 --iterations 3000
 ```
 
 A damped differential-IK teacher supplies labels at collected states. A first-order
@@ -91,7 +94,7 @@ To start a new continuation from saved actor weights and frozen normalization:
 
 ```bash
 uv run python scripts/reinforcement_learning/rsl_rl/nist_reach.py train \
-    --checkpoint logs/nist_reach/fresh_simba_beta/model_3000.pt \
+    --checkpoint logs/nist_reach/fresh/model_3000.pt \
     --output logs/nist_reach/continued --num_envs 1024 --iterations 1000 \
     --learning_rate 3e-5 --final_learning_rate 3e-5 \
     env.actions.arm_action.hold_target=false
@@ -108,7 +111,7 @@ Fixed-horizon single-goal evaluation measures both ever-success and terminal set
 
 ```bash
 uv run python scripts/reinforcement_learning/rsl_rl/nist_reach.py evaluate \
-    --checkpoint logs/nist_reach/fresh_simba_beta/model_3000.pt \
+    --checkpoint logs/nist_reach/fresh/model_3000.pt \
     --output logs/nist_reach/eval_1234.json --num_envs 128 --episodes 1024 --seed 1234
 ```
 
@@ -116,19 +119,19 @@ Repeat with seed 5678. For goal-switching evaluation, append `--goals_per_sequen
 Each rollout then contains five consecutive goal deadlines without resetting the
 robot or observation history between goals. The report includes each sampled goal,
 per-goal success, terminal errors/speeds, error percentiles and all-goals sequence
-success, plus normalized-action saturation and clipping at the last target of each
-policy step. Sampling is reseeded independently of actor construction. Record the backend,
+success, plus the fraction of normalized requests with magnitude of at least 1 and joint-limit
+clipping at the last target of each policy step. Sampling is reseeded independently of actor construction. Record the backend,
 deadline and control contract when comparing results. Single-goal qualification does
 not establish arbitrary goal-transition performance or real-robot performance.
 
 ```bash
 uv run python scripts/reinforcement_learning/rsl_rl/nist_reach.py export \
-    --checkpoint logs/nist_reach/fresh_simba_beta/model_3000.pt \
+    --checkpoint logs/nist_reach/fresh/model_3000.pt \
     --output logs/nist_reach/exported
 ```
 
 Export needs no simulator. `actor.pt` and `actor.onnx` include normalization and the
-bounded deterministic action mean. `controller.json` records timing, joint order,
+unbounded deterministic action mean. `controller.json` records timing, joint order,
 scales, limits, TCP conventions and file hashes. A robot-side wrapper must pack the
 observation history/goal and implement the recorded relative-target rule, target
 holding/rebasing and gravity-compensation ownership. No teacher runs at deployment.
