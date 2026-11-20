@@ -43,6 +43,7 @@ RUN apt-get update \
       cmake \
       git \
       libglib2.0-0 \
+      openssh-client \
       python3 \
       python3-dev \
  && rm -rf /var/lib/apt/lists/*
@@ -57,6 +58,7 @@ WORKDIR ${ISAACLAB_PATH}
 # installation remains cached when only scripts or application code changes.
 COPY pyproject.toml uv.lock VERSION LICENSE LICENSE-mimic README.md ./
 COPY source/ source/
+COPY research/ research/
 
 # Install the locked dependency graph and its resolver overrides. The curated all extra
 # excludes Isaac Sim; importers adds the standalone importers. UV_PYTHON pins the
@@ -66,8 +68,18 @@ COPY source/ source/
 # is not a lock entry. ``uv sync`` reuses the venv only because UV_PYTHON pins the same interpreter
 # it was created with; otherwise it deletes and rebuilds it.
 ARG DEPS_CACHE_BUST=0
-RUN uv venv --seed "${VIRTUAL_ENV}" \
- && uv sync --frozen --inexact --extra all --extra importers --extra test --extra wandb \
+ARG IMAGE_EXTRAS="--extra all --extra importers --extra test --extra wandb"
+RUN --mount=type=ssh \
+    --mount=type=secret,id=nist_github_token \
+    --mount=type=secret,id=nist_known_hosts \
+    if [ -f /run/secrets/nist_github_token ]; then \
+      export GIT_CONFIG_COUNT=1 \
+        GIT_CONFIG_KEY_0=credential.https://github.com.helper \
+        GIT_CONFIG_VALUE_0='!f() { if [ "$1" = get ]; then printf "username=x-access-token\npassword="; cat /run/secrets/nist_github_token; fi; }; f' \
+        GIT_SSH_COMMAND='ssh -o UserKnownHostsFile=/run/secrets/nist_known_hosts -o StrictHostKeyChecking=yes'; \
+    fi \
+ && uv venv --seed "${VIRTUAL_ENV}" \
+ && uv sync --locked --inexact ${IMAGE_EXTRAS} \
  && python -c "import importlib.metadata as m; \
       names = {d.metadata['Name'].lower() for d in m.distributions()}; \
       assert 'isaacsim' not in names; \
@@ -111,7 +123,8 @@ ENV UV_PROJECT_ENVIRONMENT=${VENV_PATH_ARG}
 ENV UV_PYTHON=/usr/bin/python3.12
 ENV UV_PYTHON_PREFERENCE=only-system
 ENV UV_NO_SYNC=1
-ENV ISAACLAB_UV_SYNC_ARGS="--extra all --extra importers --extra test --extra wandb"
+ARG IMAGE_EXTRAS="--extra all --extra importers --extra test --extra wandb"
+ENV ISAACLAB_UV_SYNC_ARGS=${IMAGE_EXTRAS}
 ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1
 ENV NVIDIA_VISIBLE_DEVICES=all

@@ -506,6 +506,8 @@ def build_overlay(ctx: BuildContext, plan: BuildPlan, docker_env: dict[str, str]
         "--no-cache",
         "-f",
         "docker/Dockerfile.source-only",
+        "--target",
+        "overlay",
         "--build-arg",
         f"DEPS_BASE_IMAGE={plan.build_base_image}",
         "--build-arg",
@@ -717,9 +719,71 @@ def clean_stale_egg_info() -> None:
         print(f"Removed {removed} stale *.egg-info dir(s) from source/")
 
 
+def build_nist(args: BuildArgs) -> None:
+    """Build the self-contained AlphaNIST runtime directly under its published tag."""
+    if args.pip or args.deps or args.all:
+        raise BuildError("The nist image is built directly from the locked AlphaNIST checkout.")
+    verify_lockfile()
+    image = f"{FINAL_IMAGE_REPO}:nist"
+    if args.source:
+        bundle_path = os.environ.get("ALPHANIST_RUNTIME_BUNDLE")
+        if not bundle_path:
+            raise BuildError("Set ALPHANIST_RUNTIME_BUNDLE to the local runtime bundle directory.")
+        bundle = Path(bundle_path)
+        if not (bundle / "dino" / "source.json").is_file() or not image_exists(image):
+            raise BuildError("The nist source build requires the local nist image and a DINO bundle.")
+        docker_env = parse_env_file(REPO_ROOT / "docker/.env.base")
+        docker(
+            "build",
+            "--progress=plain",
+            "--target",
+            "nist",
+            "--build-context",
+            f"nist_bundle={bundle}",
+            "--build-arg",
+            f"DEPS_BASE_IMAGE={image}",
+            "--build-arg",
+            f"ISAACLAB_PATH_ARG={docker_env['DOCKER_ISAACLAB_PATH']}",
+            "-f",
+            "docker/Dockerfile.source-only",
+            "-t",
+            image,
+            ".",
+        )
+        if not args.skip_push:
+            run([str(NGC), "registry", "image", "push", image])
+        return
+    github_token = run(["gh", "auth", "token"], capture=True).strip()
+    if not github_token or not os.environ.get("SSH_AUTH_SOCK"):
+        raise BuildError("The AlphaNIST build requires GitHub auth and an SSH agent for fovi-dex.")
+    docker(
+        "build",
+        "--progress=plain",
+        "--ssh",
+        "default",
+        "--secret",
+        "id=nist_github_token,env=ALPHANIST_GITHUB_BUILD_TOKEN",
+        "--secret",
+        f"id=nist_known_hosts,src={Path.home() / '.ssh/known_hosts'}",
+        "--build-arg",
+        f"IMAGE_EXTRAS={KITLESS_UV_SYNC_EXTRAS} --extra alphanist",
+        "-f",
+        "docker/Dockerfile.kitless",
+        "-t",
+        image,
+        ".",
+        env={"DOCKER_BUILDKIT": "1", "ALPHANIST_GITHUB_BUILD_TOKEN": github_token + "\n"},
+    )
+    if not args.skip_push:
+        run([str(NGC), "registry", "image", "push", image])
+
+
 def build_image(args: BuildArgs) -> None:
     """Run the requested build."""
 
+    if args.tag == "nist":
+        build_nist(args)
+        return
     clean_stale_egg_info()
     verify_lockfile()
     ctx = make_context(args)

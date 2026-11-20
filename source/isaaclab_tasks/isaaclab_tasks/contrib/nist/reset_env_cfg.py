@@ -368,7 +368,6 @@ ACCUMULATOR_RESET = EventTerm(
         "state_table_size": 32768,
         "state_tag_names_bind": "list(reset_term.func.terms['reset_strategies'].func.term_partitions.keys())",
         "state_tag_indices_bind": "reset_term.func.terms['reset_strategies'].func.term_samples",
-        "state_tag_weight_bind": "reset_term.func.terms['reset_strategies'].func.sampling_weight",
         "success_monitor_cfg": SuccessMonitorCfg(monitored_history_len=50),
         "sampling": SamplerCfg(
             strategies=[BetaSamplingStrategyCfg(target=0.66, kappa=1.0, weight=1.0)],
