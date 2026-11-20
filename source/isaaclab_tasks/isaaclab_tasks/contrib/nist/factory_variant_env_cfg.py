@@ -136,27 +136,19 @@ class FactoryVariantEventCfg:
             "asset_cfg": SceneEntityCfg("table"),
         },
     )
-    held_asset_properties = EventTerm(
+    variant_properties = EventTerm(
         func=mdp.randomize_variant_asset_properties,
         mode="startup",
         params={
-            "asset_cfg": SceneEntityCfg("held_asset"),
-            "friction_range": (0.15, 1.0),
-            "damping_ratio_range": (0.5, 1.0),
-            "mass_scale_range": (0.25, 4.0),
-            "com_offset_range": (-0.002, 0.002),
-        },
-    )
-    fixed_asset_properties = EventTerm(
-        func=mdp.randomize_variant_asset_properties,
-        mode="startup",
-        params={
-            "asset_cfg": SceneEntityCfg("fixed_asset"),
-            "friction_range": (0.15, 1.0),
-            "damping_ratio_range": (0.5, 1.0),
+            "held_friction": ((0.15, 1.0), "uniform"),
+            "fixed_friction": ((0.15, 1.0), "uniform"),
+            "damping_ratio": ((0.5, 1.0), "uniform"),
+            "restitution": ((0.0, 0.0), "uniform"),
+            "mass_scale": ((0.25, 4.0), "log_uniform"),
+            "com_offset": ((-0.002, 0.002), "uniform"),
             # The holes are part of the acrylic plate.
             "acrylic_variants": tuple(n for n in ASSEMBLY_VARIANT_NAMES if n.startswith(("rod_insert", "peg_insert"))),
-            "acrylic_friction_range": (0.35, 0.5),
+            "acrylic_friction": ((0.35, 0.5), "uniform"),
         },
     )
 
