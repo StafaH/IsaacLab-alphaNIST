@@ -110,7 +110,7 @@ The uniform cameras render full frames at their native aspect ratios. The
 Basler views use 128 by 80 rasters and the calibrated D415 RGB uses 256 by 192
 so DINO can encode each rectangular frame directly as whole patches. The
 foveated policy uses the calibrated 1920 by 1080 D415 optics on its 128 by 128
-retinal grid. On the common camera task, `legacy_camera` restores the selected
+retinal grid. On all vision task entry points, `legacy_camera` restores the selected
 policy's original scene lens and mount. `legacy_scene` restores its previous
 bench and reset ranges. Combine them to reproduce a historical setup.
 The research playback tool restores saved uniform raster sizes. When resuming
@@ -123,6 +123,13 @@ an AprilTag pose refit in the Franka base frame. Simulated axial depth uses the
 nominal D415 optics and 15 mm offset from RGB. PPO consumes the RGB stream.
 
 ### OVRTX post-training with realistic lab lighting
+
+Runtime mesh selection is currently propagated to the native Newton renderer,
+but not to OVRTX's separate USD scene. OVRTX therefore keeps the imported
+geometry when AlphaNIST switches a part variant. Use the Newton Warp renderer
+for variant training until shared OVRTX scene synchronization supports this;
+OVRTX appearance previews do not establish variant-training correctness.
+
 
 Add `realistic_lab` to any camera recipe to enable the lab panoramas, lighting,
 and floor texture. `realistic_lab` selects OVRTX because its lights use native
@@ -150,19 +157,26 @@ itself, use the separate flecked ground texture with
 uv run --extra alphanist --extra ovrtx --with OpenEXR isaaclab train \
   --task IsaacContrib-Factory-Variant-Camera-Franka --rl_library rsl_rl \
   --checkpoint "$WARP_FOVEATED_CHECKPOINT" --no-resume_optimizer_state \
-  --num_envs 16 --logger tensorboard --visualizer none presets=foveated,realistic_lab \
+  --num_envs 16 --logger tensorboard presets=foveated,realistic_lab \
   agent.algorithm.learning_rate=3e-5 \
   env.observations.vision.tokens.params.reference="$ALPHANIST_DINO"
 ```
 
 ### Minimal lab appearance
 
+Task renderer extensions live in `contrib/nist/renderers`; MDP modules own
+manager terms. Camera presets are composed in `franka_factory_camera_env_cfg.py`.
+
+
 Add `presets=foveated,realistic_lab_minimal` to use the packaged, floor-matched
-lab panorama. Choose the renderer independently.
+lab panorama. Choose the renderer independently. `renderer=newton_optix` requires the `optix`
+extra and an OptiX-compatible driver. Warp and OptiX share the native Newton
+model; OptiX execution still needs validation on a supported machine.
 
 | Renderer selector | Foreground lighting | Background |
 |---|---|---|
 | `renderer=newton_warp` (default) | Newton's fixed white directional light and hemispheric ambient fill | GPU panorama lookup on rays that miss |
+| `renderer=newton_optix` | The same native Newton lighting as Warp, with OptiX ray tracing | GPU panorama lookup on rays that miss |
 | `renderer=ovrtx_minimal` | One white distant light at intensity 1000, pointed in Warp's direction, and constant white ambient fill at 0.2 | GPU panorama lookup on rays that miss |
 | `renderer=ovrtx` | The same white distant light for direct shadows, plus one shared textured dome at intensity 1500 for diffuse fill and reflections | The same dome, sampled by native OVRTX path tracing |
 
@@ -171,7 +185,7 @@ uses the panorama's floor while keeping the original floor collider. To use a
 separate textured floor that receives shadows, set
 `env.scene.ground.spawn.panorama_floor=false`.
 
-Warp and OVRTX Minimal enable shadows by default in this preset.
+Warp, OptiX and OVRTX Minimal enable shadows by default in this preset.
 Set `env.scene.eye.renderer_cfg.enable_shadows=false` to disable them.
 OVRTX path tracing computes visibility through native light transport.
 The OVRTX Minimal RGB camera output is `simple_shading_full_mdl`, which selects

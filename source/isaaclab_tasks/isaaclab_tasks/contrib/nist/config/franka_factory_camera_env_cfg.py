@@ -8,6 +8,7 @@
 
 import numpy as np
 from isaaceye.learning.dino import DEFAULT_CHECKPOINT, DEFAULT_MD5
+from isaaclab_newton.renderers import NewtonOptixRendererCfg
 from isaaclab_ov.renderers.ovrtx_renderer_cfg import OVRTXRendererCfg
 from scipy.spatial.transform import Rotation
 
@@ -42,9 +43,14 @@ from ..mdp.gaze import (
     motor_last_action,
 )
 from ..mdp.grasp import GraspFixationContext, update_grasp_fixation
-from ..mdp.lab_panorama import LAB_PANORAMA, LabPanoramaGroundCfg, WarpLabPanoramaRendererCfg
 from ..mdp.realistic_lighting import RandomizeRealisticLabLights, spawn_realistic_lab_lights
 from ..mdp.vision import GraspGatedDinoTokens, UniformDinoTokens, grasp_gated_gaze_angles
+from ..renderers.lab_panorama import (
+    LAB_PANORAMA,
+    LabPanoramaGroundCfg,
+    OptixLabPanoramaRendererCfg,
+    WarpLabPanoramaRendererCfg,
+)
 from .camera_cfg import (
     D415_DEPTH_CAMERA_CFG,
     D415_FOVEATED_CAMERA_CFG,
@@ -154,58 +160,67 @@ class FactoryCameraSceneCfg(FrankaFactoryTrainingSceneCfg):
     minimal_distant_light = preset(default=None, ovrtx_minimal=_MINIMAL_DISTANT_LIGHT)
 
 
-def _with_camera_renderer_options(camera, *, lab_minimal=False, color=True):
-    warp = camera.renderer_cfg
-    if isinstance(warp, PresetCfg):
-        warp = warp.default
-    ovrtx = OVRTXRendererCfg()
-    data_types = camera.data_types
-    render_settings = camera.render_settings
-    if color and not isinstance(data_types, PresetCfg):
-        data_types = preset(default=data_types, ovrtx_minimal=["simple_shading_full_mdl"])
+def _camera_presets(camera, *, color=True):
+    """Declare renderer and appearance options once for each camera calibration."""
+    appearances = {}
+    for name, lab_minimal in (("default", False), ("realistic_lab_minimal", True)):
+        warp = camera.renderer_cfg
+        optix = NewtonOptixRendererCfg(enable_textures=warp.enable_textures, max_distance=warp.max_distance)
+        ovrtx = OVRTXRendererCfg()
+        data_types = camera.data_types
+        render_settings = camera.render_settings
+        if color and not isinstance(data_types, PresetCfg):
+            data_types = preset(default=data_types, ovrtx_minimal=["simple_shading_full_mdl"])
 
-    ovrtx_minimal = ovrtx
-    if lab_minimal and color:
-        warp = WarpLabPanoramaRendererCfg()
-        ovrtx_minimal = OVRTXRendererCfg(
-            class_type="isaaclab_tasks.contrib.nist.mdp.ovrtx_lab_panorama:OVRTXLabPanoramaRenderer",
-            enable_shadows=True,
+        ovrtx_minimal = ovrtx
+        if lab_minimal and color:
+            warp = WarpLabPanoramaRendererCfg()
+            optix = OptixLabPanoramaRendererCfg()
+            ovrtx_minimal = OVRTXRendererCfg(
+                class_type="isaaclab_tasks.contrib.nist.renderers.ovrtx_lab_panorama:OVRTXLabPanoramaRenderer",
+                enable_shadows=True,
+            )
+            render_settings = preset(
+                default=render_settings,
+                ovrtx_minimal={
+                    **render_settings,
+                    "omni:rtx:rt:ambientLight:color": ("Color3f", (1.0, 1.0, 1.0)),
+                    "omni:rtx:rt:ambientLight:intensity": ("Float", 0.2),
+                },
+            )
+
+        renderers = {
+            "default": warp,
+            "newton_warp": warp,
+            "newton_optix": optix,
+            "ovrtx": ovrtx,
+            "ovrtx_minimal": ovrtx_minimal,
+        }
+        if not lab_minimal:
+            renderers["realistic_lab"] = ovrtx
+        appearances[name] = camera.replace(
+            renderer_cfg=preset(**renderers), data_types=data_types, render_settings=render_settings
         )
-        render_settings = preset(
-            default=render_settings,
-            ovrtx_minimal={
-                **render_settings,
-                "omni:rtx:rt:ambientLight:color": ("Color3f", (1.0, 1.0, 1.0)),
-                "omni:rtx:rt:ambientLight:intensity": ("Float", 0.2),
-            },
-        )
 
-    renderers = {"default": warp, "newton_warp": warp, "ovrtx": ovrtx, "ovrtx_minimal": ovrtx_minimal}
-    if not lab_minimal:
-        renderers["realistic_lab"] = ovrtx
-    return camera.replace(renderer_cfg=preset(**renderers), data_types=data_types, render_settings=render_settings)
-
-
-def _with_camera_appearance_options(camera, *, color=True):
-    return preset(
-        default=_with_camera_renderer_options(camera, color=color),
-        realistic_lab_minimal=_with_camera_renderer_options(camera, lab_minimal=True, color=color),
-    )
+    return preset(**appearances)
 
 
 @configclass
 class FactoryFoveatedSceneCfg(FactoryCameraSceneCfg):
-    eye = _with_camera_renderer_options(FOVEATED_CAMERA_CFG)
+    eye = preset(default=_camera_presets(D415_FOVEATED_CAMERA_CFG), legacy_camera=_camera_presets(FOVEATED_CAMERA_CFG))
 
 
 @configclass
 class FactoryUniformSceneCfg(FactoryCameraSceneCfg):
-    eye = _with_camera_renderer_options(UNIFORM_SCENE_CAMERA_CFG)
+    eye = preset(
+        default=_camera_presets(D415_SCENE_CAMERA_CFG), legacy_camera=_camera_presets(UNIFORM_SCENE_CAMERA_CFG)
+    )
+    depth_eye = preset(default=_camera_presets(D415_DEPTH_CAMERA_CFG, color=False), legacy_camera=None)
 
 
 @configclass
 class FactoryUniformWristSceneCfg(FactoryUniformSceneCfg):
-    wrist_eye = _with_camera_renderer_options(WRIST_CAMERA_CFG)
+    wrist_eye = _camera_presets(WRIST_CAMERA_CFG)
 
 
 @configclass
@@ -302,24 +317,83 @@ class FactoryCameraEventCfg(FrankaFactoryTrainingEventCfg):
 
 
 @configclass
-class FactoryFoveatedEnvCfg(FrankaFactoryStateTeacherEnvCfg):
-    """Historical grasp-gated fixed-gaze recipe for existing checkpoints."""
+class FactoryVisionEnvCfg(FrankaFactoryStateTeacherEnvCfg):
+    """Shared measured lab composition for every visual recipe and entry point."""
 
-    scene: FactoryFoveatedSceneCfg = FactoryFoveatedSceneCfg(num_envs=64)
     events: FactoryCameraEventCfg = FactoryCameraEventCfg()
-    observations: FactoryFixedGazeObservationsCfg = FactoryFixedGazeObservationsCfg()
     num_rerenders_on_reset: int = 1
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        scene = self.scene
+        legacy_scene = scene.copy()
+        legacy_resets = self.events.reset_strategies.copy()
+        scene.ground = LAB_GROUND_CFG.copy()
+        scene.table = LAB_TABLE_CFG.copy()
+        scene.mount_board = LAB_MOUNT_BOARD_CFG.copy()
+        board = self.scene.nistboard
+        center_offset = Rotation.from_quat(board.init_state.rot).apply(NIST_BOARD_CFG.nist_board_center.pos)
+        board_position = np.asarray(LAB_TASKBOARD_CENTER) - center_offset
+        workspace_shift = dict(zip(("x", "y"), (board_position - board.init_state.pos)[:2].tolist(), strict=True))
+        board.init_state.pos = tuple(board_position)
+        reset = self.events.reset_strategies.params
+        choices = reset["reset_term"].params["terms"]["reset_strategies"].params["terms"]
+        for choice in choices.values():
+            held = choice.params["terms"].get("reset_held_asset")
+            if held is not None:
+                pose_range = held.params.get("drop_term", held).params.get("pose_range")
+                if pose_range is not None:
+                    for axis, shift in workspace_shift.items():
+                        pose_range[axis] = tuple(shift + edge for edge in pose_range[axis])
+        conditions = reset["acceptance_conditions"]
+        limits = conditions["object_in_bound"].params["in_bound_range"]
+        for axis, shift in workspace_shift.items():
+            limits[axis] = tuple(shift + edge for edge in limits[axis])
+        for name in ("object_collision_free", "robot_collision_free"):
+            conditions[name].obstacle_cfgs.append(SceneEntityCfg("mount_board"))
+        for layout in (scene, legacy_scene):
+            ground = layout.ground
+            layout.ground = preset(
+                default=ground,
+                realistic_lab=ground,
+                realistic_lab_minimal=ground.replace(
+                    spawn=LabPanoramaGroundCfg(
+                        usd_path=ground.spawn.usd_path,
+                        size=ground.spawn.size,
+                        color=ground.spawn.color,
+                        physics_material=ground.spawn.physics_material,
+                    )
+                ),
+            )
+            layout.dome_light = preset(
+                default=layout.dome_light,
+                realistic_lab_minimal=preset(default=None, ovrtx=_MINIMAL_LAB_DOME),
+            )
+            layout.minimal_distant_light = preset(
+                default=layout.minimal_distant_light,
+                realistic_lab_minimal=preset(
+                    default=None, ovrtx=_MINIMAL_DISTANT_LIGHT, ovrtx_minimal=_MINIMAL_DISTANT_LIGHT
+                ),
+            )
+        self.scene = preset(default=scene, legacy_scene=legacy_scene)
+        self.events.reset_strategies = preset(default=self.events.reset_strategies, legacy_scene=legacy_resets)
 
 
 @configclass
-class FactoryFoveatedOracleEnvCfg(FrankaFactoryStateTeacherEnvCfg):
+class FactoryFoveatedEnvCfg(FactoryVisionEnvCfg):
+    """Historical grasp-gated fixed-gaze recipe for existing checkpoints."""
+
+    scene: FactoryFoveatedSceneCfg = FactoryFoveatedSceneCfg(num_envs=64)
+    observations: FactoryFixedGazeObservationsCfg = FactoryFixedGazeObservationsCfg()
+
+
+@configclass
+class FactoryFoveatedOracleEnvCfg(FactoryVisionEnvCfg):
     """Policy-controlled gaze with separate training-only oracle labels."""
 
     scene: FactoryFoveatedSceneCfg = FactoryFoveatedSceneCfg(num_envs=64)
-    events: FactoryCameraEventCfg = FactoryCameraEventCfg()
     observations: FactoryFoveatedObservationsCfg = FactoryFoveatedObservationsCfg()
     actions: FactoryGazeActionsCfg = FactoryGazeActionsCfg()
-    num_rerenders_on_reset: int = 1
 
     def __post_init__(self) -> None:
         super().__post_init__()
@@ -328,34 +402,9 @@ class FactoryFoveatedOracleEnvCfg(FrankaFactoryStateTeacherEnvCfg):
 
 
 @configclass
-class FactoryUniformSceneEnvCfg(FrankaFactoryStateTeacherEnvCfg):
+class FactoryUniformSceneEnvCfg(FactoryVisionEnvCfg):
     scene: FactoryUniformSceneCfg = FactoryUniformSceneCfg(num_envs=64)
-    events: FactoryCameraEventCfg = FactoryCameraEventCfg()
     observations: FactoryCameraObservationsCfg = FactoryCameraObservationsCfg()
-    num_rerenders_on_reset: int = 1
-
-
-def _place_taskboard_on_lab_mat(cfg):
-    board = cfg.scene.nistboard
-    center_offset = Rotation.from_quat(board.init_state.rot).apply(NIST_BOARD_CFG.nist_board_center.pos)
-    board_position = np.asarray(LAB_TASKBOARD_CENTER) - center_offset
-    workspace_shift = dict(zip(("x", "y"), (board_position - board.init_state.pos)[:2].tolist(), strict=True))
-    board.init_state.pos = tuple(board_position)
-    reset = cfg.events.reset_strategies.params
-    choices = reset["reset_term"].params["terms"]["reset_strategies"].params["terms"]
-    for choice in choices.values():
-        held = choice.params["terms"].get("reset_held_asset")
-        if held is not None:
-            pose_range = held.params.get("drop_term", held).params.get("pose_range")
-            if pose_range is not None:
-                for axis, shift in workspace_shift.items():
-                    pose_range[axis] = tuple(shift + edge for edge in pose_range[axis])
-    conditions = reset["acceptance_conditions"]
-    limits = conditions["object_in_bound"].params["in_bound_range"]
-    for axis, shift in workspace_shift.items():
-        limits[axis] = tuple(shift + edge for edge in limits[axis])
-    for name in ("object_collision_free", "robot_collision_free"):
-        conditions[name].obstacle_cfgs.append(SceneEntityCfg("mount_board"))
 
 
 @configclass
@@ -367,59 +416,11 @@ class FactoryUniformWristSceneEnvCfg(FactoryUniformSceneEnvCfg):
         self.observations.vision.tokens.params["camera_names"] = ("eye", "wrist_eye")
 
 
-def _with_measured_lab(cfg, eye, depth_eye=None):
-    """Select the calibrated imager and bench independently in each policy recipe."""
-    scene = cfg.scene
-    scene.eye = preset(
-        default=_with_camera_appearance_options(eye),
-        legacy_camera=_with_camera_appearance_options(scene.eye),
-    )
-    if getattr(scene, "wrist_eye", None) is not None:
-        scene.wrist_eye = _with_camera_appearance_options(scene.wrist_eye)
-    if depth_eye is not None:
-        scene.depth_eye = preset(default=_with_camera_appearance_options(depth_eye, color=False), legacy_camera=None)
-    legacy_scene = scene.copy()
-    legacy_resets = cfg.events.reset_strategies.copy()
-    scene.ground = LAB_GROUND_CFG.copy()
-    scene.table = LAB_TABLE_CFG.copy()
-    scene.mount_board = LAB_MOUNT_BOARD_CFG.copy()
-    _place_taskboard_on_lab_mat(cfg)
-    for layout in (scene, legacy_scene):
-        ground = layout.ground
-        layout.ground = preset(
-            default=ground,
-            realistic_lab=ground,
-            realistic_lab_minimal=ground.replace(
-                spawn=LabPanoramaGroundCfg(
-                    usd_path=ground.spawn.usd_path,
-                    size=ground.spawn.size,
-                    color=ground.spawn.color,
-                    physics_material=ground.spawn.physics_material,
-                )
-            ),
-        )
-        layout.dome_light = preset(
-            default=layout.dome_light,
-            realistic_lab_minimal=preset(default=None, ovrtx=_MINIMAL_LAB_DOME),
-        )
-        layout.minimal_distant_light = preset(
-            default=layout.minimal_distant_light,
-            realistic_lab_minimal=preset(
-                default=None, ovrtx=_MINIMAL_DISTANT_LIGHT, ovrtx_minimal=_MINIMAL_DISTANT_LIGHT
-            ),
-        )
-    cfg.scene = preset(default=scene, legacy_scene=legacy_scene)
-    cfg.events.reset_strategies = preset(default=cfg.events.reset_strategies, legacy_scene=legacy_resets)
-    return cfg
-
-
 @configclass
 class FactoryCameraEnvCfg(PresetCfg):
-    foveated = _with_measured_lab(FactoryFoveatedOracleEnvCfg(), D415_FOVEATED_CAMERA_CFG)
-    uniform_scene = _with_measured_lab(FactoryUniformSceneEnvCfg(), D415_SCENE_CAMERA_CFG, D415_DEPTH_CAMERA_CFG)
-    uniform_wrist_scene = _with_measured_lab(
-        FactoryUniformWristSceneEnvCfg(), D415_SCENE_CAMERA_CFG, D415_DEPTH_CAMERA_CFG
-    )
+    foveated = FactoryFoveatedOracleEnvCfg()
+    uniform_scene = FactoryUniformSceneEnvCfg()
+    uniform_wrist_scene = FactoryUniformWristSceneEnvCfg()
     # Keep the previously released uniform D415 preset spelling.
     scene_v2 = uniform_scene
     default = foveated
