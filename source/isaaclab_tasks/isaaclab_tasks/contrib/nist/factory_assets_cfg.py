@@ -230,16 +230,21 @@ TABLE_CFG = RigidObjectCfg(
 
 x, y, z = NIST_BOARD_CFG.nist_board_center.pos
 # NIST Board
+# Measured on the real board: 9 mm plate on posts over a 3.5 mm backstop, 30 mm from the backstop bottom to the
+# plate top. The board rests on the table, so its top face (the asset root) sits 30 mm above the table.
+NIST_BOARD_TOP_HEIGHT = 0.030
 NISTBOARD_CFG = RigidObjectCfg(
     prim_path="{ENV_REGEX_NS}/NistBoard",
     spawn=sim_utils.UsdFileCfg(
-        usd_path=f"{ASSET_DIR}/NIST/Taskboard/nistboard.usd",
+        usd_path=str(Path(__file__).parent / "assets/NIST/Taskboard/nistboard_real2sim.usda"),
         rigid_props=sim_utils.RigidBodyPropertiesCfg(kinematic_enabled=True),
         scale=(1.0, 1.0, 1.0),
         physics_material=ASSEMBLY_CONTACT_MATERIAL_CFG,
         make_uninstanceable=True,
     ),
-    init_state=RigidObjectCfg.InitialStateCfg(pos=(0.65 - x, 0.0 - y, 0.0206 - z), rot=(0.0, 1.0, 0.0, 0.0)),
+    init_state=RigidObjectCfg.InitialStateCfg(
+        pos=(0.65 - x, 0.0 - y, NIST_BOARD_TOP_HEIGHT - z), rot=(0.0, 1.0, 0.0, 0.0)
+    ),
 )
 
 ##
