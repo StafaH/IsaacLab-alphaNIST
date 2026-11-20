@@ -38,6 +38,7 @@ class AssemblyVariant:
     fixed_tip: Offset
     held_align: Offset
     insertion_keypoint: KeyPointCfg
+    grasp_keypoint: KeyPointCfg
     seating_face_height: float | None
     held_grasp_point: Offset
     held_grasp_middle: Offset
@@ -170,6 +171,8 @@ def _make_variant(
 ) -> AssemblyVariant:
     alignment = getattr(_HELD_ALIGN_OFFSETS, name)
     insertion = alignment if face_height is None else alignment.replace(pos=(*alignment.pos[:2], face_height))
+    grasp = getattr(_HELD_GRASP_POINTS, name)
+    grasp_has_equivalents = symmetry is not None and len(symmetry.axis_angles) > 1
     return AssemblyVariant(
         name=name,
         fixed_asset=fixed_asset,
@@ -181,7 +184,8 @@ def _make_variant(
             offsets=(insertion if symmetry is None else symmetry.replace(offset=insertion),)
         ),
         seating_face_height=face_height,
-        held_grasp_point=getattr(_HELD_GRASP_POINTS, name),
+        grasp_keypoint=KeyPointCfg(offsets=(symmetry.replace(offset=grasp) if grasp_has_equivalents else grasp,)),
+        held_grasp_point=grasp,
         held_grasp_middle=getattr(_HELD_GRASP_MIDDLES, name),
         held_grasp_diameter=getattr(_HELD_GRASP_DIAMETERS, name),
         profile=getattr(_PROFILES, name),

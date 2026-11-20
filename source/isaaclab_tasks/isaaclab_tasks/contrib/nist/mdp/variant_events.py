@@ -157,7 +157,7 @@ def reset_variant_held_asset_on_fixed_asset(
         pos, quat = math_utils.combine_frame_transforms(
             fixed_root_pos_w[env_ids], fixed_root_quat_w[env_ids], pos_offset, quat_offset
         )
-        pose = torch.cat(variants.subtract("held_align", pos, quat, env_ids), dim=1)
+        pose = torch.cat(variants.subtract_sampled_keypoint("held_align", pos, quat, env_ids), dim=1)
         vel = wp.to_torch(held_asset.data.default_root_state)[env_ids, 7:]
         held_asset.write_root_pose_to_sim(pose, env_ids=env_ids)
         held_asset.write_root_com_velocity_to_sim(vel, env_ids=env_ids)
@@ -271,7 +271,7 @@ def reset_variant_held_asset_in_gripper(
     )
 
     variants = assembly_variant_context(env, variant_context)
-    new_pos_w, new_quat_w = variants.subtract("held_grasp_point", grasp_pos_w, grasp_quat_w, env_ids)
+    new_pos_w, new_quat_w = variants.subtract_sampled_keypoint("held_grasp_point", grasp_pos_w, grasp_quat_w, env_ids)
 
     held_asset.write_root_link_pose_to_sim(torch.cat([new_pos_w, new_quat_w], dim=1), env_ids=env_ids)  # type: ignore
     held_asset.write_root_com_velocity_to_sim(
@@ -385,6 +385,14 @@ class reset_variant_end_effector_around_asset(ManagerTermBase):
         pos_b, quat_b = self.solver._compute_frame_pose()
         robot_root_pos_w = wp.to_torch(self.robot.data.root_link_pos_w)[env_ids]
         robot_root_quat_w = wp.to_torch(self.robot.data.root_link_quat_w)[env_ids]
+        if self.variants.use_symmetry and self.fixed_asset_offset == "held_grasp_middle" and not upright_gripper:
+            _, gripper_quat_w = math_utils.combine_frame_transforms(
+                robot_root_pos_w, robot_root_quat_w, pos_b[env_ids], quat_b[env_ids]
+            )
+            gripper_quat_w = math_utils.quat_mul(
+                gripper_quat_w, self.robot_ik_body_offset.quat_t(gripper_quat_w.device).expand_as(gripper_quat_w)
+            )
+            fixed_keypoint_pos_w, fixed_keypoint_quat_w = self.variants.closest_grasp_middle(gripper_quat_w, env_ids)
         grasp_reference_quat_w = fixed_keypoint_quat_w
         if upright_gripper:
             grasp_reference_quat_b = math_utils.quat_mul(math_utils.quat_inv(robot_root_quat_w), grasp_reference_quat_w)

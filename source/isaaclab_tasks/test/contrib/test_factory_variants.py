@@ -74,7 +74,7 @@ class _MeshAsset:
         self.mesh_variant_ids.torch[env_ids] = variant_ids
 
 
-def _variant_context() -> tuple[AssemblyVariantContext, _MeshAsset, _MeshAsset]:
+def _variant_context(use_symmetry: bool = False) -> tuple[AssemblyVariantContext, _MeshAsset, _MeshAsset]:
     ids = torch.arange(len(ASSEMBLY_VARIANTS), dtype=torch.int32)
     fixed, held = _MeshAsset(ids), _MeshAsset(ids)
     env = SimpleNamespace(
@@ -92,6 +92,7 @@ def _variant_context() -> tuple[AssemblyVariantContext, _MeshAsset, _MeshAsset]:
             "fixed_asset_cfg": SceneEntityCfg("fixed_asset"),
             "held_asset_cfg": SceneEntityCfg("held_asset"),
             "variant_names": ASSEMBLY_VARIANT_NAMES,
+            "use_symmetry": use_symmetry,
         },
     )
     return AssemblyVariantContext(cfg, env), fixed, held
@@ -105,7 +106,7 @@ def test_symmetric_insertion_uses_equivalent_keypoints_and_shared_success() -> N
     from isaaclab_tasks.contrib.nist.mdp.terminations import KeypointVariantProgress, success_termination
     from isaaclab_tasks.utils import resolve_task_config
 
-    context, fixed, held = _variant_context()
+    context, fixed, held = _variant_context(use_symmetry=True)
     count = len(ASSEMBLY_VARIANTS)
     fixed_pos = torch.tensor([[0.4, -0.2, 0.3]]).repeat(count, 1)
     fixed_pos[:, 0] += torch.arange(count) * 0.1
@@ -127,6 +128,10 @@ def test_symmetric_insertion_uses_equivalent_keypoints_and_shared_success() -> N
     task = "IsaacContrib-Factory-State-Heteroscedastic-Franka"
     default_env, _ = resolve_task_config(task, None, overrides=[])
     selected_env, _ = resolve_task_config(task, None, overrides=["presets=face_independent_nuts"])
+    assert selected_env.events.assembly_variants.params["use_symmetry"]
+    obs_cfg = selected_env.observations.policy.held_asset_in_fixed_asset_frame
+    assert obs_cfg.params["use_insertion_symmetry"]
+    observe = factory_observations.target_asset_pose_in_root_asset_frame(obs_cfg, env)
     cfg = selected_env.terminations.progress_context
     assert default_env.terminations.progress_context.func != cfg.func
     progress = KeypointVariantProgress(cfg, env)
@@ -200,6 +205,55 @@ def test_symmetric_insertion_uses_equivalent_keypoints_and_shared_success() -> N
     # Both axial grasp equivalents translate about the rod's geometry center.
     grasp_poses = keypoints.ROD_8MM.grasp_keypoint.offsets_group()
     torch.testing.assert_close(grasp_poses[:, 2].sort().values, torch.tensor([0.015, 0.035]))
+
+    # Equivalent poses should produce the same policy observation, including arbitrary yaw on round rods.
+    bnc_id, rod_id = [ASSEMBLY_VARIANT_NAMES.index(name) for name in ("bnc", "rod_insert_8mm")]
+    sample_ids = torch.tensor([bnc_id, rod_id], dtype=torch.long)
+    reference = None
+    for yaw in ((0.0, 0.0), (np.pi, 0.73)):
+        yaw = torch.tensor(yaw)
+        zeros = torch.zeros_like(yaw)
+        local_quat = math_utils.quat_from_euler_xyz(zeros, zeros, yaw)
+        root_pos, root_quat = math_utils.combine_frame_transforms(
+            assembled_pos[sample_ids],
+            assembled_quat[sample_ids],
+            -math_utils.quat_apply(local_quat, offsets[sample_ids]),
+            local_quat,
+        )
+        held_pos[sample_ids] = root_pos
+        held_quat[sample_ids] = root_quat
+        observation = observe(env, **obs_cfg.params)[sample_ids]
+        if reference is None:
+            reference = observation
+        else:
+            torch.testing.assert_close(observation, reference, atol=1e-6, rtol=0)
+
+    # The reset generator samples both BNC yaw choices at the same assembled tip.
+    sample_ids = torch.full((256,), bnc_id, dtype=torch.long)
+    target_pos = assembled_pos[bnc_id].expand(256, -1)
+    target_quat = assembled_quat[bnc_id].expand(256, -1)
+    torch.manual_seed(42)
+    reset_pos, reset_quat = context.subtract_sampled_keypoint("held_align", target_pos, target_quat, sample_ids)
+    tip, _ = context.combine("held_align", reset_pos, reset_quat, sample_ids)
+    torch.testing.assert_close(tip, target_pos, atol=1e-6, rtol=0)
+    angles = math_utils.quat_error_magnitude(reset_quat, target_quat)
+    assert torch.isclose(angles, torch.zeros_like(angles), atol=1e-6).any()
+    assert torch.isclose(angles, torch.full_like(angles, np.pi), atol=1e-6).any()
+
+    # In-hand reset samples the two rod grasp positions while keeping the selected grasp at the gripper.
+    sample_ids = torch.full_like(sample_ids, rod_id)
+    root_pos, root_quat = context.subtract_sampled_keypoint("held_grasp_point", target_pos, target_quat, sample_ids)
+    rod = ASSEMBLY_VARIANTS[rod_id]
+    candidates = rod.grasp_keypoint.offsets_group()
+    grasp_pos, _ = math_utils.combine_frame_transforms(
+        root_pos[:, None].expand(-1, 2, -1),
+        root_quat[:, None].expand(-1, 2, -1),
+        candidates[None, :, :3].expand(256, -1, -1),
+        candidates[None, :, 3:].expand(256, -1, -1),
+    )
+    nearest = (grasp_pos - target_pos[:, None]).norm(dim=-1)
+    torch.testing.assert_close(nearest.amin(dim=-1), torch.zeros(256), atol=1e-6, rtol=0)
+    assert nearest.argmin(dim=-1).unique().numel() == 2
 
 
 def test_factory_variant_uses_the_nist_composition_root() -> None:

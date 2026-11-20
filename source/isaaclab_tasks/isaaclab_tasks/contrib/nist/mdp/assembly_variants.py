@@ -16,7 +16,9 @@ import warp as wp
 import isaaclab.utils.math as math_utils
 from isaaclab.managers import EventTermCfg, ManagerTermBase, SceneEntityCfg
 
+from ..assembly_keypoints import KeyPointCfg, SymmetryOffsets
 from ..assembly_profile import AssemblyProfile
+from ..assembly_profile_cfg import DiscreteYawCfg
 from ..assembly_variants import ASSEMBLY_VARIANT_NAMES, ASSEMBLY_VARIANTS
 
 if TYPE_CHECKING:
@@ -40,6 +42,7 @@ class AssemblyVariantContext(ManagerTermBase):
         if names != ASSEMBLY_VARIANT_NAMES:
             raise ValueError("Scene and assembly variant order differ.")
 
+        self.use_symmetry = cfg.params.get("use_symmetry", False)
         self.variant_names = names
         self.fixed_asset: RigidObject = env.scene[cfg.params["fixed_asset_cfg"].name]
         self.held_asset: RigidObject = env.scene[cfg.params["held_asset_cfg"].name]
@@ -81,7 +84,23 @@ class AssemblyVariantContext(ManagerTermBase):
         self._grasp_diameters = torch.tensor(
             [variant.held_grasp_diameter for variant in ASSEMBLY_VARIANTS], device=env.device
         )
-        self._profiles = tuple(AssemblyProfile(variant.profile) for variant in ASSEMBLY_VARIANTS)
+        self._profiles = tuple(
+            AssemblyProfile(
+                variant.profile.replace(
+                    segments=[
+                        segment.replace(start_sampler=None)
+                        if isinstance(segment.start_sampler, DiscreteYawCfg)
+                        else segment
+                        for segment in variant.profile.segments
+                    ]
+                )
+                if self.use_symmetry
+                else variant.profile
+            )
+            for variant in ASSEMBLY_VARIANTS
+        )
+        if self.use_symmetry:
+            self._prepare_symmetry(env.device)
         self._next_variant_ids = torch.zeros(env.num_envs, dtype=torch.int32, device=env.device)
 
     @property
@@ -111,6 +130,7 @@ class AssemblyVariantContext(ManagerTermBase):
         fixed_asset_cfg: SceneEntityCfg,
         held_asset_cfg: SceneEntityCfg,
         variant_names: tuple[str, ...],
+        use_symmetry: bool = False,
     ) -> None:
         self.select(env_ids)
 
@@ -153,6 +173,122 @@ class AssemblyVariantContext(ManagerTermBase):
         if env_ids is not None:
             pos, quat = pos[env_ids], quat[env_ids]
         return self.combine(name, pos, quat, env_ids)
+
+    def _prepare_symmetry(self, device: str) -> None:
+        insertion, reset_insertions, grasps, grasp_middles = [], [], [], []
+        axes, axial, symmetric = [], [], []
+        for variant in ASSEMBLY_VARIANTS:
+            entry = variant.insertion_keypoint.offsets[0]
+            rotations = entry.axis_angles if isinstance(entry, SymmetryOffsets) else ()
+            axis = next((axis for axis, angles in rotations if not angles), None)
+            poses = variant.insertion_keypoint.offsets_group()
+            insertion.append(poses)
+            reset_poses = poses.clone()
+            # Keep the original assembly path when sampling the authored end.
+            if variant.seating_face_height is not None:
+                reset_poses[:, 2] += variant.held_align.pos[2] - variant.seating_face_height
+            reset_insertions.append(reset_poses)
+            grasps.append(variant.grasp_keypoint.offsets_group())
+            grasp = variant.grasp_keypoint.offsets[0]
+            middle = variant.held_grasp_middle
+            if isinstance(grasp, SymmetryOffsets):
+                middle = grasp.replace(offset=middle)
+            grasp_middles.append(KeyPointCfg(offsets=(middle,)).offsets_group())
+            axes.append(axis or (0.0, 0.0, 1.0))
+            axial.append(axis is not None)
+            symmetric.append(bool(rotations))
+
+        self.insertion_axes = torch.tensor(axes, device=device)
+        self.axial_insertion = torch.tensor(axial, device=device)
+        self.symmetric_insertion = torch.tensor(symmetric, device=device)
+        self._strip_insertion_twist = torch.tensor(
+            [variant.name.startswith("rod_insert_") for variant in ASSEMBLY_VARIANTS], device=device
+        )
+        self._keypoint_tables = {}
+        for name, groups in (
+            ("observation", insertion),
+            ("held_align", reset_insertions),
+            ("held_grasp_point", grasps),
+            ("held_grasp_middle", grasp_middles),
+        ):
+            width = max(len(group) for group in groups)
+            poses = torch.stack([torch.cat((group, group[:1].expand(width - len(group), -1))) for group in groups])
+            counts = torch.tensor([len(group) for group in groups], device=device)
+            self._keypoint_tables[name] = poses.to(device), counts
+
+    def closest_insertion(self) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        """Return the selected insertion pose and angular error in the assembled frame."""
+        ids = self._rows(None)
+        candidates = self._keypoint_tables["observation"][0][ids]
+        pos, quat = math_utils.subtract_frame_transforms(
+            *self.apply("assembled", self.fixed_asset),
+            self.held_asset.data.root_pos_w.torch,
+            self.held_asset.data.root_quat_w.torch,
+        )
+        pos, quat = math_utils.combine_frame_transforms(
+            pos[:, None].expand_as(candidates[..., :3]),
+            quat[:, None].expand_as(candidates[..., 3:]),
+            candidates[..., :3],
+            candidates[..., 3:],
+        )
+        axis = self.insertion_axes[ids, None].expand_as(pos)
+        rotated_axis = math_utils.quat_apply(quat, axis)
+        tilt = torch.atan2(torch.linalg.cross(rotated_axis, axis).norm(dim=-1), (rotated_axis * axis).sum(dim=-1))
+        full_angle = 2 * torch.atan2(quat[..., :3].norm(dim=-1), quat[..., 3].abs())
+        errors = torch.where(self.axial_insertion[ids, None], tilt, full_angle)
+        roll, pitch, _ = math_utils.euler_xyz_from_quat(quat[:, 0])
+        legacy = math_utils.wrap_to_pi(roll).abs() + math_utils.wrap_to_pi(pitch).abs()
+        errors = torch.where(self.symmetric_insertion[ids, None], errors, legacy[:, None])
+        best = errors.argmin(dim=1, keepdim=True)
+        return (
+            pos.gather(1, best[..., None].expand(-1, -1, 3)).squeeze(1),
+            quat.gather(1, best[..., None].expand(-1, -1, 4)).squeeze(1),
+            errors.gather(1, best).squeeze(1),
+        )
+
+    def observe_insertion(self) -> torch.Tensor:
+        """Observe the selected insertion frame relative to the fixed tip."""
+        pos, quat, _ = self.closest_insertion()
+        ids = self._rows(None)
+        axis = self.insertion_axes[ids]
+        twist = torch.cat((axis * (quat[:, :3] * axis).sum(dim=-1, keepdim=True), quat[:, 3:]), dim=-1)
+        swing = math_utils.quat_mul(quat, math_utils.quat_conjugate(F.normalize(twist, dim=-1)))
+        # Thread and tooth phase can still affect dynamics. Remove free twist only for round rods.
+        quat = torch.where(self._strip_insertion_twist[ids, None], swing, quat)
+        assembled_pos, assembled_quat = math_utils.subtract_frame_transforms(
+            *self.apply("fixed_tip", self.fixed_asset), *self.apply("assembled", self.fixed_asset)
+        )
+        pos, quat = math_utils.combine_frame_transforms(assembled_pos, assembled_quat, pos, quat)
+        return torch.cat((pos, math_utils.quat_unique(quat)), dim=-1)
+
+    def closest_grasp_middle(
+        self, reference_quat: torch.Tensor, env_ids: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """Choose the grasp frame requiring the least rotation from the current gripper."""
+        candidates = self._keypoint_tables["held_grasp_middle"][0][self._rows(env_ids)]
+        pos, quat = self.held_asset.data.root_pos_w.torch[env_ids], self.held_asset.data.root_quat_w.torch[env_ids]
+        pos, quat = math_utils.combine_frame_transforms(
+            pos[:, None].expand_as(candidates[..., :3]),
+            quat[:, None].expand_as(candidates[..., 3:]),
+            candidates[..., :3],
+            candidates[..., 3:],
+        )
+        rows = torch.arange(len(env_ids), device=pos.device)
+        best = (quat * reference_quat[:, None]).sum(dim=-1).abs().argmax(dim=1)
+        return pos[rows, best], quat[rows, best]
+
+    def subtract_sampled_keypoint(
+        self, name: str, pos: torch.Tensor, quat: torch.Tensor, env_ids: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """Solve a root pose using one valid equivalent keypoint per reset environment."""
+        if not self.use_symmetry:
+            return self.subtract(name, pos, quat, env_ids)
+        ids = self._rows(env_ids)
+        poses, counts = self._keypoint_tables[name]
+        choices = (torch.rand(len(env_ids), device=pos.device) * counts[ids]).long()
+        selected = poses[ids, choices]
+        inverse = math_utils.quat_inv(selected[:, 3:])
+        return math_utils.combine_frame_transforms(pos, quat, -math_utils.quat_apply(inverse, selected[:, :3]), inverse)
 
     def pose_range(self, name: str, env_ids: torch.Tensor) -> torch.Tensor:
         """Return per-environment pose ranges in xyz/rpy order."""
