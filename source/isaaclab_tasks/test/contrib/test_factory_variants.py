@@ -190,6 +190,22 @@ def test_symmetric_insertion_uses_equivalent_keypoints_and_shared_success() -> N
         progress(env, **cfg.params)
         assert progress.is_success[ids[-len(expected) :]].tolist() == expected
 
+    # Every equivalent reset keypoint must place the authored endpoint on the same seating plane.
+    env_ids = torch.arange(count)
+    profile_pos, profile_quat = context.sample_profile((0.0, 0.0), env_ids)
+    target_pos, target_quat = math_utils.combine_frame_transforms(fixed_pos, fixed_quat, profile_pos, profile_quat)
+    reset_keypoints = context._keypoint_tables["held_align"][0]
+    for choice in range(reset_keypoints.shape[1]):
+        keypoint = reset_keypoints[:, choice]
+        inverse_quat = math_utils.quat_inv(keypoint[:, 3:])
+        inverse_pos = -math_utils.quat_apply(inverse_quat, keypoint[:, :3])
+        root_pos, root_quat = math_utils.combine_frame_transforms(target_pos, target_quat, inverse_pos, inverse_quat)
+        held_pos.copy_(root_pos)
+        held_quat.copy_(root_quat)
+        progress(env, **cfg.params)
+        failed = (~progress.is_success).nonzero().flatten().tolist()
+        assert not failed, [ASSEMBLY_VARIANT_NAMES[index] for index in failed]
+
     gear_id = ASSEMBLY_VARIANT_NAMES.index("gear_mesh_small")
     gear_offset = torch.tensor(ASSEMBLY_VARIANTS[gear_id].held_align.pos).view(1, 3)
     for roll, expected in ((0.0, True), (np.pi, False)):

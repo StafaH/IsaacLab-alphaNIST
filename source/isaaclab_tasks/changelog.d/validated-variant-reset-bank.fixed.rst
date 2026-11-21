@@ -4,3 +4,4 @@
 * Kept resting-pose samples in their source physical domain and verified that pickup starts remain stationary.
 * Limited grasp-validation commands to selected candidates; inactive worlds keep open jaws.
 * Removed the duplicated BNC bayonet turn so its reset path remains continuous at the segment boundary.
+* Built reset alignment equivalents with the shared symmetry transform so flipped nuts retain their seating plane.
