@@ -38,7 +38,6 @@ class AssemblyVariant:
     fixed_tip: Offset
     held_align: Offset
     insertion_keypoint: KeyPointCfg
-    grasp_keypoint: KeyPointCfg
     seating_face_height: float | None
     held_grasp_point: Offset
     held_grasp_middle: Offset
@@ -170,13 +169,23 @@ def _make_variant(
     fixed_asset: RigidObjectCfg,
     held_asset: RigidObjectCfg,
     board_offset: Offset,
-    symmetry: SymmetryOffsets | None = None,
+    symmetry: KeyPointCfg | SymmetryOffsets | None = None,
     face_height: float | None = None,
 ) -> AssemblyVariant:
     alignment = getattr(_HELD_ALIGN_OFFSETS, name)
     insertion = alignment if face_height is None else alignment.replace(pos=(*alignment.pos[:2], face_height))
     grasp = getattr(_HELD_GRASP_POINTS, name)
-    grasp_has_equivalents = symmetry is not None and len(symmetry.axis_angles) > 1
+    profile = getattr(_PROFILES, name)
+    if name.startswith("gear_mesh_"):
+        # Single-asset variants sample tooth-period equivalents from the shared keypoints.
+        # Legacy multi-gear presets retain their independent yaw sampling.
+        profile = profile.replace(
+            segments=[segment.replace(fraction=(0.0, 1.0), start_sampler=None) for segment in profile.segments]
+        )
+    if isinstance(symmetry, KeyPointCfg):
+        keypoint = symmetry
+    else:
+        keypoint = KeyPointCfg(offsets=(insertion if symmetry is None else symmetry.replace(offset=insertion),))
     return AssemblyVariant(
         name=name,
         fixed_asset=fixed_asset,
@@ -184,15 +193,12 @@ def _make_variant(
         board_offset=board_offset,
         fixed_tip=getattr(_FIXED_TIPS, name),
         held_align=alignment,
-        insertion_keypoint=KeyPointCfg(
-            offsets=(insertion if symmetry is None else symmetry.replace(offset=insertion),)
-        ),
+        insertion_keypoint=keypoint,
         seating_face_height=face_height,
-        grasp_keypoint=KeyPointCfg(offsets=(symmetry.replace(offset=grasp) if grasp_has_equivalents else grasp,)),
         held_grasp_point=grasp,
         held_grasp_middle=getattr(_HELD_GRASP_MIDDLES, name),
         held_grasp_diameter=getattr(_HELD_GRASP_DIAMETERS, name),
-        profile=getattr(_PROFILES, name),
+        profile=profile,
         grasped_pose_range=getattr(GRASPED_POSE_RANGE, name),
         grasped_pose_range_centered=getattr(GRASPED_POSE_RANGE_CENTERED, name),
     )

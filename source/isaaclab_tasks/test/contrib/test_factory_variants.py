@@ -39,6 +39,7 @@ from isaaclab_tasks.contrib.nist.config.agents.models import (
 )
 from isaaclab_tasks.contrib.nist.config.agents.rsl_rl_ppo_cfg import FactoryVariantPPORunnerCfg
 from isaaclab_tasks.contrib.nist.factory_env_cfg import FactoryBaseEnvCfg as StaticFactoryEnvCfg
+from isaaclab_tasks.contrib.nist.factory_presets import FactoryAssemblyProfileCfg
 from isaaclab_tasks.contrib.nist.factory_variant_env_cfg import (
     FactoryVariantEnvCfg,
     FactoryVariantObservationsCfg,
@@ -142,7 +143,10 @@ def test_symmetric_insertion_uses_equivalent_keypoints_and_shared_success() -> N
     lower = torch.tensor([0.004810, 0.009338, 0.012987, 0.012656])
     upper = torch.tensor([0.008017, 0.015842, 0.023012, 0.025656])
     plane = torch.tensor([0.013190, 0.018038, 0.021787, 0.024656])
+    bolt_xy = torch.tensor([[0.0000005, 0.000046], [-0.0000165, 0.000082], [-0.000017, 0.0001135], [0.0, 0.0]])
+    nut_xy = torch.tensor([[0.0, 0.0000455], [-0.0000155, 0.0000825], [-0.000014, 0.0001165], [0.0, 0.0]])
     for flipped in (False, True):
+        phases = torch.deg2rad(torch.tensor([93.9, 251.5, 82.9, 57.3] if flipped else [-5.2, -19.0, -7.5, -3.0]))
         for gap, lateral, tilt, expected in (
             (0.0, 0.0, 0.0, True),
             (0.00099, 0.00049, 0.024, True),
@@ -156,11 +160,12 @@ def test_symmetric_insertion_uses_equivalent_keypoints_and_shared_success() -> N
             local_pos = torch.zeros(count, 3)
             local_quat = torch.tensor([[0.0, 0.0, 0.0, 1.0]]).repeat(count, 1)
             local_quat[:4] = math_utils.quat_from_euler_xyz(
-                torch.full((4,), (np.pi if flipped else 0.0) + tilt), torch.zeros(4), torch.full((4,), 0.73)
+                torch.full((4,), (np.pi if flipped else 0.0) + tilt), torch.zeros(4), phases
             )
-            axis = math_utils.quat_apply(local_quat[:4], torch.tensor([[0.0, 0.0, 1.0]]).repeat(4, 1))
             face = torch.stack((torch.full((4,), lateral), torch.zeros(4), plane + gap), -1)
-            local_pos[:4] = face - (upper if flipped else lower)[:, None] * axis
+            face[:, :2] += bolt_xy
+            offset = torch.cat((nut_xy, (upper if flipped else lower)[:, None]), dim=-1)
+            local_pos[:4] = face - math_utils.quat_apply(local_quat[:4], offset)
             position, rotation = math_utils.combine_frame_transforms(fixed_pos, fixed_quat, local_pos, local_quat)
             held_pos.copy_(position)
             held_quat.copy_(rotation)
@@ -170,6 +175,13 @@ def test_symmetric_insertion_uses_equivalent_keypoints_and_shared_success() -> N
             torch.testing.assert_close(env.extras["successes"], progress.is_success)
             torch.testing.assert_close(progress.z_distance[:4], torch.full((4,), gap), atol=1e-7, rtol=0.0)
             torch.testing.assert_close(progress.xy_distance[:4], torch.full((4,), lateral), atol=1e-7, rtol=0.0)
+        # Correct axial seating does not make an arbitrary thread phase equivalent.
+        wrong_phase = math_utils.quat_from_euler_xyz(
+            torch.full((4,), np.pi if flipped else 0.0), torch.zeros(4), phases + 0.1
+        )
+        held_quat[:4] = math_utils.quat_mul(fixed_quat[:4], wrong_phase)
+        progress(env, **cfg.params)
+        assert not progress.is_success[:4].any()
 
     # The square peg allows quarter turns. The rectangular peg and BNC allow half turns.
     assembled_pos, assembled_quat = context.apply("assembled", fixed)
@@ -190,22 +202,60 @@ def test_symmetric_insertion_uses_equivalent_keypoints_and_shared_success() -> N
         progress(env, **cfg.params)
         assert progress.is_success[ids[-len(expected) :]].tolist() == expected
 
-    gear_id = ASSEMBLY_VARIANT_NAMES.index("gear_mesh_small")
-    gear_offset = torch.tensor(ASSEMBLY_VARIANTS[gear_id].held_align.pos).view(1, 3)
-    for roll, expected in ((0.0, True), (np.pi, False)):
-        local_quat = math_utils.quat_from_euler_xyz(torch.tensor([roll]), torch.zeros(1), torch.tensor([0.73]))
-        local_pos = -math_utils.quat_apply(local_quat, gear_offset)
-        position, rotation = math_utils.combine_frame_transforms(
-            assembled_pos[gear_id : gear_id + 1], assembled_quat[gear_id : gear_id + 1], local_pos, local_quat
-        )
-        held_pos[gear_id : gear_id + 1] = position
-        held_quat[gear_id : gear_id + 1] = rotation
+    # Every equivalent reset keypoint must place the authored endpoint on the same seating plane.
+    env_ids = torch.arange(count)
+    profile_pos, profile_quat = context.sample_profile((0.0, 0.0), env_ids)
+    target_pos, target_quat = math_utils.combine_frame_transforms(fixed_pos, fixed_quat, profile_pos, profile_quat)
+    reset_keypoints = context._keypoint_tables["held_align"][0]
+    assert context._keypoint_tables["held_align"][1][:4].tolist() == [2, 2, 2, 2]
+    reference_observation = None
+    for choice in range(reset_keypoints.shape[1]):
+        keypoint = reset_keypoints[:, choice]
+        inverse_quat = math_utils.quat_inv(keypoint[:, 3:])
+        inverse_pos = -math_utils.quat_apply(inverse_quat, keypoint[:, :3])
+        root_pos, root_quat = math_utils.combine_frame_transforms(target_pos, target_quat, inverse_pos, inverse_quat)
+        held_pos.copy_(root_pos)
+        held_quat.copy_(root_quat)
         progress(env, **cfg.params)
-        assert progress.is_success[gear_id].item() is expected
+        failed = (~progress.is_success).nonzero().flatten().tolist()
+        assert not failed, [ASSEMBLY_VARIANT_NAMES[index] for index in failed]
+        torch.testing.assert_close(progress.xy_distance, torch.zeros(count), atol=1e-6, rtol=0)
+        torch.testing.assert_close(progress.z_distance, torch.zeros(count), atol=1e-6, rtol=0)
+        observation = observe(env, **obs_cfg.params)
+        if reference_observation is None:
+            reference_observation = observation.clone()
+        else:
+            torch.testing.assert_close(observation, reference_observation, atol=1e-6, rtol=0)
+
+    # Keyed connectors have no axial yaw equivalence; a correct tip position alone is insufficient.
+    keyed_ids = [ASSEMBLY_VARIANT_NAMES.index(name) for name in ("usba", "waterproof", "dsub", "rj45")]
+    for yaw, expected in ((0.0, True), (np.pi / 2, False), (np.pi, False)):
+        local_quat = math_utils.quat_from_euler_xyz(torch.zeros(count), torch.zeros(count), torch.full((count,), yaw))
+        local_pos = -math_utils.quat_apply(local_quat, offsets)
+        position, rotation = math_utils.combine_frame_transforms(assembled_pos, assembled_quat, local_pos, local_quat)
+        held_pos.copy_(position)
+        held_quat.copy_(rotation)
+        progress(env, **cfg.params)
+        torch.testing.assert_close(progress.is_success[keyed_ids], torch.full((len(keyed_ids),), expected))
+
+    # Tooth-period rotations are equivalent; a half-tooth phase or an axial flip is not.
+    for gear_id, teeth in zip(range(4, 7), (20, 40, 60), strict=True):
+        gear_offset = torch.tensor(ASSEMBLY_VARIANTS[gear_id].held_align.pos).view(1, 3)
+        for roll, yaw, expected in ((0.0, 2 * np.pi / teeth, True), (0.0, np.pi / teeth, False), (np.pi, 0.0, False)):
+            local_quat = math_utils.quat_from_euler_xyz(torch.tensor([roll]), torch.zeros(1), torch.tensor([yaw]))
+            local_pos = -math_utils.quat_apply(local_quat, gear_offset)
+            position, rotation = math_utils.combine_frame_transforms(
+                assembled_pos[gear_id : gear_id + 1], assembled_quat[gear_id : gear_id + 1], local_pos, local_quat
+            )
+            held_pos[gear_id : gear_id + 1] = position
+            held_quat[gear_id : gear_id + 1] = rotation
+            progress(env, **cfg.params)
+            assert progress.is_success[gear_id].item() is expected
+        assert context._keypoint_tables["held_align"][1][gear_id] == teeth
 
     # Both axial grasp equivalents translate about the rod's geometry center.
-    rod = ASSEMBLY_VARIANTS[ASSEMBLY_VARIANT_NAMES.index("rod_insert_8mm")]
-    grasp_poses = rod.grasp_keypoint.offsets_group()
+    rod_id = ASSEMBLY_VARIANT_NAMES.index("rod_insert_8mm")
+    grasp_poses = context._keypoint_tables["held_grasp_point"][0][rod_id, :2]
     torch.testing.assert_close(grasp_poses[:, 2].sort().values, torch.tensor([0.015, 0.035]))
 
     # Equivalent poses should produce the same policy observation, including arbitrary yaw on round rods.
@@ -245,8 +295,7 @@ def test_symmetric_insertion_uses_equivalent_keypoints_and_shared_success() -> N
     # In-hand reset samples the two rod grasp positions while keeping the selected grasp at the gripper.
     sample_ids = torch.full_like(sample_ids, rod_id)
     root_pos, root_quat = context.subtract_sampled_keypoint("held_grasp_point", target_pos, target_quat, sample_ids)
-    rod = ASSEMBLY_VARIANTS[rod_id]
-    candidates = rod.grasp_keypoint.offsets_group()
+    candidates = context._keypoint_tables["held_grasp_point"][0][rod_id, :2]
     grasp_pos, _ = math_utils.combine_frame_transforms(
         root_pos[:, None].expand(-1, 2, -1),
         root_quat[:, None].expand(-1, 2, -1),
@@ -274,6 +323,7 @@ def test_factory_variant_uses_the_nist_composition_root() -> None:
 def test_scene_uses_one_ordered_pair_bank() -> None:
     """Build only the fixed and held assets from the same 20-entry catalog."""
     scene = FactoryVariantSceneCfg()
+    assert not {"small_gear", "medium_gear", "large_gear"}.intersection(vars(scene))
     assert len(ASSEMBLY_VARIANTS) == 20
     assert len(set(ASSEMBLY_VARIANT_NAMES)) == len(ASSEMBLY_VARIANTS)
     assert set(ASSEMBLY_VARIANT_NAMES).issuperset({"gear_mesh_small", "gear_mesh_medium", "gear_mesh_large"})
@@ -294,6 +344,7 @@ def test_variant_configuration_has_one_owner() -> None:
     sampling = contrib_root / "nist" / "utils" / "sampling"
     assert not (sampling / "impl").exists()
     assert not (sampling / "state_layout.py").exists()
+    assert "grasp_keypoint" not in ASSEMBLY_VARIANTS[0].__dataclass_fields__
     source_root = contrib_root.parents[2]
     assert not (source_root / "isaaclab_newton" / "isaaclab_newton" / "physics" / "mjwarp_manager.py").exists()
 
@@ -311,12 +362,19 @@ def test_static_and_variant_event_compositions_remain_distinct() -> None:
     assert not hasattr(variant.events, "held_asset_inertia")
     event_order = list(variant.events.to_dict())
     assert event_order.index("assembly_variants") < event_order.index("reset_strategies")
-    for name in ("held_asset_material", "fixed_asset_material"):
-        assert event_order.index("reset_strategies") < event_order.index(name)
-    assert variant.events.held_asset_material.mode == "reset"
-    assert variant.events.fixed_asset_material.mode == "reset"
+    assert event_order.index("reset_strategies") < event_order.index("variant_properties")
+    assert variant.events.variant_properties.mode == "reset"
     assert static.sim.render_interval == 1
     assert variant.sim.render_interval == variant.decimation
+
+    # Preserve legacy multi-gear yaw sampling; the single-asset catalog owns its finite profile.
+    with reset_state.temporary_seed(42):
+        legacy = AssemblyProfile(FactoryAssemblyProfileCfg().gear_mesh_medium)
+        _, legacy_quat = legacy.sample((0.1, 0.1), 32, "cpu")
+        variant_id = ASSEMBLY_VARIANT_NAMES.index("gear_mesh_medium")
+        _, variant_quat = AssemblyProfile(ASSEMBLY_VARIANTS[variant_id].profile).sample((0.0, 0.0), 32, "cpu")
+    assert legacy_quat[:, 2].std() > 0.2
+    torch.testing.assert_close(variant_quat, math_utils.default_orientation(32, "cpu"))
 
 
 def test_clone_strategy_only_emits_matching_pair_indices() -> None:
@@ -365,6 +423,15 @@ def test_context_gathers_all_variant_geometry_from_mesh_ids() -> None:
     pegs = torch.tensor([variant.name.startswith("peg_insert_") for variant in ASSEMBLY_VARIANTS])
     torch.testing.assert_close(profile_quat[~pegs], torch.cat([sample[1] for sample in expected_profile])[~pegs])
     torch.testing.assert_close(profile_quat[pegs], identity[pegs])
+    # The BNC entry quaternion already includes the bayonet quarter-turn; segment joins must be continuous.
+    bnc = AssemblyProfile(ASSEMBLY_VARIANTS[ASSEMBLY_VARIANT_NAMES.index("bnc")].profile)
+    _, assembled = bnc.sample((0.0, 0.0), 1, "cpu")
+    position, rotation = bnc.sample((0.4, 0.4), 1, "cpu")
+    next_position, next_rotation = bnc.sample((0.400001, 0.400001), 1, "cpu")
+    torch.testing.assert_close(position, next_position, atol=1e-6, rtol=0)
+    assert math_utils.quat_error_magnitude(rotation, next_rotation).item() < 1e-4
+    quarter_turn = math_utils.quat_error_magnitude(assembled, rotation)
+    torch.testing.assert_close(quarter_turn, torch.tensor([np.pi / 2]), atol=2e-5, rtol=0)
     torch.testing.assert_close(context.one_hot(), torch.eye(len(ASSEMBLY_VARIANTS)))
 
     prepared = env_ids.flip(0)
@@ -815,6 +882,7 @@ def test_reset_state_restores_mesh_before_pose() -> None:
 
 def test_settled_pose_bank_steps_only_during_bootstrap(monkeypatch) -> None:
     """Replace live-reset stepping with a temporary per-variant pose bank."""
+    monkeypatch.setattr(factory_events, "apply_variant_asset_properties", lambda *args, **kwargs: None)
     poses = torch.zeros((4, 7))
     poses[:, 6] = 1.0
     velocities = torch.ones((4, 6))
