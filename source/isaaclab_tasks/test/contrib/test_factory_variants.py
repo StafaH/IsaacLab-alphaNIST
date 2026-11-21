@@ -27,6 +27,7 @@ import isaaclab_tasks  # noqa: F401
 import isaaclab_tasks.contrib.nist.mdp.observations as factory_observations
 import isaaclab_tasks.contrib.nist.mdp.variant_events as factory_events
 import isaaclab_tasks.contrib.nist.utils.collision_analyzer as factory_collision_analyzer
+import isaaclab_tasks.contrib.nist.utils.mesh_ops as factory_mesh_ops
 import isaaclab_tasks.contrib.nist.utils.rigid_object_hasher as factory_rigid_object_hasher
 from isaaclab_tasks.contrib.nist.assembly_profile import AssemblyProfile
 from isaaclab_tasks.contrib.nist.assembly_variants import ASSEMBLY_VARIANT_NAMES, ASSEMBLY_VARIANTS
@@ -1364,3 +1365,18 @@ def test_grasp_validation_closes_only_selected_grippers() -> None:
     validator.solver_reset_required[0] = True
     assert validator(env, torch.tensor([1]), **params).all()
     assert not validator(env, torch.tensor([0]), **params).any()
+
+
+@pytest.mark.kitless
+def test_reset_collision_mesh_preserves_mixed_polygon_faces() -> None:
+    from pxr import Usd, UsdGeom
+
+    stage = Usd.Stage.CreateInMemory()
+    mesh = UsdGeom.Mesh.Define(stage, "/socket")
+    points = np.array([(0, 0, 0), (1, 0, 0), (0, 1, 0), (2, 0, 0), (3, 0, 0), (3, 1, 0), (2, 1, 0)])
+    mesh.CreatePointsAttr(points.tolist())
+    mesh.CreateFaceVertexCountsAttr([3, 4])
+    mesh.CreateFaceVertexIndicesAttr(list(range(7)))
+    converted = factory_mesh_ops.prim_to_warp_mesh(mesh.GetPrim(), device="cpu")
+    np.testing.assert_array_equal(converted.indices.numpy(), [0, 1, 2, 3, 4, 5, 3, 5, 6])
+    np.testing.assert_array_equal(converted.points.numpy(), points)
