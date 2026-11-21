@@ -108,10 +108,13 @@ Results:
 
 ## Help from Claude
 
-Patrick's Claude Code setup on this PC knows the pipeline:
+Patrick's Claude Code session on the policy PC already has the full context: it built this tooling, ran the
+clearance checks, and knows the robot's current state. Logged in as Patrick on the policy PC, run:
 
-1. Run `claude` in `~/policy_pc/sysid`.
-2. Ask it, for example, "preflight says X, what do I do?"
+```bash
+cd ~ && claude --resume e2184bad-63dc-4207-8add-eaa17cb583e4
+```
 
-It runs only read-only checks and `./thor_restart.sh`. It never starts motion or uses Desk; those stay
-with the person at the robot.
+Or run `claude` in `~/policy_pc/sysid` for a fresh session that reads the same notes. Ask it anything, for
+example "preflight says X, what do I do?" It will run read-only checks and `./thor_restart.sh` for you,
+but it never starts motion or uses Desk; those stay with the person at the robot.
