@@ -25,6 +25,7 @@ class SharedDecoderPpoAlgorithmCfg(FactoryPpoAlgorithmCfg):
     alignment_decay: bool = False
     state_rollout_prob_floor: float | None = None
     normalize_advantage_per_mini_batch: bool = False
+    debug_numerics_dir: str | None = None
 
 
 @configclass

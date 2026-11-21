@@ -150,8 +150,14 @@ def test_timeout_bootstrap_uses_old_branch_and_terminal_state_when_available(ter
     torch.testing.assert_close(algorithm.storage.values[:, 0, 0], torch.tensor([7.0, 102.0]))
 
 
-def test_alignment_uses_rollout_targets_and_updates_only_visual_encoder():
-    algorithm, obs = _algorithm(state_rollout_prob=0.0, value_loss_coef=0.0, entropy_coef=0.0, alignment_coef=0.1)
+def test_alignment_uses_rollout_targets_and_updates_only_visual_encoder(tmp_path):
+    algorithm, obs = _algorithm(
+        state_rollout_prob=0.0,
+        value_loss_coef=0.0,
+        entropy_coef=0.0,
+        alignment_coef=0.1,
+        debug_numerics_dir=str(tmp_path),
+    )
     _collect(algorithm, obs)
     algorithm.storage.advantages = torch.zeros_like(algorithm.storage.advantages)
     targets = algorithm.storage.observations[STATE_LATENT_TARGET].clone()
@@ -206,6 +212,40 @@ def test_single_sample_branch_advantage_normalization_stays_finite():
     metrics = algorithm.update()
     assert all(torch.isfinite(torch.tensor(value)) for value in metrics.values())
     assert metrics["state_rollout_fraction"] == 1.0
+
+
+@pytest.mark.parametrize("source", ["rollout", "terminal", "gradient"])
+def test_numerical_diagnostics_locate_first_invalid_boundary(source, tmp_path, caplog):
+    algorithm, obs = _algorithm(debug_numerics_dir=str(tmp_path))
+    if source == "rollout":
+        obs["policy"][2, 0] = float("nan")
+        with pytest.raises(FloatingPointError, match="rollout_observations"):
+            algorithm.act(obs)
+    elif source == "terminal":
+        with torch.inference_mode():
+            algorithm.act(obs)
+            terminal = obs.clone()
+            terminal["policy"][2, 0] = float("nan")
+            dones = torch.tensor([False, False, True, False, False, False])
+            extras = {"final_obs": terminal.to_dict(), "time_outs": torch.zeros(6).bool()}
+            with pytest.raises(FloatingPointError, match="forward_input.critic"):
+                algorithm.process_env_step(obs, torch.ones(6), dones, extras)
+    else:
+        _collect(algorithm, obs)
+        next(algorithm.actor.parameters()).register_hook(lambda gradient: torch.full_like(gradient, float("nan")))
+        with pytest.raises(FloatingPointError, match="gradients_before_reduce"):
+            algorithm.update()
+    saved = torch.load(next(tmp_path.glob("first-nonfinite-rank*.pt")), weights_only=False)
+    assert "ALPHANIST_FIRST_NONFINITE" in caplog.text
+    assert saved["report"]["iteration"] == 0
+    assert saved["report"]["invalid"]
+    if source == "terminal":
+        assert saved["report"]["phase"] == "timeout_bootstrap"
+        assert saved["samples"]["policy"].isfinite().all()
+        assert not saved["samples"]["terminal.policy"].isfinite().all()
+        assert not saved["samples"]["time_outs"].any()
+    elif source == "rollout":
+        assert saved["report"]["sample_rows"] == [2]
 
 
 @pytest.mark.parametrize("std_output", [-20.0, 20.0])
