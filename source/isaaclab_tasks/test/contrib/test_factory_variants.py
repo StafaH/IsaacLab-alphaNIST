@@ -1290,3 +1290,62 @@ def test_reset_bounds_reject_nonfinite_positions():
     bounds = {"x": (0.0, 1.0), "y": (-1.0, 1.0), "z": (0.0, 1.0)}
     torch.testing.assert_close(out_of_bound(env, asset_cfg, bounds), torch.tensor([False, True, True, True]))
     torch.testing.assert_close(in_bound(env, torch.tensor([2, 0]), asset_cfg, bounds), torch.tensor([False, True]))
+
+
+@pytest.mark.kitless
+def test_grasp_validation_closes_only_selected_grippers() -> None:
+    class Action:
+        def __init__(self, dim):
+            self.action_dim = dim
+            self.commands = []
+
+        def reset(self):
+            pass
+
+        def process_actions(self, commands):
+            self.commands.append(commands.clone())
+
+        def apply_actions(self):
+            pass
+
+    actions = {"arm_action": Action(2), "gripper_action": Action(1)}
+    joints = torch.zeros(2, 3)
+    pose = torch.tensor([[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]]).repeat(2, 1)
+    robot = SimpleNamespace(
+        data=SimpleNamespace(
+            joint_pos=SimpleNamespace(torch=joints),
+            joint_vel=SimpleNamespace(torch=torch.zeros_like(joints)),
+            joint_pos_limits=SimpleNamespace(torch=torch.tensor([-1.0, 1.0]).expand(2, 3, 2)),
+        ),
+        write_joint_state_to_sim=lambda *args, **kwargs: None,
+        write_joint_velocity_to_sim=lambda *args, **kwargs: None,
+    )
+    held = SimpleNamespace(
+        data=SimpleNamespace(
+            root_link_pose_w=SimpleNamespace(torch=pose), root_com_vel_w=SimpleNamespace(torch=torch.zeros(2, 6))
+        ),
+        write_root_link_pose_to_sim=lambda *args, **kwargs: None,
+        write_root_com_velocity_to_sim=lambda *args, **kwargs: None,
+    )
+    env = SimpleNamespace(
+        num_envs=2,
+        device="cpu",
+        step_dt=0.04,
+        action_manager=SimpleNamespace(get_term=actions.__getitem__),
+        sim=SimpleNamespace(
+            physics_manager=SimpleNamespace(handles_decimation=lambda: True), step=lambda **kwargs: None
+        ),
+        scene=SimpleNamespace(write_data_to_sim=lambda: None, update=lambda dt: None),
+    )
+    validator = object.__new__(factory_events.validate_variant_reset)
+    validator.robot, validator.held = robot, held
+    validator.arm_joint_ids = [0, 1]
+    validator.backend = SimpleNamespace(handles_actions=False)
+    validator.joint_zeros = torch.zeros_like(joints)
+    validator.held_zeros = torch.zeros(2, 6)
+    validator.action_terms = None
+    params = VARIANT_ACCUMULATOR_RESET.params["reset_validation"].params | {"num_steps": 1, "mode": "prepare_grasp"}
+    for selected in (0, 1):
+        assert validator(env, torch.tensor([selected]), **params).all()
+    torch.testing.assert_close(actions["gripper_action"].commands[0], torch.tensor([[-1.0], [1.0]]))
+    torch.testing.assert_close(actions["gripper_action"].commands[1], torch.tensor([[1.0], [-1.0]]))

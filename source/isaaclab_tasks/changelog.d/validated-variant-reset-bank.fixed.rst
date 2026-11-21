@@ -2,3 +2,4 @@
   verify restored grasps, and open pickup candidates for wider resting faces.
 * Collected camera pickup poses on their fixed board support instead of restoring the board over table-level poses.
 * Kept resting-pose samples in their source physical domain and verified that pickup starts remain stationary.
+* Limited grasp-validation commands to selected candidates; inactive worlds keep open jaws.
