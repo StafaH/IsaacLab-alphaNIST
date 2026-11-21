@@ -60,7 +60,8 @@ def out_of_bound(
     ranges = torch.tensor(range_list, device=env.device)
 
     object_pos_local = wp.to_torch(object.data.root_pos_w) - env.scene.env_origins
-    return ((object_pos_local < ranges[:, 0]) | (object_pos_local > ranges[:, 1])).any(dim=1)
+    invalid = ~torch.isfinite(object_pos_local).all(dim=1)
+    return invalid | ((object_pos_local < ranges[:, 0]) | (object_pos_local > ranges[:, 1])).any(dim=1)
 
 
 def in_bound(

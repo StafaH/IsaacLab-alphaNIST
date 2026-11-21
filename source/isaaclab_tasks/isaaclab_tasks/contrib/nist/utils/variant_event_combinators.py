@@ -204,12 +204,17 @@ class variant_reset_accumulator(ManagerTermBase):
             variant_ids = self._variant_ids[valid_env_ids].long()
             cells = tags * self._num_variants + variant_ids
 
-            count = min(valid_env_ids.numel(), capacity - state_size)
-            selected_env_ids = valid_env_ids[:count]
+            # Geometry acceptance alone does not validate velocities or joint state. Never
+            # persist a failed solve in the bank, where it would poison every later replay.
+            states = reset_state.get_reset_state(env, valid_env_ids, self.reset_assets, is_relative=True)
+            finite = torch.isfinite(states).all(dim=-1)
+            states, cells = states[finite], cells[finite]
+            count = min(states.shape[0], capacity - state_size)
+            if count == 0:
+                continue
             selected_cells = cells[:count]
-            states = reset_state.get_reset_state(env, selected_env_ids, self.reset_assets, is_relative=True)
             end = state_size + count
-            self.state_data[state_size:end] = states
+            self.state_data[state_size:end] = states[:count]
             self.state_cell_indices[state_size:end] = selected_cells
             pbar.update(end - state_size)
             state_size = end

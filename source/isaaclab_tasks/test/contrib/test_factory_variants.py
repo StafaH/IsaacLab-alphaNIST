@@ -311,10 +311,8 @@ def test_static_and_variant_event_compositions_remain_distinct() -> None:
     assert not hasattr(variant.events, "held_asset_inertia")
     event_order = list(variant.events.to_dict())
     assert event_order.index("assembly_variants") < event_order.index("reset_strategies")
-    for name in ("held_asset_material", "fixed_asset_material"):
-        assert event_order.index("reset_strategies") < event_order.index(name)
-    assert variant.events.held_asset_material.mode == "reset"
-    assert variant.events.fixed_asset_material.mode == "reset"
+    assert event_order.index("reset_strategies") < event_order.index("variant_properties")
+    assert variant.events.variant_properties.mode == "reset"
     assert static.sim.render_interval == 1
     assert variant.sim.render_interval == variant.decimation
 
@@ -891,6 +889,7 @@ def test_settled_pose_bank_steps_only_during_bootstrap(monkeypatch) -> None:
         held_asset.mesh_variant_ids.torch.copy_(original_variants)
 
     monkeypatch.setattr(factory_events.reset_state, "set_reset_state", restore)
+    monkeypatch.setattr(factory_events, "apply_variant_asset_properties", lambda *args, **kwargs: None)
     term = factory_events.sample_settled_asset_pose(cfg, env)
     term(env, torch.tensor([0, 2]), **cfg.params)
 
@@ -946,8 +945,8 @@ def test_accumulator_starts_without_an_assigned_slot() -> None:
     assert torch.all(accumulator.sampled_slots == -1)
 
 
-def test_accumulator_soft_balances_and_removes_precollection_terms(monkeypatch) -> None:
-    """Bias collection toward sparse cells, then discard the one-shot term tree."""
+def test_accumulator_rejects_nonfinite_states_balances_and_releases_collection(monkeypatch) -> None:
+    """Reject corrupt candidates even when geometry accepts them, then finish a balanced bank."""
 
     class Variants:
         variant_names = ("asset_a", "asset_b")
@@ -988,7 +987,7 @@ def test_accumulator_soft_balances_and_removes_precollection_terms(monkeypatch) 
     accumulator.state_cell_indices = torch.full((3,), -1, dtype=torch.long)
     accumulator.precollecting_phase = True
 
-    planned_cells = iter((0, 1, 0))
+    planned_cells = iter((0, 1, 0, 1, 0))
     sampling_weights = []
 
     def sample(weights: torch.Tensor, num_samples: int, replacement: bool) -> torch.Tensor:
@@ -998,11 +997,16 @@ def test_accumulator_soft_balances_and_removes_precollection_terms(monkeypatch) 
         return torch.tensor([next(planned_cells)])
 
     monkeypatch.setattr(torch, "multinomial", sample)
-    monkeypatch.setattr(reset_state, "get_reset_state", lambda *args, **kwargs: torch.ones((1, 1)))
+    candidates = iter((float("nan"), float("inf"), 1.0, 1.0, 1.0))
+    monkeypatch.setattr(reset_state, "get_reset_state", lambda *args, **kwargs: torch.tensor([[next(candidates)]]))
     accumulator._precollect(env, reset_term)
 
+    assert accumulator.state_data.isfinite().all()
     torch.testing.assert_close(sampling_weights[0], torch.ones(2))
-    assert 0.0 < sampling_weights[1][0] < sampling_weights[1][1]
+    torch.testing.assert_close(sampling_weights[1], torch.ones(2))
+    torch.testing.assert_close(sampling_weights[2], torch.ones(2))
+    assert 0.0 < sampling_weights[3][0] < sampling_weights[3][1]
+    torch.testing.assert_close(accumulator.state_data, torch.ones(3, 1))
     assert "reset_term" not in accumulator.cfg.params
     assert inspect.signature(variant_reset_accumulator.__call__).parameters["reset_term"].default is None
     assert not hasattr(PreparedTermChoice, "release_temporary_state")
@@ -1251,3 +1255,21 @@ def test_training_composition_keeps_state_and_backend_independent_of_vision():
         check=False,
     )
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+@pytest.mark.kitless
+def test_reset_bounds_reject_nonfinite_positions():
+    from isaaclab_tasks.contrib.nist.mdp.terminations import in_bound, out_of_bound
+
+    position = torch.tensor([[4.5, 2.0, 0.3], [6.0, 2.0, 0.3], [float("nan"), 2.0, 0.3], [4.5, float("inf"), 0.3]])
+    asset = SimpleNamespace(data=SimpleNamespace(root_pos_w=wp.from_torch(position)))
+    scene = {"held_asset": asset}
+
+    class Scene(dict):
+        env_origins = torch.tensor([[4.0, 2.0, 0.0]]).expand(4, -1)
+
+    env = SimpleNamespace(scene=Scene(scene), device="cpu")
+    asset_cfg = SceneEntityCfg("held_asset")
+    bounds = {"x": (0.0, 1.0), "y": (-1.0, 1.0), "z": (0.0, 1.0)}
+    torch.testing.assert_close(out_of_bound(env, asset_cfg, bounds), torch.tensor([False, True, True, True]))
+    torch.testing.assert_close(in_bound(env, torch.tensor([2, 0]), asset_cfg, bounds), torch.tensor([False, True]))
