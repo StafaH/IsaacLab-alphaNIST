@@ -1155,11 +1155,52 @@ def test_training_composition_keeps_state_and_backend_independent_of_vision():
 
     import isaaclab_newton
 
-    import isaaclab_tasks.contrib.nist as nist
-    from isaaclab_tasks.contrib.nist import factory_presets
-    from isaaclab_tasks.contrib.nist.config import franka_factory_cfg
+    from isaaclab.actuators import ActuatorBaseCfg
+    from isaaclab.assets import ArticulationCfg
 
+    import isaaclab_tasks.contrib.nist as nist
+    from isaaclab_tasks.contrib.nist import factory_assets_cfg, factory_presets
+    from isaaclab_tasks.contrib.nist.config import franka_factory_cfg
+    from isaaclab_tasks.contrib.nist.robots import (
+        franka_libfranka_actuator,
+        franka_nominal_cfg,
+        franka_s002_calibrated_cfg,
+    )
+
+    assert not hasattr(franka_libfranka_actuator, "FrankaLibfrankaModelCfg")
+    assert not hasattr(franka_nominal_cfg, "FRANKA_NOMINAL_REPLAY_CFG")
+    assert not hasattr(franka_s002_calibrated_cfg, "FRANKA_S002_CALIBRATED_CFG")
+    assert isinstance(franka_s002_calibrated_cfg.FRANKA_PANDA_CALIBRATED_CFG, ArticulationCfg)
+    assert isinstance(franka_s002_calibrated_cfg.FRANKA_CALIBRATED_ACTUATORS_CFG["panda_arm"], ActuatorBaseCfg)
     task_root = Path(nist.__file__).parent
+    robot_root = task_root / "robots"
+    for filename in ("franka_nominal_cfg.py", "franka_s002_calibrated_cfg.py", "franka_libfranka_actuator.py"):
+        module = robot_root / filename
+        assert module.is_file()
+        for node in ast.walk(ast.parse(module.read_text())):
+            if isinstance(node, ast.ImportFrom):
+                assert "scripts" not in (node.module or "").split(".")
+                assert "factory_assets_cfg" not in (node.module or "").split(".")
+    calibrated_tree = ast.parse((robot_root / "franka_s002_calibrated_cfg.py").read_text())
+    actuators = next(
+        node.value
+        for node in calibrated_tree.body
+        if isinstance(node, ast.Assign)
+        and any(
+            isinstance(target, ast.Name) and target.id == "FRANKA_CALIBRATED_ACTUATORS_CFG" for target in node.targets
+        )
+    )
+    # Calibrated actuator settings are declared directly, without spreads or replacement chains.
+    assert isinstance(actuators, ast.Dict) and all(key is not None for key in actuators.keys)
+    assert all(isinstance(value, ast.Call) and isinstance(value.func, ast.Name) for value in actuators.values)
+    for name in (
+        "FRANKA_ACTUATORS_CFG",
+        "FRANKA_DEFAULT_STATE_CFG",
+        "FRANKA_PANDA_NEWTON_CFG",
+        "FRANKA_PANDA_PHYSX_CFG",
+    ):
+        assert not hasattr(factory_assets_cfg, name)
+    assert not (task_root.parents[4] / "scripts/sysid/franka_s002_calibrated.json").exists()
     assert franka_factory_cfg.RobotActionsCfg.__module__ == franka_factory_cfg.__name__
     assert not hasattr(factory_presets, "RobotActionsCfg")
     assert not hasattr(franka_factory_cfg, "FrankaRateLimitedActionsCfg")
