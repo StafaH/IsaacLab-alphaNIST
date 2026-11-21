@@ -321,7 +321,8 @@ class validate_variant_reset(ManagerTermBase):
     The contact query belongs only to precollection: it is not registered for per-step sensor updates.
     Preparation holds sampled arm and object poses while the fingers close. Validation then releases
     those holds and checks the restored state using the existing actions, without advancing gaze actions
-    or episode managers. Resting starts must remain still with open jaws.
+    or episode managers. Only selected grasp candidates close; other worlds keep open jaws.
+    Resting starts must remain still with open jaws.
     """
 
     def __init__(self, cfg: ManagerTermBaseCfg, env: ManagerBasedRLEnv):
@@ -374,14 +375,16 @@ class validate_variant_reset(ManagerTermBase):
             return torch.empty(0, dtype=torch.bool, device=env.device)
         # Reset terms initialize before ActionManager exists; bind its terms on the first precollection batch.
         if self.action_terms is None:
-            self.action_terms = []
-            for name, command in actions.items():
+            self.action_terms = {}
+            for name in actions:
                 term = env.action_manager.get_term(name)
-                values = torch.full((env.num_envs, term.action_dim), command, device=env.device)
-                ungrasped = torch.full_like(values, ungrasped_actions.get(name, command))
-                self.action_terms.append((term, values, ungrasped))
-        for term, _, _ in self.action_terms:
+                commands = torch.empty((env.num_envs, term.action_dim), device=env.device)
+                self.action_terms[name] = term, commands
+        for name, (term, commands) in self.action_terms.items():
             term.reset()
+            commands.fill_(ungrasped_actions.get(name, actions[name]))
+            if close_gripper:
+                commands[env_ids] = actions[name]
 
         if prepare:
             arm_positions = self.robot.data.joint_pos.torch[env_ids][:, self.arm_joint_ids]
@@ -400,15 +403,15 @@ class validate_variant_reset(ManagerTermBase):
         num_steps = unheld_num_steps if mode == "unheld" else num_steps
         limits = self.robot.data.joint_pos_limits.torch[env_ids]
         for step in range(num_steps):
-            for term, held, ungrasped in self.action_terms:
-                term.process_actions(held if close_gripper else ungrasped)
+            for term, commands in self.action_terms.values():
+                term.process_actions(commands)
             for _ in range(substeps):
                 if prepare:
                     self.robot.write_joint_state_to_sim(arm_positions, arm_velocities, self.arm_joint_ids, env_ids)
                     self.held.write_root_link_pose_to_sim(held_pose, env_ids)
                     self.held.write_root_com_velocity_to_sim(held_velocity, env_ids)
                 if not self.backend.handles_actions:
-                    for term, _, _ in self.action_terms:
+                    for term, _ in self.action_terms.values():
                         term.apply_actions()
                     env.scene.write_data_to_sim()
                 env.sim.step(render=False)
