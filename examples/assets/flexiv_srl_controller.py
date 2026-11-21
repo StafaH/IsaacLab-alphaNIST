@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES.
 # SPDX-License-Identifier: Apache-2.0
-"""Recorded-reference CPU controller over the MR's standalone native model."""
+"""CPU controller binding for the standalone native SRL replay library."""
 
 import ctypes as C
 import hashlib

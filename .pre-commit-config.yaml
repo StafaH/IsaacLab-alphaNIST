@@ -59,7 +59,8 @@ repos:
           - --license-filepath
           - .github/LICENSE_HEADER.txt
           - --use-current-year
-        exclude: "source/isaaclab_mimic/|scripts/imitation_learning/isaaclab_mimic/|source/isaaclab_teleop/isaaclab_teleop/entrypoints/_instruction_display.py"
+        # The ported Flexiv SRL adapter carries its original NVIDIA Apache-2.0 notice.
+        exclude: "source/isaaclab_mimic/|scripts/imitation_learning/isaaclab_mimic/|source/isaaclab_teleop/isaaclab_teleop/entrypoints/_instruction_display.py|^examples/assets/flexiv_srl_controller\\.py$"
   # Apache 2.0 license for mimic files, and the instruction display moved from isaaclab_mimic with its notices
   - repo: https://github.com/Lucas-C/pre-commit-hooks
     rev: v1.5.5

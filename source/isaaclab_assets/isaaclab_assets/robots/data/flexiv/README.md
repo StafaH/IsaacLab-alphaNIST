@@ -20,8 +20,10 @@ tau_applied = tau_command - load_bias_nm
 Added rotor inertia is also authored as native `newton:armature` and
 `physxJoint:armature` in kg m^2. Viscous damping is authored as native
 `newton:damping`, converted from N m s/rad to USD's N m s/degree. Arm PD drives
-are zeroed for effort-driven use. The gripper joints, drive properties, geometry,
-and calibrated arm joint frames come from the source assembly.
+are zeroed for effort-driven use. The asset preserves the gripper geometry and
+drive properties and the calibrated arm joint frames. The two right-side gripper
+followers reference the primary finger drive directly, with equivalent gear
+ratios and offsets, for the pinned Newton importer.
 
 **The bias, spring load and smooth Coulomb attributes are executed by the
 included `FlexivSysidResidual` consumer, not by standard USD loaders.** The
@@ -56,7 +58,7 @@ device. Arm effort is overwritten with command minus residual load; gripper
 efforts are left unchanged. The constructor rejects missing parameters or
 changed native damping/armature. The consumer supports one matching assembly
 with unchanged joint paths, not replicated scenes or the Lab actuator API.
-Use Newton 1.6 or newer with native `joint_damping` support.
+Use the repository's pinned Newton environment.
 
 ## Run with native SRL Cartesian control
 
@@ -77,11 +79,14 @@ uv run python examples/assets/flexiv_sysid.py --headless --steps 2000 \
   --srl-urdf "$FLEXIV_PROFILE_DIR/rizon4s_063867_payload.urdf"
 ```
 
-SRL receives the simulated joint state and computes TCP feedback using the
-calibrated controller URDF. It tracks a 10 mm Cartesian excursion and sends its
-filtered joint torques through the SysID consumer. The adapter checks the URDF
-hash and SRL source revision against the profile. The trajectory is a synthetic
-closed-loop exercise using the 063867 replay controller profile.
+SRL receives the simulated joint state and TCP pose, computed from the simulated
+flange and the profile's tool offset. At reset, the example checks this pose
+against the calibrated controller URDF within 10 µm and 0.1 mrad. It commands a
+10 mm Cartesian excursion and sends filtered joint torques through the SysID
+consumer. The example reports RMS and peak simulated TCP position error. Pass
+`--srl-max-tcp-error-mm` to enforce a peak tolerance for the run. The adapter checks
+the URDF hash and SRL source revision against the profile. The trajectory is a
+synthetic closed-loop exercise using the 063867 replay controller profile.
 
 ## Fit provenance and transfer scope
 
