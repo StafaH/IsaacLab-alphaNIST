@@ -311,10 +311,8 @@ def test_static_and_variant_event_compositions_remain_distinct() -> None:
     assert not hasattr(variant.events, "held_asset_inertia")
     event_order = list(variant.events.to_dict())
     assert event_order.index("assembly_variants") < event_order.index("reset_strategies")
-    for name in ("held_asset_material", "fixed_asset_material"):
-        assert event_order.index("reset_strategies") < event_order.index(name)
-    assert variant.events.held_asset_material.mode == "reset"
-    assert variant.events.fixed_asset_material.mode == "reset"
+    assert event_order.index("reset_strategies") < event_order.index("variant_properties")
+    assert variant.events.variant_properties.mode == "reset"
     assert static.sim.render_interval == 1
     assert variant.sim.render_interval == variant.decimation
 
@@ -891,6 +889,7 @@ def test_settled_pose_bank_steps_only_during_bootstrap(monkeypatch) -> None:
         held_asset.mesh_variant_ids.torch.copy_(original_variants)
 
     monkeypatch.setattr(factory_events.reset_state, "set_reset_state", restore)
+    monkeypatch.setattr(factory_events, "apply_variant_asset_properties", lambda *args, **kwargs: None)
     term = factory_events.sample_settled_asset_pose(cfg, env)
     term(env, torch.tensor([0, 2]), **cfg.params)
 
@@ -915,10 +914,16 @@ def test_reset_table_tiles_the_label_asset_grid() -> None:
     reset_choice = VARIANT_ACCUMULATOR_RESET.params["reset_term"].params["terms"]["reset_strategies"]
     start_pick = reset_choice.params["terms"]["start_pick"]
     num_cells = len(reset_choice.params["terms"]) * len(ASSEMBLY_VARIANTS)
-    assert VARIANT_ACCUMULATOR_RESET.params["state_table_size"] >= num_cells
+    assert VARIANT_ACCUMULATOR_RESET.params["states_per_env"] * 1024 >= num_cells
+    assert VARIANT_ACCUMULATOR_RESET.params["grasp_reset_labels"] == (
+        "start_near_assembled",
+        "grasped_near_goal",
+        "start_grasped",
+    )
     assert set(reset_choice.params) == {"terms"}
     assert "settling_term" not in VARIANT_ACCUMULATOR_RESET.params
     assert start_pick.params["terms"]["reset_held_asset"].func is factory_events.sample_settled_asset_pose
+    assert start_pick.params["terms"]["reset_gripper"].params["opening_ratio_range"] == (1.0, 1.0)
     assert not {
         "state_tag_names_bind",
         "state_tag_indices_bind",
@@ -932,7 +937,7 @@ def test_accumulator_starts_without_an_assigned_slot() -> None:
         params={
             "acceptance_conditions": {},
             "reset_assets": [],
-            "state_table_size": 1,
+            "states_per_env": 1,
             "sampling": SamplerCfg(strategies=[UniformSamplingStrategyCfg()]),
             "success_monitor_cfg": SuccessMonitorCfg(),
         }
@@ -946,7 +951,10 @@ def test_accumulator_starts_without_an_assigned_slot() -> None:
     assert torch.all(accumulator.sampled_slots == -1)
 
 
-def test_accumulator_soft_balances_and_removes_precollection_terms(monkeypatch) -> None:
+@pytest.mark.parametrize("validate_grasp,missing_cell", [(False, False), (True, False), (False, True)])
+def test_accumulator_soft_balances_and_removes_precollection_terms(
+    monkeypatch, validate_grasp: bool, missing_cell: bool
+) -> None:
     """Bias collection toward sparse cells, then discard the one-shot term tree."""
 
     class Variants:
@@ -962,23 +970,32 @@ def test_accumulator_soft_balances_and_removes_precollection_terms(monkeypatch) 
             self.is_valid = torch.ones(1, dtype=torch.bool)
 
         def __call__(self, env, env_ids: torch.Tensor) -> None:
-            pass
+            self.terms["reset_strategies"].func.term_samples.copy_(choice._next_samples)
+            current_state.fill_(1.0)
 
     variants = Variants()
+    if validate_grasp:
+        variants.variant_names = ("asset_a",)
     choice = PreparedTermChoice.__new__(PreparedTermChoice)
     choice.term_samples = torch.zeros(1, dtype=torch.long)
     choice._next_samples = torch.zeros(1, dtype=torch.long)
     choice.term_partitions = {"start_pick": SimpleNamespace()}
+    if validate_grasp:
+        choice.term_partitions["start_grasped"] = SimpleNamespace()
     reset_term = SimpleNamespace(func=Reset(choice), params={})
     env = SimpleNamespace(
         num_envs=1,
         device="cpu",
         event_manager=SimpleNamespace(get_term_cfg=lambda name: SimpleNamespace(func=variants)),
+        sim=SimpleNamespace(forward=lambda: None),
     )
     accumulator = variant_reset_accumulator.__new__(variant_reset_accumulator)
     accumulator._variant_context_name = "assembly_variants"
     accumulator._tag_term_name = "reset_strategies"
     accumulator._state_target_size = 3
+    accumulator._states_per_env = 3
+    accumulator.reset_validation = None
+    accumulator.grasp_reset_labels = ()
     accumulator.cfg = SimpleNamespace(params={"reset_term": reset_term})
     accumulator.acceptance_conditions = {}
     accumulator.reset_assets = []
@@ -988,7 +1005,7 @@ def test_accumulator_soft_balances_and_removes_precollection_terms(monkeypatch) 
     accumulator.state_cell_indices = torch.full((3,), -1, dtype=torch.long)
     accumulator.precollecting_phase = True
 
-    planned_cells = iter((0, 1, 0))
+    planned_cells = iter((0, 0, 0) if missing_cell else (0, 1, 0))
     sampling_weights = []
 
     def sample(weights: torch.Tensor, num_samples: int, replacement: bool) -> torch.Tensor:
@@ -997,9 +1014,37 @@ def test_accumulator_soft_balances_and_removes_precollection_terms(monkeypatch) 
         sampling_weights.append(weights.clone())
         return torch.tensor([next(planned_cells)])
 
+    current_state = torch.ones((1, 1))
+    validation_calls = []
+
+    def validate(_env, env_ids, prepare=False, check_grasp=True):
+        if env_ids.numel():
+            current_state.add_(100.0)
+            validation_calls.append((prepare, check_grasp))
+        return torch.ones(env_ids.numel(), dtype=torch.bool)
+
+    if validate_grasp:
+        accumulator.grasp_reset_labels = ("start_grasped",)
+        accumulator.reset_validation = SimpleNamespace(func=validate, params={"prepare": False})
     monkeypatch.setattr(torch, "multinomial", sample)
-    monkeypatch.setattr(reset_state, "get_reset_state", lambda *args, **kwargs: torch.ones((1, 1)))
+    monkeypatch.setattr(reset_state, "get_reset_state", lambda _env, ids, *args, **kwargs: current_state[ids].clone())
+    monkeypatch.setattr(
+        reset_state,
+        "set_reset_state",
+        lambda _env, states, *args, **kwargs: current_state.copy_(states) if states.numel() else None,
+    )
+    monkeypatch.setattr(
+        "isaaclab_tasks.contrib.nist.utils.variant_event_combinators.apply_variant_asset_properties",
+        lambda *args: None,
+    )
+    if missing_cell:
+        with pytest.raises(RuntimeError, match="asset_b"):
+            accumulator._precollect(env, reset_term)
+        assert accumulator.precollecting_phase
+        return
     accumulator._precollect(env, reset_term)
+    torch.testing.assert_close(accumulator.state_data[:, 0], torch.tensor([1.0, 101.0 if validate_grasp else 1.0, 1.0]))
+    assert validation_calls == ([(False, False), (True, True), (False, True), (False, False)] if validate_grasp else [])
 
     torch.testing.assert_close(sampling_weights[0], torch.ones(2))
     assert 0.0 < sampling_weights[1][0] < sampling_weights[1][1]
@@ -1013,74 +1058,33 @@ def test_accumulator_soft_balances_and_removes_precollection_terms(monkeypatch) 
 
 @pytest.mark.parametrize("empty_margin", [False, True])
 def test_accumulator_reports_adaptive_cell_probabilities(empty_margin: bool) -> None:
-    """Report the effective curriculum distribution instead of flattening every grid cell."""
+    """Keep poses in their physical domain and report the distribution actually sampled."""
     accumulator = variant_reset_accumulator.__new__(variant_reset_accumulator)
-    accumulator.state_cell_indices = torch.arange(6).repeat_interleave(4)
+    accumulator._states_per_env = 6
+    accumulator.state_cell_indices = torch.tensor([0, 0, 1, 2, 3, 5] * 4)
     if empty_margin:
         accumulator.state_cell_indices %= 3
         accumulator.state_cell_indices[accumulator.state_cell_indices == 2] = 0
-    weights = torch.tensor([20.0, 1.0, 1.0, 1.0] * 6)
-    weights[4:8] = 1.0
-    probabilities = weights / weights.sum()
-    sampled: dict[str, torch.Tensor] = {}
-
-    def sample(probs: torch.Tensor, count: int) -> torch.Tensor:
-        sampled["probabilities"] = probs.clone()
-        return torch.multinomial(probs, count, replacement=True)
-
-    accumulator._sampler = SimpleNamespace(
-        probabilities=lambda: probabilities,
-        sample=sample,
-    )
-    accumulator.precollecting_phase = False
-    accumulator._requested_reset_assets = []
-    accumulator.reset_assets = []
-    accumulator.state_data = torch.empty((24, 0))
-    accumulator.sampled_slots = torch.full((8,), -1, dtype=torch.long)
-    accumulator.sampled_cells = torch.full_like(accumulator.sampled_slots, -1)
+    weights = torch.tensor([20.0, 1.0, 1.0, 1.0, 1.0, 1.0] * 4)
+    accumulator._sampler = SimpleNamespace(probabilities=lambda: weights.clone() / weights.sum())
     accumulator._num_cells = 6
-    accumulator._num_variants = 3
-    accumulator.state_tag_names = ["reset_a", "reset_b"]
-    accumulator.variant_names = ("asset_a", "asset_b", "asset_c")
-    accumulator.cell_success_rate = torch.empty((2, 3))
     accumulator.cell_probabilities = torch.empty((2, 3))
-    accumulator.success_monitor = SimpleNamespace(
-        success_buf=torch.zeros((24, 1)),
-        success_size=torch.zeros(24, dtype=torch.long),
-        get_mean_success_rate=lambda: 0.0,
-    )
-    env = SimpleNamespace(
-        num_envs=8,
-        device="cpu",
-        scene=SimpleNamespace(_articulations={}, _rigid_objects={}),
-        termination_manager=SimpleNamespace(
-            get_term_cfg=lambda _: SimpleNamespace(func=SimpleNamespace(is_success=torch.zeros(8, dtype=torch.bool)))
-        ),
-        extras={},
-    )
+    env_ids = torch.tensor([3, 1, 0, 2])
 
     torch.manual_seed(7)
-    accumulator(
-        env,
-        torch.arange(8),
-        None,
-        [],
-        {},
-        24,
-        SuccessMonitorCfg(),
-        SamplerCfg(),
-        report=True,
-    )
-
-    expected = torch.zeros(6).scatter_add_(0, accumulator.state_cell_indices, sampled["probabilities"]).view(2, 3)
-    actual = env.extras["heatmap"]["Metrics/ResetProbs"]["values"]
-    torch.testing.assert_close(actual, expected)
-    torch.testing.assert_close(sampled["probabilities"][0] / sampled["probabilities"][1], torch.tensor(20.0))
-    assert not torch.allclose(actual, torch.full_like(actual, 1.0 / 6))
-    expected_rows = torch.tensor([1.0, 0.0]) if empty_margin else torch.full((2,), 1.0 / 2)
-    expected_columns = torch.tensor([0.5, 0.5, 0.0]) if empty_margin else torch.full((3,), 1.0 / 3)
-    torch.testing.assert_close(actual.sum(dim=1), expected_rows, atol=2e-4, rtol=0.0)
-    torch.testing.assert_close(actual.sum(dim=0), expected_columns)
+    probabilities, slots = accumulator._sample_marginally_balanced(env_ids)
+    assert torch.equal(slots // 6, env_ids)
+    torch.testing.assert_close(probabilities.reshape(4, 6).sum(dim=1), torch.full((4,), 0.25))
+    torch.testing.assert_close(probabilities[0] / probabilities[1], torch.tensor(20.0))
+    expected = torch.zeros(6)
+    for slot, cell in enumerate(accumulator.state_cell_indices):
+        expected[cell] += probabilities[slot]
+    torch.testing.assert_close(accumulator.cell_probabilities.flatten(), expected)
+    if empty_margin:
+        torch.testing.assert_close(accumulator.cell_probabilities[1], torch.zeros(3))
+        assert accumulator.cell_probabilities[0, 2] == 0
+    else:
+        assert not torch.allclose(accumulator.cell_probabilities, torch.full((2, 3), 1.0 / 6))
 
 
 def test_accumulator_success_grid_pools_outcomes_by_label_and_asset() -> None:

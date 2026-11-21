@@ -117,7 +117,6 @@ class FrankaFactoryStateTeacherEnvCfg(FactoryVariantEnvCfg):
             for source in spawners:
                 source.visual_material = PreviewSurfaceCfg(diffuse_color=color, roughness=0.8)
         reset = self.events.reset_strategies.params
-        reset["state_table_size"] = 2000
         terms = reset["reset_term"].params["terms"]
         # Zero perturbation preserves the nominal central board pose for every variant.
         terms["reset_fixed_asset"].params["pose_range"] = {}
