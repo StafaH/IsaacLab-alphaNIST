@@ -43,3 +43,4 @@ include = ["isaaclab_assets", "isaaclab_assets.*"]
 
 [tool.setuptools.package-data]
 "*" = ["*.pyi"]
+"isaaclab_assets.robots" = ["data/flexiv/*.usd", "data/flexiv/*.usda", "data/flexiv/*.md"]
