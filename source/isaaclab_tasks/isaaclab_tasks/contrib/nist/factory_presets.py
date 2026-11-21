@@ -417,7 +417,6 @@ class FactoryAssemblyProfileCfg(PresetCfg):
                 fraction=(0.0, 0.4),
                 start_pose=kpts.BNC_SOCKET.plug_assembled,
                 end_pose=kpts.BNC_SOCKET.insert_start,
-                revolutions=(0.0, 0.0, 0.25),
             ),
             EndPointsSegmentCfg(
                 fraction=(0.4, 1.0),
