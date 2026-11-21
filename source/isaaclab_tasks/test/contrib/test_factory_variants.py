@@ -1270,3 +1270,21 @@ def test_training_composition_keeps_state_and_backend_independent_of_vision():
         check=False,
     )
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+@pytest.mark.kitless
+def test_reset_bounds_reject_nonfinite_positions():
+    from isaaclab_tasks.contrib.nist.mdp.terminations import in_bound, out_of_bound
+
+    position = torch.tensor([[4.5, 2.0, 0.3], [6.0, 2.0, 0.3], [float("nan"), 2.0, 0.3], [4.5, float("inf"), 0.3]])
+    asset = SimpleNamespace(data=SimpleNamespace(root_pos_w=wp.from_torch(position)))
+    scene = {"held_asset": asset}
+
+    class Scene(dict):
+        env_origins = torch.tensor([[4.0, 2.0, 0.0]]).expand(4, -1)
+
+    env = SimpleNamespace(scene=Scene(scene), device="cpu")
+    asset_cfg = SceneEntityCfg("held_asset")
+    bounds = {"x": (0.0, 1.0), "y": (-1.0, 1.0), "z": (0.0, 1.0)}
+    torch.testing.assert_close(out_of_bound(env, asset_cfg, bounds), torch.tensor([False, True, True, True]))
+    torch.testing.assert_close(in_bound(env, torch.tensor([2, 0]), asset_cfg, bounds), torch.tensor([False, True]))
