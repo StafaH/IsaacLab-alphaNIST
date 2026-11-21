@@ -27,8 +27,8 @@ from isaaclab_tasks.contrib.nist.mdp.assembly_variants import AssemblyVariantCon
 from isaaclab_tasks.contrib.nist.mdp.vision import goal_gaze_angles
 
 
-@pytest.mark.parametrize("uniform", [False, True])
-def test_ppo_adapter_matches_pinned_ppo_when_oracle_weight_is_zero(uniform):
+@pytest.mark.parametrize("uniform,std_output", [(False, None), (True, None), (True, -20.0), (True, 20.0)])
+def test_ppo_adapter_matches_pinned_ppo_when_oracle_weight_is_zero(uniform, std_output):
     """Extraction must preserve the motor optimizer and normalization behavior."""
     import copy
 
@@ -42,7 +42,18 @@ def test_ppo_adapter_matches_pinned_ppo_when_oracle_weight_is_zero(uniform):
     obs = _observations(4)
     if not uniform:
         obs["oracle"] = torch.tensor([[0.2, -0.1, 1.0]]).expand(4, -1).clone()
-    actor = _model(obs, distribution_cfg={"class_name": "GaussianDistribution", "init_std": 0.3})
+    distribution = {"class_name": "GaussianDistribution", "init_std": 0.3}
+    if std_output is not None:
+        from isaaclab_tasks.contrib.nist.config.ppo_sweep import _agent
+
+        distribution = _agent(vision=True, state_std=True).actor.distribution_cfg.to_dict()
+    actor = _model(obs, distribution_cfg=distribution)
+    if std_output is not None:
+        projection = next(layer for layer in reversed(list(actor.mlp.modules())) if isinstance(layer, torch.nn.Linear))
+        with torch.no_grad():
+            projection.weight.zero_()
+            projection.bias.zero_()
+            actor.distribution.init_mlp_weights(actor.mlp)
     critic = MLPModel(obs, {"critic": ["proprio"]}, "critic", 1, hidden_dims=[16], obs_normalization=True)
     storage = RecurrentRolloutStorage("rl", 4, 8, obs, [8], "cpu")
     options = dict(schedule="fixed", num_mini_batches=2, num_learning_epochs=2, device="cpu")
@@ -56,6 +67,16 @@ def test_ppo_adapter_matches_pinned_ppo_when_oracle_weight_is_zero(uniform):
                 obs["oracle"] = torch.tensor([[0.2, -0.1, 1.0]]).expand(4, -1).clone()
             native.process_env_step(obs, torch.randn(4), dones, {})
         native.compute_returns(obs)
+    if std_output is not None:
+        # Valid center actions expose variance collapse: the clipped PPO loss can
+        # stay finite while the overflowing likelihood ratio poisons its gradient.
+        storage.actions.zero_()
+        mean, std = storage.distribution_params
+        storage.actions_log_prob.copy_(
+            torch.distributions.Normal(mean, std).log_prob(storage.actions).sum(-1, keepdim=True)
+        )
+        with torch.no_grad():
+            projection.bias[8:].fill_(std_output)
     if not uniform:
         options["oracle_weight"] = 0
     adapter = (NistVisualPPO if uniform else NistOraclePPO)(
@@ -72,6 +93,7 @@ def test_ppo_adapter_matches_pinned_ppo_when_oracle_weight_is_zero(uniform):
         assert actual[key] == pytest.approx(expected[key], rel=1e-6, abs=1e-7)
     for source, target in ((actor, adapter.actor), (critic, adapter.critic)):
         for key, value in source.state_dict().items():
+            assert value.isfinite().all()
             torch.testing.assert_close(target.state_dict()[key], value, rtol=1e-6, atol=1e-7)
 
 
