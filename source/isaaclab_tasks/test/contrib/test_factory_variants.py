@@ -1371,8 +1371,13 @@ def test_grasp_validation_closes_only_selected_grippers() -> None:
     validator.joint_zeros = torch.zeros_like(joints)
     validator.held_zeros = torch.zeros(2, 6)
     validator.action_terms = None
+    validator.solver_reset_required = torch.zeros(2, dtype=torch.bool)
     params = VARIANT_ACCUMULATOR_RESET.params["reset_validation"].params | {"num_steps": 1, "mode": "prepare_grasp"}
     for selected in (0, 1):
         assert validator(env, torch.tensor([selected]), **params).all()
     torch.testing.assert_close(actions["gripper_action"].commands[0], torch.tensor([[-1.0], [1.0]]))
     torch.testing.assert_close(actions["gripper_action"].commands[1], torch.tensor([[1.0], [-1.0]]))
+    # Solver failure can precede non-finite pose buffers and must still reject the active trial.
+    validator.solver_reset_required[0] = True
+    assert validator(env, torch.tensor([1]), **params).all()
+    assert not validator(env, torch.tensor([0]), **params).any()

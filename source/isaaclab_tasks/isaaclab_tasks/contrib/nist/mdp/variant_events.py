@@ -333,6 +333,7 @@ class validate_variant_reset(ManagerTermBase):
         self.held = env.scene[params["held_asset_cfg"].name]
         self.hand_id = params["robot_cfg"].body_ids[0]
         self.backend = env.sim.backend_manager.backend
+        self.solver_reset_required = wp.to_torch(self.backend.solver_ops.reset_required)
         fingers = params["contact_bodies_cfg"]
         names = [re.escape(self.robot.body_names[index]) for index in fingers.body_ids]
         self.contacts = SensorContact(
@@ -416,6 +417,7 @@ class validate_variant_reset(ManagerTermBase):
                     env.scene.write_data_to_sim()
                 env.sim.step(render=False)
                 env.scene.update(env.step_dt / substeps)
+                valid &= ~self.solver_reset_required[env_ids]
             positions = self.robot.data.joint_pos.torch[env_ids]
             valid &= positions.isfinite().all(dim=-1)
             valid &= self.robot.data.joint_vel.torch[env_ids].isfinite().all(dim=-1)
