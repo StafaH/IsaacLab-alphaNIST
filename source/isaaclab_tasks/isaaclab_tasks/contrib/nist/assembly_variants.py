@@ -175,6 +175,13 @@ def _make_variant(
     alignment = getattr(_HELD_ALIGN_OFFSETS, name)
     insertion = alignment if face_height is None else alignment.replace(pos=(*alignment.pos[:2], face_height))
     grasp = getattr(_HELD_GRASP_POINTS, name)
+    profile = getattr(_PROFILES, name)
+    if name.startswith("gear_mesh_"):
+        # Single-asset variants sample tooth-period equivalents from the shared keypoints.
+        # Legacy multi-gear presets retain their independent yaw sampling.
+        profile = profile.replace(
+            segments=[segment.replace(fraction=(0.0, 1.0), start_sampler=None) for segment in profile.segments]
+        )
     if isinstance(symmetry, KeyPointCfg):
         keypoint = symmetry
     else:
@@ -191,7 +198,7 @@ def _make_variant(
         held_grasp_point=grasp,
         held_grasp_middle=getattr(_HELD_GRASP_MIDDLES, name),
         held_grasp_diameter=getattr(_HELD_GRASP_DIAMETERS, name),
-        profile=getattr(_PROFILES, name),
+        profile=profile,
         grasped_pose_range=getattr(GRASPED_POSE_RANGE, name),
         grasped_pose_range_centered=getattr(GRASPED_POSE_RANGE_CENTERED, name),
     )

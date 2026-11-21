@@ -40,6 +40,7 @@ from isaaclab_tasks.contrib.nist.config.agents.models import (
 )
 from isaaclab_tasks.contrib.nist.config.agents.rsl_rl_ppo_cfg import FactoryVariantPPORunnerCfg
 from isaaclab_tasks.contrib.nist.factory_env_cfg import FactoryBaseEnvCfg as StaticFactoryEnvCfg
+from isaaclab_tasks.contrib.nist.factory_presets import FactoryAssemblyProfileCfg
 from isaaclab_tasks.contrib.nist.factory_variant_env_cfg import (
     FactoryVariantEnvCfg,
     FactoryVariantObservationsCfg,
@@ -227,6 +228,17 @@ def test_symmetric_insertion_uses_equivalent_keypoints_and_shared_success() -> N
         else:
             torch.testing.assert_close(observation, reference_observation, atol=1e-6, rtol=0)
 
+    # Keyed connectors have no axial yaw equivalence; a correct tip position alone is insufficient.
+    keyed_ids = [ASSEMBLY_VARIANT_NAMES.index(name) for name in ("usba", "waterproof", "dsub", "rj45")]
+    for yaw, expected in ((0.0, True), (np.pi / 2, False), (np.pi, False)):
+        local_quat = math_utils.quat_from_euler_xyz(torch.zeros(count), torch.zeros(count), torch.full((count,), yaw))
+        local_pos = -math_utils.quat_apply(local_quat, offsets)
+        position, rotation = math_utils.combine_frame_transforms(assembled_pos, assembled_quat, local_pos, local_quat)
+        held_pos.copy_(position)
+        held_quat.copy_(rotation)
+        progress(env, **cfg.params)
+        torch.testing.assert_close(progress.is_success[keyed_ids], torch.full((len(keyed_ids),), expected))
+
     # Tooth-period rotations are equivalent; a half-tooth phase or an axial flip is not.
     for gear_id, teeth in zip(range(4, 7), (20, 40, 60), strict=True):
         gear_offset = torch.tensor(ASSEMBLY_VARIANTS[gear_id].held_align.pos).view(1, 3)
@@ -312,6 +324,7 @@ def test_factory_variant_uses_the_nist_composition_root() -> None:
 def test_scene_uses_one_ordered_pair_bank() -> None:
     """Build only the fixed and held assets from the same 20-entry catalog."""
     scene = FactoryVariantSceneCfg()
+    assert not {"small_gear", "medium_gear", "large_gear"}.intersection(vars(scene))
     assert len(ASSEMBLY_VARIANTS) == 20
     assert len(set(ASSEMBLY_VARIANT_NAMES)) == len(ASSEMBLY_VARIANTS)
     assert set(ASSEMBLY_VARIANT_NAMES).issuperset({"gear_mesh_small", "gear_mesh_medium", "gear_mesh_large"})
@@ -354,6 +367,15 @@ def test_static_and_variant_event_compositions_remain_distinct() -> None:
     assert variant.events.variant_properties.mode == "reset"
     assert static.sim.render_interval == 1
     assert variant.sim.render_interval == variant.decimation
+
+    # Preserve legacy multi-gear yaw sampling; the single-asset catalog owns its finite profile.
+    with reset_state.temporary_seed(42):
+        legacy = AssemblyProfile(FactoryAssemblyProfileCfg().gear_mesh_medium)
+        _, legacy_quat = legacy.sample((0.1, 0.1), 32, "cpu")
+        variant_id = ASSEMBLY_VARIANT_NAMES.index("gear_mesh_medium")
+        _, variant_quat = AssemblyProfile(ASSEMBLY_VARIANTS[variant_id].profile).sample((0.0, 0.0), 32, "cpu")
+    assert legacy_quat[:, 2].std() > 0.2
+    torch.testing.assert_close(variant_quat, math_utils.default_orientation(32, "cpu"))
 
 
 def test_clone_strategy_only_emits_matching_pair_indices() -> None:
@@ -862,6 +884,7 @@ def test_reset_state_restores_mesh_before_pose() -> None:
 @pytest.mark.parametrize("keep_support", [False, True])
 def test_settled_pose_bank_steps_only_during_bootstrap(monkeypatch, keep_support: bool) -> None:
     """Replace live-reset stepping with a temporary per-variant pose bank."""
+    monkeypatch.setattr(factory_events, "apply_variant_asset_properties", lambda *args, **kwargs: None)
     poses = torch.zeros((4, 7))
     poses[:, 6] = 1.0
     velocities = torch.ones((4, 6))
@@ -953,7 +976,6 @@ def test_settled_pose_bank_steps_only_during_bootstrap(monkeypatch, keep_support
         held_asset.mesh_variant_ids.torch.copy_(original_variants)
 
     monkeypatch.setattr(factory_events.reset_state, "set_reset_state", restore)
-    monkeypatch.setattr(factory_events, "apply_variant_asset_properties", lambda *args, **kwargs: None)
     term = factory_events.sample_settled_asset_pose(cfg, env)
     term(env, torch.tensor([0, 2]), **cfg.params)
 
