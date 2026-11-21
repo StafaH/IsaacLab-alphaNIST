@@ -214,31 +214,37 @@ class BoltM16KeyPointsCfg:
 
 @configclass
 class BoltM12KeyPointsCfg:
-    bolt_tip_offset: Offset = Offset(pos=(0.0, 0.0, 0.035))
-    second_thread: Offset = Offset(pos=(0.0, 0.0, 0.0285))
-    fully_screwed_nut_offset: Offset = Offset(pos=(0.0, 0.0, 0.0218))
-    seventh_thread: Offset = Offset(pos=(0.0, 0.0, 0.0215))
-    head: Offset = Offset(pos=(0.0, 0.0, 0.0))
+    # Thread-surface axis measured in the collider root frame [m].
+    thread_axis_xy: tuple[float, float] = (-0.000017, 0.0001135)
+    bolt_tip_offset: Offset = Offset(pos=(*thread_axis_xy, 0.035))
+    second_thread: Offset = Offset(pos=(*thread_axis_xy, 0.0285))
+    fully_screwed_nut_offset: Offset = Offset(pos=(*thread_axis_xy, 0.0218))
+    seventh_thread: Offset = Offset(pos=(*thread_axis_xy, 0.0215))
+    head: Offset = Offset(pos=(*thread_axis_xy, 0.0))
 
 
 @configclass
 class BoltM8KeyPointsCfg:
-    bolt_tip_offset: Offset = Offset(pos=(0.0, 0.0, 0.026))
-    second_thread: Offset = Offset(pos=(0.0, 0.0, 0.0242))
-    seventh_thread: Offset = Offset(pos=(0.0, 0.0, 0.0182))
-    fully_screwed_nut_offset: Offset = Offset(pos=(0.0, 0.0, 0.018))
-    full_thread: Offset = Offset(pos=(0.0, 0.0, 0.0084))
-    head: Offset = Offset(pos=(0.0, 0.0, 0.0))
+    # Thread-surface axis measured in the collider root frame [m].
+    thread_axis_xy: tuple[float, float] = (-0.0000165, 0.000082)
+    bolt_tip_offset: Offset = Offset(pos=(*thread_axis_xy, 0.026))
+    second_thread: Offset = Offset(pos=(*thread_axis_xy, 0.0242))
+    seventh_thread: Offset = Offset(pos=(*thread_axis_xy, 0.0182))
+    fully_screwed_nut_offset: Offset = Offset(pos=(*thread_axis_xy, 0.018))
+    full_thread: Offset = Offset(pos=(*thread_axis_xy, 0.0084))
+    head: Offset = Offset(pos=(*thread_axis_xy, 0.0))
 
 
 @configclass
 class BoltM4KeyPointsCfg:
-    bolt_tip_offset: Offset = Offset(pos=(0.0, 0.0, 0.02))
-    second_thread: Offset = Offset(pos=(0.0, 0.0, 0.0189))
-    fully_screwed_nut_offset: Offset = Offset(pos=(0.0, 0.0, 0.01318))
-    tenth_thread: Offset = Offset(pos=(0.0, 0.0, 0.0134))
-    full_thread: Offset = Offset(pos=(0.0, 0.0, 0.0044))
-    head: Offset = Offset(pos=(0.0, 0.0, 0.0))
+    # Thread-surface axis measured in the collider root frame [m].
+    thread_axis_xy: tuple[float, float] = (0.0000005, 0.000046)
+    bolt_tip_offset: Offset = Offset(pos=(*thread_axis_xy, 0.02))
+    second_thread: Offset = Offset(pos=(*thread_axis_xy, 0.0189))
+    fully_screwed_nut_offset: Offset = Offset(pos=(*thread_axis_xy, 0.01318))
+    tenth_thread: Offset = Offset(pos=(*thread_axis_xy, 0.0134))
+    full_thread: Offset = Offset(pos=(*thread_axis_xy, 0.0044))
+    head: Offset = Offset(pos=(*thread_axis_xy, 0.0))
 
 
 # =============================================================================
@@ -262,16 +268,16 @@ class NutM16KeyPointsCfg:
     center_axis_top: Offset = Offset(pos=(0.0, 0.0, 0.023))
     screw_ratio: float = 0.002
     collision_face_heights: tuple[float, float] = (0.012656, 0.025656)
-    # Collider-fit screw phases over the insertion path: upright -4 degrees, flipped 59 degrees.
+    # Collider-fit screw phases: upright -3 degrees, flipped 57.3 degrees.
     symmetry: KeyPointCfg = KeyPointCfg(
         offsets=(
             Offset(
                 pos=(0.0, 0.0, collision_face_heights[0]),
-                quat=(0.0, 0.0, math.sin(math.radians(2)), math.cos(math.radians(2))),
+                quat=(0.0, 0.0, math.sin(math.radians(1.5)), math.cos(math.radians(1.5))),
             ),
             Offset(
                 pos=(0.0, 0.0, collision_face_heights[1]),
-                quat=(math.cos(math.radians(29.5)), math.sin(math.radians(29.5)), 0.0, 0.0),
+                quat=(math.cos(math.radians(28.65)), math.sin(math.radians(28.65)), 0.0, 0.0),
             ),
         )
     )
@@ -279,22 +285,25 @@ class NutM16KeyPointsCfg:
 
 @configclass
 class NutM12KeyPointsCfg:
-    grasp_point: Offset = Offset(pos=(0.0, 0.0, 0.013), quat=(0.0, 0.0, -0.7071, 0.7071))
+    # Thread-surface axis measured in the collider root frame [m].
+    thread_axis_xy: tuple[float, float] = (-0.000014, 0.0001165)
+    grasp_point: Offset = Offset(pos=(*thread_axis_xy, 0.013), quat=(0.0, 0.0, -0.7071, 0.7071))
     grasp_diameter: float = 0.019
-    center_axis_bottom: Offset = Offset(pos=(0.0, 0.0, 0.013))
-    center_axis_middle: Offset = Offset(pos=(0.0, 0.0, 0.018))
-    center_axis_top: Offset = Offset(pos=(0.0, 0.0, 0.023))
+    center_axis_bottom: Offset = Offset(pos=(*thread_axis_xy, 0.013))
+    center_axis_middle: Offset = Offset(pos=(*thread_axis_xy, 0.018))
+    center_axis_top: Offset = Offset(pos=(*thread_axis_xy, 0.023))
     screw_ratio: float = 0.00175
     collision_face_heights: tuple[float, float] = (0.012987, 0.023012)
-    # Collider-fit screw phases: upright -4 degrees, flipped 90 degrees.
+    # Collider-fit screw phases: upright -7.5 degrees, flipped 82.9 degrees.
     symmetry: KeyPointCfg = KeyPointCfg(
         offsets=(
             Offset(
-                pos=(0.0, 0.0, collision_face_heights[0]),
-                quat=(0.0, 0.0, math.sin(math.radians(2)), math.cos(math.radians(2))),
+                pos=(*thread_axis_xy, collision_face_heights[0]),
+                quat=(0.0, 0.0, math.sin(math.radians(3.75)), math.cos(math.radians(3.75))),
             ),
             Offset(
-                pos=(0.0, 0.0, collision_face_heights[1]), quat=(math.cos(math.pi / 4), math.sin(math.pi / 4), 0.0, 0.0)
+                pos=(*thread_axis_xy, collision_face_heights[1]),
+                quat=(math.cos(math.radians(41.45)), math.sin(math.radians(41.45)), 0.0, 0.0),
             ),
         )
     )
@@ -302,23 +311,25 @@ class NutM12KeyPointsCfg:
 
 @configclass
 class NutM8KeyPointsCfg:
-    grasp_point: Offset = Offset(pos=(0.0, 0.0, 0.0093), quat=(0.0, 0.0, -0.7071, 0.7071))
+    # Thread-surface axis measured in the collider root frame [m].
+    thread_axis_xy: tuple[float, float] = (-0.0000155, 0.0000825)
+    grasp_point: Offset = Offset(pos=(*thread_axis_xy, 0.0093), quat=(0.0, 0.0, -0.7071, 0.7071))
     grasp_diameter: float = 0.013
-    center_axis_bottom: Offset = Offset(pos=(0.0, 0.0, 0.0093))
-    center_axis_middle: Offset = Offset(pos=(0.0, 0.0, 0.0126))
-    center_axis_top: Offset = Offset(pos=(0.0, 0.0, 0.016))
+    center_axis_bottom: Offset = Offset(pos=(*thread_axis_xy, 0.0093))
+    center_axis_middle: Offset = Offset(pos=(*thread_axis_xy, 0.0126))
+    center_axis_top: Offset = Offset(pos=(*thread_axis_xy, 0.016))
     screw_ratio: float = 0.00125
     collision_face_heights: tuple[float, float] = (0.009338, 0.015842)
-    # Collider-fit screw phases: upright -18 degrees, flipped 247 degrees.
+    # Collider-fit screw phases: upright -19 degrees, flipped 251.5 degrees.
     symmetry: KeyPointCfg = KeyPointCfg(
         offsets=(
             Offset(
-                pos=(0.0, 0.0, collision_face_heights[0]),
-                quat=(0.0, 0.0, math.sin(math.radians(9)), math.cos(math.radians(9))),
+                pos=(*thread_axis_xy, collision_face_heights[0]),
+                quat=(0.0, 0.0, math.sin(math.radians(9.5)), math.cos(math.radians(9.5))),
             ),
             Offset(
-                pos=(0.0, 0.0, collision_face_heights[1]),
-                quat=(math.cos(math.radians(123.5)), math.sin(math.radians(123.5)), 0.0, 0.0),
+                pos=(*thread_axis_xy, collision_face_heights[1]),
+                quat=(math.cos(math.radians(125.75)), math.sin(math.radians(125.75)), 0.0, 0.0),
             ),
         )
     )
@@ -326,23 +337,25 @@ class NutM8KeyPointsCfg:
 
 @configclass
 class NutM4KeyPointsCfg:
-    grasp_point: Offset = Offset(pos=(0.0, 0.0, 0.0046), quat=(0.0, 0.0, -0.7071, 0.7071))
+    # Thread-surface axis measured in the collider root frame [m].
+    thread_axis_xy: tuple[float, float] = (0.0, 0.0000455)
+    grasp_point: Offset = Offset(pos=(*thread_axis_xy, 0.0046), quat=(0.0, 0.0, -0.7071, 0.7071))
     grasp_diameter: float = 0.007
-    center_axis_bottom: Offset = Offset(pos=(0.0, 0.0, 0.0048))
-    center_axis_middle: Offset = Offset(pos=(0.0, 0.0, 0.0064))
-    center_axis_top: Offset = Offset(pos=(0.0, 0.0, 0.0082))
+    center_axis_bottom: Offset = Offset(pos=(*thread_axis_xy, 0.0048))
+    center_axis_middle: Offset = Offset(pos=(*thread_axis_xy, 0.0064))
+    center_axis_top: Offset = Offset(pos=(*thread_axis_xy, 0.0082))
     screw_ratio: float = 0.0007
     collision_face_heights: tuple[float, float] = (0.004810, 0.008017)
-    # Collider-fit screw phases: upright -14 degrees, flipped 101 degrees.
+    # Collider-fit screw phases: upright -5.2 degrees, flipped 93.9 degrees.
     symmetry: KeyPointCfg = KeyPointCfg(
         offsets=(
             Offset(
-                pos=(0.0, 0.0, collision_face_heights[0]),
-                quat=(0.0, 0.0, math.sin(math.radians(7)), math.cos(math.radians(7))),
+                pos=(*thread_axis_xy, collision_face_heights[0]),
+                quat=(0.0, 0.0, math.sin(math.radians(2.6)), math.cos(math.radians(2.6))),
             ),
             Offset(
-                pos=(0.0, 0.0, collision_face_heights[1]),
-                quat=(math.cos(math.radians(50.5)), math.sin(math.radians(50.5)), 0.0, 0.0),
+                pos=(*thread_axis_xy, collision_face_heights[1]),
+                quat=(math.cos(math.radians(46.95)), math.sin(math.radians(46.95)), 0.0, 0.0),
             ),
         )
     )

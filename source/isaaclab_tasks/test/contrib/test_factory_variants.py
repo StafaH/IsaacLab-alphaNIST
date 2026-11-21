@@ -143,8 +143,10 @@ def test_symmetric_insertion_uses_equivalent_keypoints_and_shared_success() -> N
     lower = torch.tensor([0.004810, 0.009338, 0.012987, 0.012656])
     upper = torch.tensor([0.008017, 0.015842, 0.023012, 0.025656])
     plane = torch.tensor([0.013190, 0.018038, 0.021787, 0.024656])
+    bolt_xy = torch.tensor([[0.0000005, 0.000046], [-0.0000165, 0.000082], [-0.000017, 0.0001135], [0.0, 0.0]])
+    nut_xy = torch.tensor([[0.0, 0.0000455], [-0.0000155, 0.0000825], [-0.000014, 0.0001165], [0.0, 0.0]])
     for flipped in (False, True):
-        phases = torch.deg2rad(torch.tensor([101.0, 247.0, 90.0, 59.0] if flipped else [-14.0, -18.0, -4.0, -4.0]))
+        phases = torch.deg2rad(torch.tensor([93.9, 251.5, 82.9, 57.3] if flipped else [-5.2, -19.0, -7.5, -3.0]))
         for gap, lateral, tilt, expected in (
             (0.0, 0.0, 0.0, True),
             (0.00099, 0.00049, 0.024, True),
@@ -160,9 +162,10 @@ def test_symmetric_insertion_uses_equivalent_keypoints_and_shared_success() -> N
             local_quat[:4] = math_utils.quat_from_euler_xyz(
                 torch.full((4,), (np.pi if flipped else 0.0) + tilt), torch.zeros(4), phases
             )
-            axis = math_utils.quat_apply(local_quat[:4], torch.tensor([[0.0, 0.0, 1.0]]).repeat(4, 1))
             face = torch.stack((torch.full((4,), lateral), torch.zeros(4), plane + gap), -1)
-            local_pos[:4] = face - (upper if flipped else lower)[:, None] * axis
+            face[:, :2] += bolt_xy
+            offset = torch.cat((nut_xy, (upper if flipped else lower)[:, None]), dim=-1)
+            local_pos[:4] = face - math_utils.quat_apply(local_quat[:4], offset)
             position, rotation = math_utils.combine_frame_transforms(fixed_pos, fixed_quat, local_pos, local_quat)
             held_pos.copy_(position)
             held_quat.copy_(rotation)

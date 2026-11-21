@@ -10,3 +10,4 @@
 * Reset collision queries triangulate mixed polygon meshes, preserving the USB-A socket cavity instead of inventing faces.
 * Declared phase-aware nut insertion poses and 20-, 40-, and 60-fold gear symmetry, deriving reset and grasp frames
   from the same complete candidate transforms and removing continuous gear yaw noise.
+* Centered nut and bolt profile frames on their measured thread axes and fitted both nut-face phases along the screw path.
