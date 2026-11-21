@@ -247,6 +247,7 @@ _SETTLE_HELD_ASSET = EventTerm(
         "drop_term": _drop,
         "scene_assets": RESET_ASSETS,
         "num_steps": 20,
+        "poses_per_variant": 2,
     },
 )
 START_PICK.params["terms"]["reset_held_asset"] = _SETTLE_HELD_ASSET
@@ -351,7 +352,12 @@ VARIANT_ACCUMULATOR_RESET = EventTerm(
             ),
         },
         "states_per_env": 32,
-        "grasp_reset_labels": ("start_near_assembled", "grasped_near_goal", "start_grasped"),
+        "validation_modes": {
+            "start_near_assembled": "grasp",
+            "start_pick": "rest",
+            "grasped_near_goal": "grasp",
+            "start_grasped": "grasp",
+        },
         "reset_validation": ManagerTermBaseCfg(
             func=mdp.validate_variant_reset,
             params={
@@ -360,13 +366,15 @@ VARIANT_ACCUMULATOR_RESET = EventTerm(
                 "held_asset_cfg": SceneEntityCfg("held_asset"),
                 "actions": {"arm_action": 0.0, "gripper_action": -1.0},
                 "num_steps": 40,
-                "ungrasped_num_steps": 4,
+                "unheld_num_steps": 4,
                 "ungrasped_actions": {"gripper_action": 1.0},
                 "joint_limit_tolerance": 0.005,
                 "confirmation_steps": 2,
                 "force_threshold": 0.05,
                 "max_drift": 0.005,
                 "max_speed": 0.01,
+                "max_angular_speed": 0.1,
+                "max_rotation_drift": 0.05,
             },
         ),
         "state_tag_term": "reset_strategies",

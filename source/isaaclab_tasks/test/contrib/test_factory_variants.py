@@ -850,7 +850,7 @@ def test_settled_pose_bank_steps_only_during_bootstrap(monkeypatch, keep_support
     def drop(_env, env_ids: torch.Tensor) -> None:
         ids = held_asset.mesh_variant_ids.torch[env_ids].float()
         poses[env_ids, 0] = _env.scene.env_origins[env_ids, 0] + ids
-        poses[env_ids, 2] = 0.05
+        poses[env_ids, 2] = 0.05 + env_ids.float() * 0.001
 
     class Scene(dict):
         _articulations = {}
@@ -887,6 +887,7 @@ def test_settled_pose_bank_steps_only_during_bootstrap(monkeypatch, keep_support
             "scene_assets": ["held_asset", "support"],
             "support_assets": ("support",) if keep_support else (),
             "num_steps": 2,
+            "poses_per_variant": 2,
         },
     )
 
@@ -908,19 +909,19 @@ def test_settled_pose_bank_steps_only_during_bootstrap(monkeypatch, keep_support
     term = factory_events.sample_settled_asset_pose(cfg, env)
     term(env, torch.tensor([0, 2]), **cfg.params)
 
-    assert env.sim.steps == 2
+    assert env.sim.steps == 8
     torch.testing.assert_close(held_asset.mesh_variant_ids.torch, original_variants)
     torch.testing.assert_close(poses[[1, 3]], original_poses[[1, 3]])
     torch.testing.assert_close(poses[[0, 2], 0] - env.scene.env_origins[[0, 2], 0], torch.ones(2))
-    torch.testing.assert_close(poses[[0, 2], 2], torch.full((2,), 0.03))
+    torch.testing.assert_close(poses[[0, 2], 2], torch.tensor([0.03, 0.032]))
     torch.testing.assert_close(velocities[[0, 2]], torch.zeros((2, 6)))
     torch.testing.assert_close(velocities[[1, 3]], original_velocities[[1, 3]])
 
     held_asset.mesh_variant_ids.torch[:] = torch.tensor([0, 1, 0, 1])
     term(env, torch.arange(4), **cfg.params)
-    assert env.sim.steps == 2
+    assert env.sim.steps == 8
     torch.testing.assert_close(poses[:, 0] - env.scene.env_origins[:, 0], torch.tensor([0.0, 1.0, 0.0, 1.0]))
-    torch.testing.assert_close(poses[:, 2], torch.full((4,), 0.03))
+    torch.testing.assert_close(poses[:, 2], 0.03 + torch.arange(4) * 0.001)
     torch.testing.assert_close(velocities, torch.zeros_like(velocities))
 
 
@@ -930,11 +931,12 @@ def test_reset_table_tiles_the_label_asset_grid() -> None:
     start_pick = reset_choice.params["terms"]["start_pick"]
     num_cells = len(reset_choice.params["terms"]) * len(ASSEMBLY_VARIANTS)
     assert VARIANT_ACCUMULATOR_RESET.params["states_per_env"] * 1024 >= num_cells
-    assert VARIANT_ACCUMULATOR_RESET.params["grasp_reset_labels"] == (
-        "start_near_assembled",
-        "grasped_near_goal",
-        "start_grasped",
-    )
+    assert VARIANT_ACCUMULATOR_RESET.params["validation_modes"] == {
+        "start_near_assembled": "grasp",
+        "start_pick": "rest",
+        "grasped_near_goal": "grasp",
+        "start_grasped": "grasp",
+    }
     assert set(reset_choice.params) == {"terms"}
     assert "settling_term" not in VARIANT_ACCUMULATOR_RESET.params
     assert start_pick.params["terms"]["reset_held_asset"].func is factory_events.sample_settled_asset_pose
@@ -1010,7 +1012,7 @@ def test_accumulator_soft_balances_and_removes_precollection_terms(
     accumulator._state_target_size = 3
     accumulator._states_per_env = 3
     accumulator.reset_validation = None
-    accumulator.grasp_reset_labels = ()
+    accumulator.validation_modes = {}
     accumulator.cfg = SimpleNamespace(params={"reset_term": reset_term})
     accumulator.acceptance_conditions = {}
     accumulator.reset_assets = []
@@ -1032,15 +1034,15 @@ def test_accumulator_soft_balances_and_removes_precollection_terms(
     current_state = torch.ones((1, 1))
     validation_calls = []
 
-    def validate(_env, env_ids, prepare=False, check_grasp=True):
+    def validate(_env, env_ids, mode="unheld"):
         if env_ids.numel():
             current_state.add_(100.0)
-            validation_calls.append((prepare, check_grasp))
+            validation_calls.append(mode)
         return torch.ones(env_ids.numel(), dtype=torch.bool)
 
     if validate_grasp:
-        accumulator.grasp_reset_labels = ("start_grasped",)
-        accumulator.reset_validation = SimpleNamespace(func=validate, params={"prepare": False})
+        accumulator.validation_modes = {"start_pick": "rest", "start_grasped": "grasp"}
+        accumulator.reset_validation = SimpleNamespace(func=validate, params={"mode": "unheld"})
     monkeypatch.setattr(torch, "multinomial", sample)
     monkeypatch.setattr(reset_state, "get_reset_state", lambda _env, ids, *args, **kwargs: current_state[ids].clone())
     monkeypatch.setattr(
@@ -1059,7 +1061,7 @@ def test_accumulator_soft_balances_and_removes_precollection_terms(
         return
     accumulator._precollect(env, reset_term)
     torch.testing.assert_close(accumulator.state_data[:, 0], torch.tensor([1.0, 101.0 if validate_grasp else 1.0, 1.0]))
-    assert validation_calls == ([(False, False), (True, True), (False, True), (False, False)] if validate_grasp else [])
+    assert validation_calls == (["rest", "prepare_grasp", "grasp", "rest"] if validate_grasp else [])
 
     torch.testing.assert_close(sampling_weights[0], torch.ones(2))
     assert 0.0 < sampling_weights[1][0] < sampling_weights[1][1]
