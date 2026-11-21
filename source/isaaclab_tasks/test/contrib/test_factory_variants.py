@@ -811,7 +811,8 @@ def test_reset_state_restores_mesh_before_pose() -> None:
     torch.testing.assert_close(asset.mesh_variant_ids.torch, torch.tensor([4, 9], dtype=torch.int32))
 
 
-def test_settled_pose_bank_steps_only_during_bootstrap(monkeypatch) -> None:
+@pytest.mark.parametrize("keep_support", [False, True])
+def test_settled_pose_bank_steps_only_during_bootstrap(monkeypatch, keep_support: bool) -> None:
     """Replace live-reset stepping with a temporary per-variant pose bank."""
     poses = torch.zeros((4, 7))
     poses[:, 6] = 1.0
@@ -835,6 +836,16 @@ def test_settled_pose_bank_steps_only_during_bootstrap(monkeypatch) -> None:
             velocities[env_ids] = velocity
 
     held_asset = Asset()
+    support_pose = poses.clone()
+    support_velocity = velocities.clone()
+    support_asset = SimpleNamespace(
+        data=SimpleNamespace(
+            root_link_pose_w=SimpleNamespace(torch=support_pose),
+            root_com_vel_w=SimpleNamespace(torch=support_velocity),
+        ),
+        write_root_link_pose_to_sim=lambda pose, env_ids: support_pose.copy_(pose),
+        write_root_com_velocity_to_sim=lambda velocity, env_ids: support_velocity.copy_(velocity),
+    )
 
     def drop(_env, env_ids: torch.Tensor) -> None:
         ids = held_asset.mesh_variant_ids.torch[env_ids].float()
@@ -843,7 +854,7 @@ def test_settled_pose_bank_steps_only_during_bootstrap(monkeypatch) -> None:
 
     class Scene(dict):
         _articulations = {}
-        _rigid_objects = {"held_asset": held_asset}
+        _rigid_objects = {"held_asset": held_asset, "support": support_asset}
         env_origins = torch.zeros((4, 3))
         env_origins[:, 0] = torch.arange(4, dtype=torch.float32)
 
@@ -856,12 +867,13 @@ def test_settled_pose_bank_steps_only_during_bootstrap(monkeypatch) -> None:
 
         def step(self, render: bool) -> None:
             self.steps += 1
+            torch.testing.assert_close(support_pose[:, 2], torch.full((4,), 0.0 if keep_support else 5.0))
             poses[:, 2] -= 0.01
 
     env = SimpleNamespace(
         num_envs=4,
         device="cpu",
-        scene=Scene(held_asset=held_asset),
+        scene=Scene(held_asset=held_asset, support=support_asset),
         sim=Sim(),
         cfg=SimpleNamespace(decimation=4),
         step_dt=0.04,
@@ -872,7 +884,8 @@ def test_settled_pose_bank_steps_only_during_bootstrap(monkeypatch) -> None:
         params={
             "held_asset_cfg": SceneEntityCfg("held_asset"),
             "drop_term": EventTermCfg(func=drop, mode="reset"),
-            "scene_assets": ["held_asset"],
+            "scene_assets": ["held_asset", "support"],
+            "support_assets": ("support",) if keep_support else (),
             "num_steps": 2,
         },
     )
@@ -884,6 +897,8 @@ def test_settled_pose_bank_steps_only_during_bootstrap(monkeypatch) -> None:
     monkeypatch.setattr(factory_events.reset_state, "get_reset_state", lambda *args, **kwargs: torch.empty(0))
 
     def restore(*args, **kwargs) -> None:
+        support_pose.zero_()
+        support_pose[:, 6] = 1.0
         poses.copy_(original_poses)
         velocities.copy_(original_velocities)
         held_asset.mesh_variant_ids.torch.copy_(original_variants)

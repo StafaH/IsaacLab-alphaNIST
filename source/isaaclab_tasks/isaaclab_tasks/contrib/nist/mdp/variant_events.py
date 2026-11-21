@@ -185,6 +185,7 @@ class sample_settled_asset_pose(ManagerTermBase):
         drop_term: EventTermCfg,
         scene_assets: list[str],
         num_steps: int = 20,
+        support_assets: tuple[str, ...] = (),
     ) -> None:
         if env_ids.numel() == 0:
             return
@@ -214,10 +215,9 @@ class sample_settled_asset_pose(ManagerTermBase):
         snapshot = reset_state.get_reset_state(env, all_env_ids, banked, is_relative=True)
         settled_poses = torch.empty((num_poses, 7), device=env.device)
 
-        # Leave only the table in the settling scene so the poses remain valid when the board and
-        # fixed asset are randomized later.
+        # Keep declared support geometry; park obstacles whose placements can change between candidates.
         for name in banked:
-            if name == self.cfg.params["held_asset_cfg"].name:
+            if name == self.cfg.params["held_asset_cfg"].name or name in self.cfg.params.get("support_assets", ()):
                 continue
             asset = env.scene[name]
             pose = asset.data.root_link_pose_w.torch.clone()
