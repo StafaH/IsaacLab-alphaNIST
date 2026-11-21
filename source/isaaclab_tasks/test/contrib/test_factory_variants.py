@@ -204,6 +204,7 @@ def test_symmetric_insertion_uses_equivalent_keypoints_and_shared_success() -> N
     profile_pos, profile_quat = context.sample_profile((0.0, 0.0), env_ids)
     target_pos, target_quat = math_utils.combine_frame_transforms(fixed_pos, fixed_quat, profile_pos, profile_quat)
     reset_keypoints = context._keypoint_tables["held_align"][0]
+    assert context._keypoint_tables["held_align"][1][:4].tolist() == [2, 2, 2, 2]
     reference_observation = None
     for choice in range(reset_keypoints.shape[1]):
         keypoint = reset_keypoints[:, choice]
