@@ -38,10 +38,14 @@ def _observations(num_envs=6, step=0):
     )
 
 
-def _algorithm(num_envs=6, steps=2, initial=None, multi_gpu=None, **options):
+def _algorithm(num_envs=6, steps=2, initial=None, multi_gpu=None, state_std=False, **options):
     """Use the actual runner's construction path, with small networks for CPU checks."""
     torch.manual_seed(42)
     runner = FactorySharedDecoderPPORunnerCfg()
+    if state_std:
+        from isaaclab_tasks.contrib.nist.config.ppo_sweep import _agent
+
+        runner = _agent("StateGuidedDepth", state_std=True)
     runner.num_steps_per_env = steps
     runner.actor.latent_dim = 8
     runner.actor.hidden_dim = 16
@@ -202,6 +206,36 @@ def test_single_sample_branch_advantage_normalization_stays_finite():
     metrics = algorithm.update()
     assert all(torch.isfinite(torch.tensor(value)) for value in metrics.values())
     assert metrics["state_rollout_fraction"] == 1.0
+
+
+@pytest.mark.parametrize("std_output", [-20.0, 20.0])
+def test_state_dependent_std_ppo_update_stays_finite_at_exploration_bounds(std_output):
+    algorithm, obs = _algorithm(state_std=True, alignment_coef=0.0)
+    projection = next(
+        layer for layer in reversed(list(algorithm.actor.mlp.modules())) if isinstance(layer, torch.nn.Linear)
+    )
+    with torch.no_grad():
+        projection.weight.zero_()
+        projection.bias.zero_()
+        algorithm.actor.distribution.init_mlp_weights(algorithm.actor.mlp)
+    _collect(algorithm, obs)
+    # Center actions are valid samples under the stored behavior policy. A collapsed
+    # variance makes their likelihood ratio overflow even when PPO clips the loss.
+    storage = algorithm.storage
+    storage.actions.zero_()
+    mean, std = storage.distribution_params
+    storage.actions_log_prob.copy_(
+        torch.distributions.Normal(mean, std).log_prob(storage.actions).sum(-1, keepdim=True)
+    )
+    storage.advantages = torch.ones_like(storage.advantages)
+    with torch.no_grad():
+        projection.bias[8:].fill_(std_output)
+    metrics = algorithm.update()
+    assert all(torch.isfinite(torch.tensor(value)) for value in metrics.values())
+    assert all(parameter.isfinite().all() for parameter in algorithm.actor.parameters())
+    assert all(parameter.grad is None or parameter.grad.isfinite().all() for parameter in algorithm.actor.parameters())
+    with torch.inference_mode():
+        assert algorithm.act(obs).isfinite().all()
 
 
 @pytest.mark.parametrize(

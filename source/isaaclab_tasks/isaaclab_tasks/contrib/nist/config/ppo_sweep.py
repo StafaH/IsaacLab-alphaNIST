@@ -97,8 +97,10 @@ def _agent(mode: str, state_std: bool) -> FactoryVariantPPORunnerCfg:
     }[mode]()
     if state_std:
         distribution = cfg.actor.distribution_cfg
+        # Predict bounded log-std, as in the decision-aware policy. Direct std can
+        # cross zero in one update; its 1e-6 floor makes PPO likelihoods overflow.
         cfg.actor.distribution_cfg = RslRlMLPModelCfg.HeteroscedasticGaussianDistributionCfg(
-            init_std=distribution.init_std, std_type=distribution.std_type, std_range=distribution.std_range
+            init_std=distribution.init_std, std_type="log", std_range=(0.05, 2.0)
         )
     return cfg
 
