@@ -276,11 +276,11 @@ class AssemblyVariantContext(ManagerTermBase):
         for variant in ASSEMBLY_VARIANTS:
             poses = variant.insertion_keypoint.offsets_group()
             insertion.append(poses)
-            reset_poses = poses.clone()
-            # Keep the original assembly path when sampling the authored end.
-            if variant.seating_face_height is not None:
-                reset_poses[:, 2] += variant.held_align.pos[2] - variant.seating_face_height
-            reset_insertions.append(reset_poses)
+            # Transform the authored reset alignment through the same symmetry, including reflected nut faces.
+            align = variant.held_align
+            entry = variant.insertion_keypoint.offsets[0]
+            align = entry.replace(offset=align) if isinstance(entry, SymmetryOffsets) else align
+            reset_insertions.append(KeyPointCfg(offsets=(align,)).offsets_group())
             grasps.append(variant.grasp_keypoint.offsets_group())
             grasp = variant.grasp_keypoint.offsets[0]
             middle = variant.held_grasp_middle
