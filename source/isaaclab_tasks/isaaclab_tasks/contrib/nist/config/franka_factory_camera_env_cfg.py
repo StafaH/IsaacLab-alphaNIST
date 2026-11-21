@@ -23,7 +23,7 @@ from isaaclab.utils.configclass import configclass
 from isaaclab_tasks.utils import PresetCfg, preset
 
 from ..assembly_keypoints import NIST_BOARD_CFG
-from ..factory_assets_cfg import DOMELIGHT_CFG, NIST_BOARD_TOP_HEIGHT
+from ..factory_assets_cfg import DOMELIGHT_CFG, GROUND_CFG, NIST_BOARD_TOP_HEIGHT
 from ..factory_variant_env_cfg import (
     FactoryVariantEnvCfg,
     FactoryVariantEventCfg,
@@ -153,11 +153,33 @@ _MINIMAL_LAB_DOME = AssetBaseCfg(
 
 
 @configclass
+class FactoryGroundSpawnCfg(PresetCfg):
+    default = GROUND_CFG.spawn
+    realistic_lab = UsdFileCfg(
+        usd_path=str(LAB_ASSETS / "lab_floor.usda"),
+        variants={"floor": "panorama"},
+        physics_material_path="physicsMaterial",
+        physics_material=GROUND_CFG.spawn.physics_material,
+    )
+    realistic_lab_minimal = realistic_lab
+
+
+@configclass
 class FactoryCameraSceneCfg(FrankaFactoryTrainingSceneCfg):
     depth_eye = None
     mount_board = None
-    dome_light = preset(default=DOMELIGHT_CFG, realistic_lab=None)
-    minimal_distant_light = preset(default=None, ovrtx_minimal=_MINIMAL_DISTANT_LIGHT)
+    ground = preset(
+        default=LAB_GROUND_CFG.replace(spawn=FactoryGroundSpawnCfg()),
+        legacy_scene=GROUND_CFG.replace(spawn=FactoryGroundSpawnCfg()),
+    )
+    dome_light = preset(
+        default=preset(default=DOMELIGHT_CFG, realistic_lab=None),
+        realistic_lab_minimal=preset(default=None, ovrtx=_MINIMAL_LAB_DOME),
+    )
+    minimal_distant_light = preset(
+        default=preset(default=None, ovrtx_minimal=_MINIMAL_DISTANT_LIGHT),
+        realistic_lab_minimal=preset(default=None, ovrtx=_MINIMAL_DISTANT_LIGHT, ovrtx_minimal=_MINIMAL_DISTANT_LIGHT),
+    )
     lab_lighting = preset(default=None, realistic_lab=LAB_LIGHTING_CFG)
 
 
@@ -307,7 +329,6 @@ class FactoryVisionEnvCfg(FrankaFactoryStateTeacherEnvCfg):
         scene = self.scene
         legacy_scene = scene.copy()
         legacy_resets = self.events.reset_strategies.copy()
-        scene.ground = LAB_GROUND_CFG.copy()
         scene.table = LAB_TABLE_CFG.copy()
         scene.mount_board = LAB_MOUNT_BOARD_CFG.copy()
         board = self.scene.nistboard
@@ -330,27 +351,6 @@ class FactoryVisionEnvCfg(FrankaFactoryStateTeacherEnvCfg):
             limits[axis] = tuple(shift + edge for edge in limits[axis])
         for name in ("object_collision_free", "robot_collision_free"):
             conditions[name].obstacle_cfgs.append(SceneEntityCfg("mount_board"))
-        for layout in (scene, legacy_scene):
-            ground = layout.ground
-            lab_ground = ground.replace(
-                spawn=UsdFileCfg(
-                    usd_path=str(LAB_ASSETS / "lab_floor.usda"),
-                    variants={"floor": "panorama"},
-                    physics_material_path="physicsMaterial",
-                    physics_material=ground.spawn.physics_material,
-                )
-            )
-            layout.ground = preset(default=ground, realistic_lab=lab_ground, realistic_lab_minimal=lab_ground)
-            layout.dome_light = preset(
-                default=layout.dome_light,
-                realistic_lab_minimal=preset(default=None, ovrtx=_MINIMAL_LAB_DOME),
-            )
-            layout.minimal_distant_light = preset(
-                default=layout.minimal_distant_light,
-                realistic_lab_minimal=preset(
-                    default=None, ovrtx=_MINIMAL_DISTANT_LIGHT, ovrtx_minimal=_MINIMAL_DISTANT_LIGHT
-                ),
-            )
         self.scene = preset(default=scene, legacy_scene=legacy_scene)
         self.events.reset_strategies = preset(default=self.events.reset_strategies, legacy_scene=legacy_resets)
 
