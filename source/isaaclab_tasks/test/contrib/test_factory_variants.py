@@ -205,6 +205,8 @@ def test_symmetric_insertion_uses_equivalent_keypoints_and_shared_success() -> N
         progress(env, **cfg.params)
         failed = (~progress.is_success).nonzero().flatten().tolist()
         assert not failed, [ASSEMBLY_VARIANT_NAMES[index] for index in failed]
+        torch.testing.assert_close(progress.xy_distance, torch.zeros(count), atol=1e-6, rtol=0)
+        torch.testing.assert_close(progress.z_distance, torch.zeros(count), atol=1e-6, rtol=0)
 
     gear_id = ASSEMBLY_VARIANT_NAMES.index("gear_mesh_small")
     gear_offset = torch.tensor(ASSEMBLY_VARIANTS[gear_id].held_align.pos).view(1, 3)
