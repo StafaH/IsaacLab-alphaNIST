@@ -1349,11 +1349,12 @@ def test_grasp_validation_closes_only_selected_grippers() -> None:
     validator = object.__new__(factory_events.validate_variant_reset)
     validator.robot, validator.held = robot, held
     validator.arm_joint_ids = [0, 1]
-    validator.backend = SimpleNamespace(handles_actions=False)
+    validator.backend = SimpleNamespace(
+        handles_actions=False, solver_ops=SimpleNamespace(reset_required=wp.zeros(2, dtype=wp.bool, device="cpu"))
+    )
     validator.joint_zeros = torch.zeros_like(joints)
     validator.held_zeros = torch.zeros(2, 6)
     validator.action_terms = None
-    validator.solver_reset_required = torch.zeros(2, dtype=torch.bool)
     params = VARIANT_ACCUMULATOR_RESET.params["reset_validation"].params | {"num_steps": 1, "mode": "prepare_grasp"}
     for selected in (0, 1):
         assert validator(env, torch.tensor([selected]), **params).all()

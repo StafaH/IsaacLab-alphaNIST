@@ -333,7 +333,6 @@ class validate_variant_reset(ManagerTermBase):
         self.held = env.scene[params["held_asset_cfg"].name]
         self.hand_id = params["robot_cfg"].body_ids[0]
         self.backend = env.sim.backend_manager.backend
-        self.solver_reset_required = wp.to_torch(self.backend.solver_ops.reset_required)
         fingers = params["contact_bodies_cfg"]
         names = [re.escape(self.robot.body_names[index]) for index in fingers.body_ids]
         self.contacts = SensorContact(
@@ -374,8 +373,9 @@ class validate_variant_reset(ManagerTermBase):
         close_gripper = mode in ("prepare_grasp", "grasp")
         if not env_ids.numel():
             return torch.empty(0, dtype=torch.bool, device=env.device)
-        # Reset terms initialize before ActionManager exists; bind its terms on the first precollection batch.
+        # Reset terms initialize before actions and the solver; bind them on the first precollection batch.
         if self.action_terms is None:
+            self.solver_reset_required = wp.to_torch(self.backend.solver_ops.reset_required)
             self.action_terms = {}
             for name in actions:
                 term = env.action_manager.get_term(name)
