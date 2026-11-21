@@ -5,3 +5,4 @@
 * Limited grasp-validation commands to selected candidates; inactive worlds keep open jaws.
 * Removed the duplicated BNC bayonet turn so its reset path remains continuous at the segment boundary.
 * Built reset alignment equivalents with the shared symmetry transform so flipped nuts retain their seating plane.
+* Started gear profiles at fraction zero so reset sampling cannot extrapolate below the assembled seating plane.
