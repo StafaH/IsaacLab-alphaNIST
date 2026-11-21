@@ -24,6 +24,7 @@ import isaaclab.utils.math as math_utils
 from isaaclab.managers import EventTermCfg, ManagerTermBase, ObservationTermCfg, SceneEntityCfg
 
 import isaaclab_tasks  # noqa: F401
+import isaaclab_tasks.contrib.nist.assembly_variants as factory_variants
 import isaaclab_tasks.contrib.nist.mdp.observations as factory_observations
 import isaaclab_tasks.contrib.nist.mdp.variant_events as factory_events
 import isaaclab_tasks.contrib.nist.utils.collision_analyzer as factory_collision_analyzer
@@ -367,14 +368,19 @@ def test_static_and_variant_event_compositions_remain_distinct() -> None:
     assert static.sim.render_interval == 1
     assert variant.sim.render_interval == variant.decimation
 
-    # Preserve legacy multi-gear yaw sampling; the single-asset catalog owns its finite profile.
-    with reset_state.temporary_seed(42):
-        legacy = AssemblyProfile(FactoryAssemblyProfileCfg().gear_mesh_medium)
-        _, legacy_quat = legacy.sample((0.1, 0.1), 32, "cpu")
-        variant_id = ASSEMBLY_VARIANT_NAMES.index("gear_mesh_medium")
-        _, variant_quat = AssemblyProfile(ASSEMBLY_VARIANTS[variant_id].profile).sample((0.0, 0.0), 32, "cpu")
-    assert legacy_quat[:, 2].std() > 0.2
-    torch.testing.assert_close(variant_quat, math_utils.default_orientation(32, "cpu"))
+    # The shared profile owns the corrected path; the catalog must not rewrite it by asset name.
+    catalog_source = inspect.getsource(factory_variants)
+    assert 'name.startswith("gear_mesh_")' not in catalog_source
+    assert "strip_insertion_twist" not in catalog_source
+    profiles = FactoryAssemblyProfileCfg()
+    for name in ("gear_mesh_small", "gear_mesh_medium", "gear_mesh_large"):
+        variant = ASSEMBLY_VARIANTS[ASSEMBLY_VARIANT_NAMES.index(name)]
+        profile = getattr(profiles, name)
+        assert variant.profile.to_dict() == profile.to_dict()
+        assert all(segment.fraction == (0.0, 1.0) and segment.start_sampler is None for segment in profile.segments)
+        with reset_state.temporary_seed(42):
+            _, quat = AssemblyProfile(profile).sample((0.0, 0.0), 32, "cpu")
+        torch.testing.assert_close(quat, math_utils.default_orientation(32, "cpu"))
 
 
 def test_clone_strategy_only_emits_matching_pair_indices() -> None:

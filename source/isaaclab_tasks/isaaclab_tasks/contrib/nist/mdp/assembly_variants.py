@@ -79,8 +79,8 @@ def _evaluate_insertion(
     pos = local_p + wp.quat_rotate(local_q, wp.transform_get_translation(best))
 
     if observe:
-        if mode == 3:
-            # Round rods alone discard twist. Thread/tooth phase affects contact.
+        if mode == 2:
+            # A declared continuous axis removes unobservable twist.
             axial = axis * wp.dot(wp.vec3f(best_q[0], best_q[1], best_q[2]), axis)
             twist = wp.normalize(wp.quatf(axial[0], axial[1], axial[2], best_q[3]))
             best_q = best_q * wp.quat_inverse(twist)
@@ -121,9 +121,7 @@ def pack_insertion_geometry(
     )
 
 
-def insertion_axis_and_mode(
-    keypoint: KeyPointCfg, count: int, strip_twist: bool
-) -> tuple[tuple[float, float, float], int]:
+def insertion_axis_and_mode(keypoint: KeyPointCfg, count: int) -> tuple[tuple[float, float, float], int]:
     axis = next(
         (
             axis
@@ -134,8 +132,8 @@ def insertion_axis_and_mode(
         ),
         None,
     )
-    # Fixed frame, discrete equivalents, free axis, or free axis with observation twist removed.
-    mode = 3 if strip_twist else 2 if axis else int(count > 1)
+    # Fixed frame, discrete equivalents, or a continuous axial equivalence.
+    mode = 2 if axis else int(count > 1)
     return axis or (0.0, 0.0, 1.0), mode
 
 
@@ -286,7 +284,7 @@ class AssemblyVariantContext(ManagerTermBase):
             ):
                 pos, quat = offset.combine(*transforms)
                 keypoints[name].append(torch.cat((pos, quat), dim=-1))
-            axis, mode = insertion_axis_and_mode(variant.insertion_keypoint, len(poses), variant.strip_insertion_twist)
+            axis, mode = insertion_axis_and_mode(variant.insertion_keypoint, len(poses))
             axes.append(axis)
             modes.append(mode)
 

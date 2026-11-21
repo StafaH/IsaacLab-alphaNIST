@@ -266,9 +266,9 @@ class target_asset_pose_in_root_asset_frame(ManagerTermBase):
                 group = torch.tensor([target_offset.pose])
                 goal, axis, mode = root_offset, (0.0, 0.0, 1.0), -1  # Preserve the directed frame's quaternion.
             else:
-                keypoint, goal, strip_twist = insertion
+                keypoint, goal = insertion
                 group = keypoint.offsets_group()
-                axis, mode = insertion_axis_and_mode(keypoint, len(group), strip_twist)
+                axis, mode = insertion_axis_and_mode(keypoint, len(group))
             tip = torch.tensor([root_offset.pose])
             assembled = torch.tensor([goal.pose])
             self._geometry = pack_insertion_geometry([group], assembled, tip, [axis], [mode], self.device)

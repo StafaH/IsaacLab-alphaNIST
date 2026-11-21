@@ -34,11 +34,7 @@ from .factory_scenes_cfg import FactorySceneCfg
 from .reset_env_cfg import ACCUMULATOR_RESET
 
 _INSERTION_GEOMETRY = {
-    variant.name: (
-        variant.insertion_keypoint,
-        AssemblyProfile(variant.profile).assembled_offset,
-        variant.strip_insertion_twist,
-    )
+    variant.name: (variant.insertion_keypoint, AssemblyProfile(variant.profile).assembled_offset)
     for variant in ASSEMBLY_VARIANTS
 }
 
