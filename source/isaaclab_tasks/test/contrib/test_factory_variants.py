@@ -208,6 +208,17 @@ def test_symmetric_insertion_uses_equivalent_keypoints_and_shared_success() -> N
         torch.testing.assert_close(progress.xy_distance, torch.zeros(count), atol=1e-6, rtol=0)
         torch.testing.assert_close(progress.z_distance, torch.zeros(count), atol=1e-6, rtol=0)
 
+    # Keyed connectors have no axial yaw equivalence; a correct tip position alone is insufficient.
+    keyed_ids = [ASSEMBLY_VARIANT_NAMES.index(name) for name in ("usba", "waterproof", "dsub", "rj45")]
+    for yaw, expected in ((0.0, True), (np.pi / 2, False), (np.pi, False)):
+        local_quat = math_utils.quat_from_euler_xyz(torch.zeros(count), torch.zeros(count), torch.full((count,), yaw))
+        local_pos = -math_utils.quat_apply(local_quat, offsets)
+        position, rotation = math_utils.combine_frame_transforms(assembled_pos, assembled_quat, local_pos, local_quat)
+        held_pos.copy_(position)
+        held_quat.copy_(rotation)
+        progress(env, **cfg.params)
+        torch.testing.assert_close(progress.is_success[keyed_ids], torch.full((len(keyed_ids),), expected))
+
     gear_id = ASSEMBLY_VARIANT_NAMES.index("gear_mesh_small")
     gear_offset = torch.tensor(ASSEMBLY_VARIANTS[gear_id].held_align.pos).view(1, 3)
     for roll, expected in ((0.0, True), (np.pi, False)):

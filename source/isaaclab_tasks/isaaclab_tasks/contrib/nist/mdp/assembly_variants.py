@@ -92,11 +92,7 @@ def _evaluate_insertion(
     else:
         error = float(0.0)
         x, y, z, w = best_q[0], best_q[1], best_q[2], best_q[3]
-        if mode == 0:
-            roll = wp.atan2(2.0 * (w * x + y * z), 1.0 - 2.0 * (x * x + y * y))
-            pitch = wp.asin(wp.clamp(2.0 * (w * y - z * x), -1.0, 1.0))
-            error = wp.abs(roll) + wp.abs(pitch)
-        elif mode == 1:
+        if mode <= 1:
             error = 2.0 * wp.atan2(wp.length(wp.vec3f(x, y, z)), wp.abs(w))
         else:
             rotated = wp.quat_rotate(best_q, axis)
