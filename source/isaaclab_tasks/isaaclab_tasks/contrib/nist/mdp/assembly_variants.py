@@ -271,22 +271,20 @@ class AssemblyVariantContext(ManagerTermBase):
         return self.combine(name, pos, quat, env_ids)
 
     def _prepare_symmetry(self, device: str) -> None:
-        insertion, reset_insertions, grasps, grasp_middles = [], [], [], []
+        insertion = []
+        keypoints = {name: [] for name in ("held_align", "held_grasp_point", "held_grasp_middle")}
         axes, modes = [], []
         for variant in ASSEMBLY_VARIANTS:
             poses = variant.insertion_keypoint.offsets_group()
             insertion.append(poses)
-            # Transform the authored reset alignment through the same symmetry, including reflected nut faces.
-            align = variant.held_align
-            entry = variant.insertion_keypoint.offsets[0]
-            align = entry.replace(offset=align) if isinstance(entry, SymmetryOffsets) else align
-            reset_insertions.append(KeyPointCfg(offsets=(align,)).offsets_group())
-            grasps.append(variant.grasp_keypoint.offsets_group())
-            grasp = variant.grasp_keypoint.offsets[0]
-            middle = variant.held_grasp_middle
-            if isinstance(grasp, SymmetryOffsets):
-                middle = grasp.replace(offset=middle)
-            grasp_middles.append(KeyPointCfg(offsets=(middle,)).offsets_group())
+            reference = variant.held_align
+            if variant.seating_face_height is not None:
+                reference = reference.replace(pos=(*reference.pos[:2], variant.seating_face_height))
+            # Each candidate defines a full rigid transform C_i * inverse(reference).
+            transforms = reference.subtract(poses[:, :3], poses[:, 3:])
+            for name, groups in keypoints.items():
+                pos, quat = getattr(variant, name).combine(*transforms)
+                groups.append(torch.cat((pos, quat), dim=-1))
             axis, mode = insertion_axis_and_mode(variant.insertion_keypoint, len(poses), variant.strip_insertion_twist)
             axes.append(axis)
             modes.append(mode)
@@ -295,11 +293,7 @@ class AssemblyVariantContext(ManagerTermBase):
         assembled = self._offsets[:, _OFFSET_NAMES.index("assembled")]
         self.insertion_geometry = pack_insertion_geometry(insertion, assembled, tip, axes, modes, device)
         self._keypoint_tables = {}
-        for name, groups in (
-            ("held_align", reset_insertions),
-            ("held_grasp_point", grasps),
-            ("held_grasp_middle", grasp_middles),
-        ):
+        for name, groups in keypoints.items():
             width = max(len(group) for group in groups)
             poses = torch.stack([torch.cat((group, group[:1].expand(width - len(group), -1))) for group in groups])
             counts = torch.tensor([len(group) for group in groups], device=device)
