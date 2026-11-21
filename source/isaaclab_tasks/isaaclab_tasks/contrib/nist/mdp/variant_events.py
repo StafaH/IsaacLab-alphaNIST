@@ -170,7 +170,7 @@ def reset_variant_held_asset_on_fixed_asset(
 
 
 class sample_settled_asset_pose(ManagerTermBase):
-    """Sample held-asset resting poses collected before reset-state generation."""
+    """Collect resting poses in each environment's own physical domain and support scene."""
 
     def __init__(self, cfg: EventTermCfg, env: ManagerBasedRLEnv):
         super().__init__(cfg, env)
@@ -186,6 +186,7 @@ class sample_settled_asset_pose(ManagerTermBase):
         scene_assets: list[str],
         num_steps: int = 20,
         support_assets: tuple[str, ...] = (),
+        poses_per_variant: int = 2,
     ) -> None:
         if env_ids.numel() == 0:
             return
@@ -194,8 +195,8 @@ class sample_settled_asset_pose(ManagerTermBase):
 
         variant_ids = self._held_asset.mesh_variant_ids.torch[env_ids].long()
         assert self._settled_poses is not None
-        pose_ids = torch.randint(self._settled_poses.shape[1], (len(env_ids),), device=env.device)
-        pose = self._settled_poses[variant_ids, pose_ids]
+        pose_ids = torch.randint(self._settled_poses.shape[2], (len(env_ids),), device=env.device)
+        pose = self._settled_poses[env_ids, variant_ids, pose_ids]
         pose[:, :3] += env.scene.env_origins[env_ids]
         self._held_asset.write_root_link_pose_to_sim(pose, env_ids=env_ids)
         self._held_asset.write_root_com_velocity_to_sim(
@@ -204,46 +205,56 @@ class sample_settled_asset_pose(ManagerTermBase):
 
     def _precollect(self) -> None:
         env = self._env
-        drop_term: EventTermCfg = self.cfg.params["drop_term"]
-        scene_assets: list[str] = self.cfg.params["scene_assets"]
-        num_steps: int = self.cfg.params["num_steps"]
+        params = self.cfg.params
+        drop_term: EventTermCfg = params["drop_term"]
+        num_steps: int = params["num_steps"]
         num_variants = self._held_asset.num_mesh_variants
-        poses_per_variant = max(env.num_envs // num_variants, 1)
-        num_poses = poses_per_variant * num_variants
+        poses_per_variant: int = params["poses_per_variant"]
+        if poses_per_variant < 1:
+            raise ValueError("poses_per_variant must be positive.")
         all_env_ids = torch.arange(env.num_envs, device=env.device)
-        banked = sorted((set(env.scene._articulations) | set(env.scene._rigid_objects)) & set(scene_assets))
+        scene_assets = set(env.scene._articulations) | set(env.scene._rigid_objects)
+        banked = sorted(scene_assets & set(params["scene_assets"]))
         snapshot = reset_state.get_reset_state(env, all_env_ids, banked, is_relative=True)
-        settled_poses = torch.empty((num_poses, 7), device=env.device)
+        poses = torch.empty((env.num_envs, num_variants, poses_per_variant, 7), device=env.device)
 
-        # Keep declared support geometry; park obstacles whose placements can change between candidates.
+        # Keep declared support geometry; park obstacles whose placements change between candidates.
+        parked_assets = []
+        parked_articulations = []
         for name in banked:
-            if name == self.cfg.params["held_asset_cfg"].name or name in self.cfg.params.get("support_assets", ()):
+            if name == params["held_asset_cfg"].name or name in params.get("support_assets", ()):
                 continue
             asset = env.scene[name]
             pose = asset.data.root_link_pose_w.torch.clone()
-            pose[:, 2] = env.scene.env_origins[:, 2] + 5.0
-            asset.write_root_link_pose_to_sim(pose, env_ids=all_env_ids)
-            asset.write_root_com_velocity_to_sim(torch.zeros_like(asset.data.root_com_vel_w.torch), env_ids=all_env_ids)
+            pose[:, 2] = env.scene.env_origins[:, 2] + 5.0 + 2.0 * len(parked_assets)
+            parked_assets.append((asset, pose, torch.zeros_like(asset.data.root_com_vel_w.torch)))
+            if name in env.scene._articulations:
+                joints = asset.data.default_joint_pos.torch
+                parked_articulations.append((asset, joints, torch.zeros_like(joints)))
 
         substeps = 1 if env.sim.physics_manager.handles_decimation() else env.cfg.decimation
-        for start in range(0, num_poses, env.num_envs):
-            variant_ids = (torch.arange(env.num_envs, device=env.device) + start).remainder(num_variants)
-            self._held_asset.write_mesh_variant_to_sim(variant_ids.to(torch.int32), all_env_ids)
-            apply_variant_asset_properties(env, all_env_ids, held_only=True)
-            drop_term.func(env, all_env_ids, **drop_term.params)
-            for _ in range(num_steps * substeps):
-                env.sim.step(render=False)
-            env.scene.update(dt=env.step_dt)
-
-            count = min(env.num_envs, num_poses - start)
-            pose = self._held_asset.data.root_link_pose_w.torch[:count].clone()
-            pose[:, :3] -= env.scene.env_origins[:count]
-            settled_poses[start : start + count] = pose
+        for variant in range(num_variants):
+            variant_ids = torch.full((env.num_envs,), variant, dtype=torch.int32, device=env.device)
+            for sample in range(poses_per_variant):
+                # Each drop starts from the same scene snapshot, including the parked robot's joint state.
+                reset_state.set_reset_state(env, snapshot, all_env_ids, banked, is_relative=True)
+                for asset, pose, velocity in parked_assets:
+                    asset.write_root_link_pose_to_sim(pose, env_ids=all_env_ids)
+                    asset.write_root_com_velocity_to_sim(velocity, env_ids=all_env_ids)
+                for asset, joints, velocities in parked_articulations:
+                    asset.write_joint_state_to_sim(joints, velocities, env_ids=all_env_ids)
+                self._held_asset.write_mesh_variant_to_sim(variant_ids, all_env_ids)
+                apply_variant_asset_properties(env, all_env_ids)
+                drop_term.func(env, all_env_ids, **drop_term.params)
+                for _ in range(num_steps * substeps):
+                    env.sim.step(render=False)
+                env.scene.update(dt=env.step_dt * num_steps)
+                poses[:, variant, sample] = self._held_asset.data.root_link_pose_w.torch
+                poses[:, variant, sample, :3] -= env.scene.env_origins
 
         reset_state.set_reset_state(env, snapshot, all_env_ids, banked, is_relative=True)
         apply_variant_asset_properties(env, all_env_ids)
-
-        self._settled_poses = settled_poses.view(poses_per_variant, num_variants, 7).transpose(0, 1).contiguous()
+        self._settled_poses = poses
 
 
 def reset_variant_held_asset_in_gripper(
@@ -310,7 +321,7 @@ class validate_variant_reset(ManagerTermBase):
     The contact query belongs only to precollection: it is not registered for per-step sensor updates.
     Preparation holds sampled arm and object poses while the fingers close. Validation then releases
     those holds and checks the restored state using the existing actions, without advancing gaze actions
-    or episode managers.
+    or episode managers. Resting starts must remain still with open jaws.
     """
 
     def __init__(self, cfg: ManagerTermBaseCfg, env: ManagerBasedRLEnv):
@@ -344,16 +355,21 @@ class validate_variant_reset(ManagerTermBase):
         held_asset_cfg: SceneEntityCfg,
         actions: dict[str, float],
         num_steps: int,
-        ungrasped_num_steps: int,
+        unheld_num_steps: int,
         ungrasped_actions: dict[str, float],
         joint_limit_tolerance: float,
         confirmation_steps: int,
         force_threshold: float,
         max_drift: float,
         max_speed: float,
-        prepare: bool = False,
-        check_grasp: bool = True,
+        max_angular_speed: float,
+        max_rotation_drift: float,
+        mode: Literal["prepare_grasp", "grasp", "rest", "unheld"] = "unheld",
     ) -> torch.Tensor:
+        if mode not in ("prepare_grasp", "grasp", "rest", "unheld"):
+            raise ValueError(f"Unknown reset validation mode {mode!r}.")
+        prepare = mode == "prepare_grasp"
+        close_gripper = mode in ("prepare_grasp", "grasp")
         if not env_ids.numel():
             return torch.empty(0, dtype=torch.bool, device=env.device)
         # Reset terms initialize before ActionManager exists; bind its terms on the first precollection batch.
@@ -372,26 +388,29 @@ class validate_variant_reset(ManagerTermBase):
             arm_velocities = self.joint_zeros[env_ids][:, self.arm_joint_ids]
             held_pose = self.held.data.root_link_pose_w.torch[env_ids]
             held_velocity = self.held_zeros[env_ids]
-        elif check_grasp:
+        elif mode == "grasp":
             hand = self.robot.data.body_link_pose_w.torch[env_ids, self.hand_id]
             relative = math_utils.quat_apply_inverse(
                 hand[:, 3:], self.held.data.root_link_pos_w.torch[env_ids] - hand[:, :3]
             )
+        elif mode == "rest":
+            rest_pose = self.held.data.root_link_pose_w.torch[env_ids]
         valid = torch.ones(env_ids.numel(), dtype=torch.bool, device=env.device)
         substeps = 1 if env.sim.physics_manager.handles_decimation() else env.cfg.decimation
-        num_steps = num_steps if check_grasp else ungrasped_num_steps
+        num_steps = unheld_num_steps if mode == "unheld" else num_steps
         limits = self.robot.data.joint_pos_limits.torch[env_ids]
         for step in range(num_steps):
             for term, held, ungrasped in self.action_terms:
-                term.process_actions(held if check_grasp else ungrasped)
+                term.process_actions(held if close_gripper else ungrasped)
             for _ in range(substeps):
                 if prepare:
                     self.robot.write_joint_state_to_sim(arm_positions, arm_velocities, self.arm_joint_ids, env_ids)
                     self.held.write_root_link_pose_to_sim(held_pose, env_ids)
                     self.held.write_root_com_velocity_to_sim(held_velocity, env_ids)
-                for term, _, _ in self.action_terms:
-                    term.apply_actions()
-                env.scene.write_data_to_sim()
+                if not self.backend.handles_actions:
+                    for term, _, _ in self.action_terms:
+                        term.apply_actions()
+                    env.scene.write_data_to_sim()
                 env.sim.step(render=False)
                 env.scene.update(env.step_dt / substeps)
             positions = self.robot.data.joint_pos.torch[env_ids]
@@ -401,7 +420,7 @@ class validate_variant_reset(ManagerTermBase):
             valid &= self.held.data.root_com_vel_w.torch[env_ids].isfinite().all(dim=-1)
             valid &= (positions >= limits[..., 0] - joint_limit_tolerance).all(dim=-1)
             valid &= (positions <= limits[..., 1] + joint_limit_tolerance).all(dim=-1)
-            if check_grasp and not prepare and step >= num_steps - confirmation_steps:
+            if mode == "grasp" and step >= num_steps - confirmation_steps:
                 self.contacts.update(
                     self.backend.state_0, self.backend.contacts, observables=self.backend.contact_observables
                 )
@@ -411,13 +430,20 @@ class validate_variant_reset(ManagerTermBase):
         if prepare:
             self.robot.write_joint_state_to_sim(arm_positions, arm_velocities, self.arm_joint_ids, env_ids)
             self.held.write_root_link_pose_to_sim(held_pose, env_ids)
-        elif check_grasp:
+        elif mode == "grasp":
             hand = self.robot.data.body_link_pose_w.torch[env_ids, self.hand_id]
             final = math_utils.quat_apply_inverse(
                 hand[:, 3:], self.held.data.root_link_pos_w.torch[env_ids] - hand[:, :3]
             )
             valid &= (final - relative).norm(dim=-1) < max_drift
             valid &= self.held.data.root_com_vel_w.torch[env_ids, :3].norm(dim=-1) < max_speed
+        elif mode == "rest":
+            pose = self.held.data.root_link_pose_w.torch[env_ids]
+            velocity = self.held.data.root_com_vel_w.torch[env_ids]
+            valid &= (pose[:, :3] - rest_pose[:, :3]).norm(dim=-1) < max_drift
+            valid &= math_utils.quat_error_magnitude(pose[:, 3:], rest_pose[:, 3:]) < max_rotation_drift
+            valid &= velocity[:, :3].norm(dim=-1) < max_speed
+            valid &= velocity[:, 3:].norm(dim=-1) < max_angular_speed
         # Restore the motionless reset convention after the physics trial.
         self.robot.write_joint_velocity_to_sim(self.joint_zeros[env_ids], env_ids=env_ids)
         self.held.write_root_com_velocity_to_sim(self.held_zeros[env_ids], env_ids=env_ids)

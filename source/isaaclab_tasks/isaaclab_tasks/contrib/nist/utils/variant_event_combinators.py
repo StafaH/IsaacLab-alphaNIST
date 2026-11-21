@@ -40,7 +40,7 @@ class variant_reset_accumulator(ManagerTermBase):
         super().__init__(cfg, env)
         self.acceptance_conditions = cfg.params["acceptance_conditions"]
         self.reset_validation = cfg.params.get("reset_validation")
-        self.grasp_reset_labels = cfg.params.get("grasp_reset_labels", ())
+        self.validation_modes = cfg.params.get("validation_modes", {})
 
         reset_assets = list(cfg.params["reset_assets"])
         self._requested_reset_assets = reset_assets
@@ -94,7 +94,7 @@ class variant_reset_accumulator(ManagerTermBase):
         report: bool = False,
         monitor_exclude_terms: list[str] | tuple[str, ...] = (),
         reset_validation: ManagerTermBaseCfg | None = None,
-        grasp_reset_labels: tuple[str, ...] = (),
+        validation_modes: dict[str, str] | None = None,
     ):
         if env_ids is None or isinstance(env_ids, slice):
             env_ids = torch.arange(env.num_envs, device=env.device)[env_ids if env_ids is not None else slice(None)]
@@ -186,6 +186,11 @@ class variant_reset_accumulator(ManagerTermBase):
         capacity = self.state_data.shape[0]
         all_env_ids = torch.arange(env.num_envs, device=env.device)
         all_tag_indices = tag_choice.term_samples
+        modes = ("grasp", "rest", "unheld")
+        tag_modes = torch.tensor(
+            [modes.index(self.validation_modes.get(label, "unheld")) for label in self.state_tag_names],
+            device=env.device,
+        )
         state_counts = torch.zeros(env.num_envs, dtype=torch.long, device=env.device)
         state_size = 0
         counts = torch.zeros(self._num_cells, dtype=torch.long, device=env.device)
@@ -208,34 +213,25 @@ class variant_reset_accumulator(ManagerTermBase):
             states = reset_state.get_reset_state(env, all_env_ids, self.reset_assets, is_relative=True)
             valid_mask &= states.isfinite().all(dim=1)
             if self.reset_validation is not None:
-                grasp_mask = torch.zeros_like(valid_mask)
-                for tag, label in enumerate(self.state_tag_names):
-                    if label in self.grasp_reset_labels:
-                        grasp_mask |= all_tag_indices == tag
-                grasp_ids = all_env_ids[valid_mask & grasp_mask & (state_counts < self._states_per_env)]
                 validation = self.reset_validation
-                valid_mask[grasp_ids] &= validation.func(env, grasp_ids, **(validation.params | {"prepare": True}))
-                states[grasp_ids] = reset_state.get_reset_state(env, grasp_ids, self.reset_assets, is_relative=True)
-                valid_mask[grasp_ids] &= states[grasp_ids].isfinite().all(dim=1)
-                grasp_ids = grasp_ids[valid_mask[grasp_ids]]
-                # Validate the serialized, motionless state that training will actually restore.
-                reset_state.set_reset_state(env, states[grasp_ids], grasp_ids, self.reset_assets, is_relative=True)
-                apply_variant_asset_properties(env, grasp_ids)
-                env.sim.forward()
-                for condition in self.acceptance_conditions.values():
-                    condition_func = condition if callable(condition) else condition.func
-                    valid_mask[grasp_ids] &= condition_func(env, grasp_ids)
-                valid_mask[grasp_ids] &= validation.func(env, grasp_ids, **(validation.params | {"prepare": False}))
-
-                ungrasped_ids = all_env_ids[valid_mask & ~grasp_mask & (state_counts < self._states_per_env)]
-                reset_state.set_reset_state(
-                    env, states[ungrasped_ids], ungrasped_ids, self.reset_assets, is_relative=True
-                )
-                apply_variant_asset_properties(env, ungrasped_ids)
-                env.sim.forward()
-                valid_mask[ungrasped_ids] &= validation.func(
-                    env, ungrasped_ids, **(validation.params | {"prepare": False, "check_grasp": False})
-                )
+                candidate_modes = tag_modes[all_tag_indices]
+                for index, mode in enumerate(modes):
+                    selected = valid_mask & (candidate_modes == index) & (state_counts < self._states_per_env)
+                    ids = all_env_ids[selected]
+                    if mode == "grasp":
+                        valid_mask[ids] &= validation.func(env, ids, **(validation.params | {"mode": "prepare_grasp"}))
+                        states[ids] = reset_state.get_reset_state(env, ids, self.reset_assets, is_relative=True)
+                        valid_mask[ids] &= states[ids].isfinite().all(dim=1)
+                        ids = ids[valid_mask[ids]]
+                    # Replay the serialized, motionless state in its source physical domain.
+                    reset_state.set_reset_state(env, states[ids], ids, self.reset_assets, is_relative=True)
+                    apply_variant_asset_properties(env, ids)
+                    env.sim.forward()
+                    if mode == "grasp":
+                        for condition in self.acceptance_conditions.values():
+                            condition_func = condition if callable(condition) else condition.func
+                            valid_mask[ids] &= condition_func(env, ids)
+                    valid_mask[ids] &= validation.func(env, ids, **(validation.params | {"mode": mode}))
 
             valid_mask &= state_counts < self._states_per_env
             valid_env_ids = all_env_ids[valid_mask]
@@ -274,9 +270,9 @@ class variant_reset_accumulator(ManagerTermBase):
         )
         del self.cfg.params["reset_term"]
         self.cfg.params.pop("reset_validation", None)
-        self.cfg.params.pop("grasp_reset_labels", None)
+        self.cfg.params.pop("validation_modes", None)
         self.reset_validation = None
-        self.grasp_reset_labels = ()
+        self.validation_modes = {}
         self.precollecting_phase = False
 
     def _sample_marginally_balanced(self, env_ids: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
