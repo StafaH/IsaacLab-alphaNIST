@@ -134,11 +134,25 @@ def test_wrapper_reset_step_and_timeout(
                 _assert_observation_buffer(env)
                 assert ("time_outs" in extras[0]) is not finite_horizon
                 if not finite_horizon:
-                    torch.testing.assert_close(extras[0]["time_outs"], raw_env.unwrapped.reset_time_outs)
+                    torch.testing.assert_close(
+                        extras[0]["time_outs"], raw_env.unwrapped.reset_time_outs & ~raw_env.unwrapped.reset_terminated
+                    )
             elif library == "sb3" and bool(dones.any()):
                 for index in np.flatnonzero(dones):
                     assert extras[0][index]["terminal_observation"] is not None
     assert saw_done, "The short episode must exercise automatic reset"
+    if library == "rsl_rl" and not finite_horizon:
+        # A true termination at the time limit must not receive a timeout bootstrap.
+        base = raw_env.unwrapped
+        robot = base.scene["robot"]
+        positions = robot.data.joint_pos.torch.clone()
+        cart_ids, _ = robot.find_joints("slider_to_cart")
+        positions[0, cart_ids] = 4.0
+        robot.write_joint_state_to_sim(positions, torch.zeros_like(positions))
+        base.episode_length_buf[:] = base.max_episode_length - 1
+        _, _, dones, extras = env.step(torch.zeros((_NUM_ENVS, 1), device=base.device))
+        assert dones.tolist() == [1, 1]
+        assert extras["time_outs"].tolist() == [False, True]
 
 
 def test_torchrl_actor_uses_unbatched_action_bounds() -> None:

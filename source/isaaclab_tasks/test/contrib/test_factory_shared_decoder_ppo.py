@@ -117,7 +117,7 @@ def test_episode_routes_likelihoods_and_frozen_targets_survive_storage_shuffling
 @pytest.mark.parametrize("terminal_observation", [True, False])
 def test_timeout_bootstrap_uses_old_branch_and_terminal_state_when_available(terminal_observation):
     algorithm, obs = _algorithm(
-        num_envs=2, state_rollout_prob=1.0, schedule_start=0, schedule_end=1, gamma=0.9, lam=1.0
+        num_envs=3, state_rollout_prob=1.0, schedule_start=0, schedule_end=1, gamma=0.9, lam=1.0
     )
     # Build an analytic critic V_visual = 2 + x; V_state = 5 + 2*x.
     critic = algorithm.critic
@@ -135,18 +135,26 @@ def test_timeout_bootstrap_uses_old_branch_and_terminal_state_when_available(ter
         algorithm.schedule_updates = 1
         reset_obs = obs.clone()
         reset_obs["policy"][0, 0] = 100
-        extras = {"time_outs": torch.tensor([True, False])}
+        extras = {"time_outs": torch.tensor([True, False, False])}
         if terminal_observation:
             terminal = obs.clone()
             terminal["policy"][0, 0] = 3
+            # Solver failures terminate without a bootstrap; their pre-reset state may be invalid.
+            for value in terminal.values():
+                value[2] = float("nan")
             extras["final_obs"] = terminal.to_dict()
-        algorithm.process_env_step(reset_obs, torch.ones(2), torch.tensor([True, False]), extras)
+        algorithm.process_env_step(reset_obs, torch.ones(3), torch.tensor([True, False, True]), extras)
         algorithm.act(reset_obs)
-        algorithm.process_env_step(obs, torch.full((2,), 2.0), torch.ones(2).bool(), {})
+        # With no timeouts, no terminal state is needed, even when all final observations are invalid.
+        extras = {}
+        if terminal_observation:
+            extras = {"time_outs": torch.zeros(3).bool(), "final_obs": {k: v * float("nan") for k, v in obs.items()}}
+        algorithm.process_env_step(obs, torch.full((3,), 2.0), torch.ones(3).bool(), extras)
         algorithm.compute_returns(obs)
     bootstrap = 11.0 if terminal_observation else 7.0
     torch.testing.assert_close(algorithm.storage.returns[:, 0, 0], torch.tensor([1 + 0.9 * bootstrap, 2.0]))
     torch.testing.assert_close(algorithm.storage.returns[:, 1, 0], torch.tensor([2.8, 2.0]))
+    torch.testing.assert_close(algorithm.storage.returns[:, 2, 0], torch.tensor([1.0, 2.0]))
     torch.testing.assert_close(algorithm.storage.values[:, 0, 0], torch.tensor([7.0, 102.0]))
 
 
@@ -227,7 +235,7 @@ def test_numerical_diagnostics_locate_first_invalid_boundary(source, tmp_path, c
             terminal = obs.clone()
             terminal["policy"][2, 0] = float("nan")
             dones = torch.tensor([False, False, True, False, False, False])
-            extras = {"final_obs": terminal.to_dict(), "time_outs": torch.zeros(6).bool()}
+            extras = {"final_obs": terminal.to_dict(), "time_outs": dones.clone()}
             with pytest.raises(FloatingPointError, match="forward_input.critic"):
                 algorithm.process_env_step(obs, torch.ones(6), dones, extras)
     else:
@@ -243,7 +251,8 @@ def test_numerical_diagnostics_locate_first_invalid_boundary(source, tmp_path, c
         assert saved["report"]["phase"] == "timeout_bootstrap"
         assert saved["samples"]["policy"].isfinite().all()
         assert not saved["samples"]["terminal.policy"].isfinite().all()
-        assert not saved["samples"]["time_outs"].any()
+        assert saved["samples"]["time_outs"].all()
+        assert saved["samples"]["timeout_env_ids"].tolist() == [2]
     elif source == "rollout":
         assert saved["report"]["sample_rows"] == [2]
 

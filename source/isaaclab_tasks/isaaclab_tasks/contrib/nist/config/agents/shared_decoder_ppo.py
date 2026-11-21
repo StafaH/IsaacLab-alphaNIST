@@ -217,17 +217,26 @@ class SharedDecoderPPO(PPO):
             self._episode_counts[branch, 1] += (selected * successes).sum()
             self._episode_counts[branch, 2] += (self._state_episode_mask == bool(branch)).sum()
         # Prefer terminal observations when available; otherwise retain the base PPO timeout convention.
-        if "final_obs" in extras and "time_outs" in extras and finished.any():
-            terminal_obs = TensorDict(extras["final_obs"], batch_size=obs.batch_size, device=self.device)
-            if self.debug_numerics_dir is not None:
-                self._debug_phase = "timeout_bootstrap"
-                self._debug_context.update({f"terminal.{key}": value for key, value in terminal_obs.items()})
-                self._debug_context["time_outs"] = extras["time_outs"]
-            terminal_values = self.critic(self._with_branch(terminal_obs)).detach().squeeze(-1)
-            rewards = rewards + self.gamma * terminal_values * extras["time_outs"].view(-1).to(self.device)
-            if self.debug_numerics_dir is not None:
-                self._debug_context["terminal_values"] = terminal_values
-                self._check_finite("bootstrapped_rewards", {"rewards": rewards})
+        if "final_obs" in extras and "time_outs" in extras:
+            timeouts = extras["time_outs"].view(-1).to(self.device).bool() & finished
+            if timeouts.any():
+                terminal_obs = TensorDict(extras["final_obs"], batch_size=obs.batch_size, device=self.device)
+                routed_terminal_obs = self._with_branch(terminal_obs)[timeouts]
+                if self.debug_numerics_dir is not None:
+                    self._debug_phase = "timeout_bootstrap"
+                    self._debug_context = {key: value[timeouts] for key, value in self._debug_context.items()}
+                    self._debug_context.update(
+                        {f"terminal.{key}": value for key, value in terminal_obs[timeouts].items()}
+                    )
+                    self._debug_context["time_outs"] = timeouts[timeouts]
+                    self._debug_context["timeout_env_ids"] = timeouts.nonzero().flatten()
+                # Failed physics states may contain NaNs. Only truncated episodes have a terminal value.
+                terminal_values = self.critic(routed_terminal_obs).detach().squeeze(-1)
+                rewards = rewards.clone()
+                rewards[timeouts] += self.gamma * terminal_values
+                if self.debug_numerics_dir is not None:
+                    self._debug_context["terminal_values"] = terminal_values
+                    self._check_finite("bootstrapped_rewards", {"rewards": rewards[timeouts]})
             extras = {key: value for key, value in extras.items() if key != "time_outs"}
         super().process_env_step(obs, rewards, dones, extras)
         sampled = torch.rand(finished.shape, device=self.device) < self.state_rollout_prob
