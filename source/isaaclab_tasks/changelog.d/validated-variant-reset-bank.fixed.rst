@@ -8,3 +8,5 @@
 * Started gear profiles at fraction zero so reset sampling cannot extrapolate below the assembled seating plane.
 * Rejected solver-reported failures during validation even when the sampled pose buffers remain finite.
 * Reset collision queries triangulate mixed polygon meshes, preserving the USB-A socket cavity instead of inventing faces.
+* Declared phase-aware nut insertion poses and 20-, 40-, and 60-fold gear symmetry, deriving reset and grasp frames
+  from the same complete candidate transforms and removing continuous gear yaw noise.

@@ -144,6 +144,7 @@ def test_symmetric_insertion_uses_equivalent_keypoints_and_shared_success() -> N
     upper = torch.tensor([0.008017, 0.015842, 0.023012, 0.025656])
     plane = torch.tensor([0.013190, 0.018038, 0.021787, 0.024656])
     for flipped in (False, True):
+        phases = torch.deg2rad(torch.tensor([101.0, 247.0, 90.0, 59.0] if flipped else [-14.0, -18.0, -4.0, -4.0]))
         for gap, lateral, tilt, expected in (
             (0.0, 0.0, 0.0, True),
             (0.00099, 0.00049, 0.024, True),
@@ -157,7 +158,7 @@ def test_symmetric_insertion_uses_equivalent_keypoints_and_shared_success() -> N
             local_pos = torch.zeros(count, 3)
             local_quat = torch.tensor([[0.0, 0.0, 0.0, 1.0]]).repeat(count, 1)
             local_quat[:4] = math_utils.quat_from_euler_xyz(
-                torch.full((4,), (np.pi if flipped else 0.0) + tilt), torch.zeros(4), torch.full((4,), 0.73)
+                torch.full((4,), (np.pi if flipped else 0.0) + tilt), torch.zeros(4), phases
             )
             axis = math_utils.quat_apply(local_quat[:4], torch.tensor([[0.0, 0.0, 1.0]]).repeat(4, 1))
             face = torch.stack((torch.full((4,), lateral), torch.zeros(4), plane + gap), -1)
@@ -171,6 +172,13 @@ def test_symmetric_insertion_uses_equivalent_keypoints_and_shared_success() -> N
             torch.testing.assert_close(env.extras["successes"], progress.is_success)
             torch.testing.assert_close(progress.z_distance[:4], torch.full((4,), gap), atol=1e-7, rtol=0.0)
             torch.testing.assert_close(progress.xy_distance[:4], torch.full((4,), lateral), atol=1e-7, rtol=0.0)
+        # Correct axial seating does not make an arbitrary thread phase equivalent.
+        wrong_phase = math_utils.quat_from_euler_xyz(
+            torch.full((4,), np.pi if flipped else 0.0), torch.zeros(4), phases + 0.1
+        )
+        held_quat[:4] = math_utils.quat_mul(fixed_quat[:4], wrong_phase)
+        progress(env, **cfg.params)
+        assert not progress.is_success[:4].any()
 
     # The square peg allows quarter turns. The rectangular peg and BNC allow half turns.
     assembled_pos, assembled_quat = context.apply("assembled", fixed)
@@ -196,6 +204,7 @@ def test_symmetric_insertion_uses_equivalent_keypoints_and_shared_success() -> N
     profile_pos, profile_quat = context.sample_profile((0.0, 0.0), env_ids)
     target_pos, target_quat = math_utils.combine_frame_transforms(fixed_pos, fixed_quat, profile_pos, profile_quat)
     reset_keypoints = context._keypoint_tables["held_align"][0]
+    reference_observation = None
     for choice in range(reset_keypoints.shape[1]):
         keypoint = reset_keypoints[:, choice]
         inverse_quat = math_utils.quat_inv(keypoint[:, 3:])
@@ -208,6 +217,11 @@ def test_symmetric_insertion_uses_equivalent_keypoints_and_shared_success() -> N
         assert not failed, [ASSEMBLY_VARIANT_NAMES[index] for index in failed]
         torch.testing.assert_close(progress.xy_distance, torch.zeros(count), atol=1e-6, rtol=0)
         torch.testing.assert_close(progress.z_distance, torch.zeros(count), atol=1e-6, rtol=0)
+        observation = observe(env, **obs_cfg.params)
+        if reference_observation is None:
+            reference_observation = observation.clone()
+        else:
+            torch.testing.assert_close(observation, reference_observation, atol=1e-6, rtol=0)
 
     # Keyed connectors have no axial yaw equivalence; a correct tip position alone is insufficient.
     keyed_ids = [ASSEMBLY_VARIANT_NAMES.index(name) for name in ("usba", "waterproof", "dsub", "rj45")]
@@ -220,22 +234,24 @@ def test_symmetric_insertion_uses_equivalent_keypoints_and_shared_success() -> N
         progress(env, **cfg.params)
         torch.testing.assert_close(progress.is_success[keyed_ids], torch.full((len(keyed_ids),), expected))
 
-    gear_id = ASSEMBLY_VARIANT_NAMES.index("gear_mesh_small")
-    gear_offset = torch.tensor(ASSEMBLY_VARIANTS[gear_id].held_align.pos).view(1, 3)
-    for roll, expected in ((0.0, True), (np.pi, False)):
-        local_quat = math_utils.quat_from_euler_xyz(torch.tensor([roll]), torch.zeros(1), torch.tensor([0.73]))
-        local_pos = -math_utils.quat_apply(local_quat, gear_offset)
-        position, rotation = math_utils.combine_frame_transforms(
-            assembled_pos[gear_id : gear_id + 1], assembled_quat[gear_id : gear_id + 1], local_pos, local_quat
-        )
-        held_pos[gear_id : gear_id + 1] = position
-        held_quat[gear_id : gear_id + 1] = rotation
-        progress(env, **cfg.params)
-        assert progress.is_success[gear_id].item() is expected
+    # Tooth-period rotations are equivalent; a half-tooth phase or an axial flip is not.
+    for gear_id, teeth in zip(range(4, 7), (20, 40, 60), strict=True):
+        gear_offset = torch.tensor(ASSEMBLY_VARIANTS[gear_id].held_align.pos).view(1, 3)
+        for roll, yaw, expected in ((0.0, 2 * np.pi / teeth, True), (0.0, np.pi / teeth, False), (np.pi, 0.0, False)):
+            local_quat = math_utils.quat_from_euler_xyz(torch.tensor([roll]), torch.zeros(1), torch.tensor([yaw]))
+            local_pos = -math_utils.quat_apply(local_quat, gear_offset)
+            position, rotation = math_utils.combine_frame_transforms(
+                assembled_pos[gear_id : gear_id + 1], assembled_quat[gear_id : gear_id + 1], local_pos, local_quat
+            )
+            held_pos[gear_id : gear_id + 1] = position
+            held_quat[gear_id : gear_id + 1] = rotation
+            progress(env, **cfg.params)
+            assert progress.is_success[gear_id].item() is expected
+        assert context._keypoint_tables["held_align"][1][gear_id] == teeth
 
     # Both axial grasp equivalents translate about the rod's geometry center.
-    rod = ASSEMBLY_VARIANTS[ASSEMBLY_VARIANT_NAMES.index("rod_insert_8mm")]
-    grasp_poses = rod.grasp_keypoint.offsets_group()
+    rod_id = ASSEMBLY_VARIANT_NAMES.index("rod_insert_8mm")
+    grasp_poses = context._keypoint_tables["held_grasp_point"][0][rod_id, :2]
     torch.testing.assert_close(grasp_poses[:, 2].sort().values, torch.tensor([0.015, 0.035]))
 
     # Equivalent poses should produce the same policy observation, including arbitrary yaw on round rods.
@@ -275,8 +291,7 @@ def test_symmetric_insertion_uses_equivalent_keypoints_and_shared_success() -> N
     # In-hand reset samples the two rod grasp positions while keeping the selected grasp at the gripper.
     sample_ids = torch.full_like(sample_ids, rod_id)
     root_pos, root_quat = context.subtract_sampled_keypoint("held_grasp_point", target_pos, target_quat, sample_ids)
-    rod = ASSEMBLY_VARIANTS[rod_id]
-    candidates = rod.grasp_keypoint.offsets_group()
+    candidates = context._keypoint_tables["held_grasp_point"][0][rod_id, :2]
     grasp_pos, _ = math_utils.combine_frame_transforms(
         root_pos[:, None].expand(-1, 2, -1),
         root_quat[:, None].expand(-1, 2, -1),
@@ -324,6 +339,7 @@ def test_variant_configuration_has_one_owner() -> None:
     sampling = contrib_root / "nist" / "utils" / "sampling"
     assert not (sampling / "impl").exists()
     assert not (sampling / "state_layout.py").exists()
+    assert "grasp_keypoint" not in ASSEMBLY_VARIANTS[0].__dataclass_fields__
     source_root = contrib_root.parents[2]
     assert not (source_root / "isaaclab_newton" / "isaaclab_newton" / "physics" / "mjwarp_manager.py").exists()
 
