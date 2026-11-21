@@ -7,5 +7,4 @@
 * Built reset alignment equivalents with the shared symmetry transform so flipped nuts retain their seating plane.
 * Started gear profiles at fraction zero so reset sampling cannot extrapolate below the assembled seating plane.
 * Rejected solver-reported failures during validation even when the sampled pose buffers remain finite.
-
-Reset collision queries triangulate mixed polygon meshes, preserving the USB-A socket cavity instead of inventing faces.
+* Reset collision queries triangulate mixed polygon meshes, preserving the USB-A socket cavity instead of inventing faces.
