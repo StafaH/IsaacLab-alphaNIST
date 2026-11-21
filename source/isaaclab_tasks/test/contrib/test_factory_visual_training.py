@@ -971,6 +971,7 @@ def test_installed_task_discovery_keeps_isaaclab_as_alphanist_owner():
     cfg = load_cfg_from_registry("IsaacEye-AlphaNIST-Foveated-Franka", "env_cfg_entry_point")
     assert isinstance(cfg, FactoryFoveatedOracleEnvCfg)
     assert not hasattr(vision_cfg, "_with_measured_lab")
+    assert not hasattr(vision_cfg, "_camera_presets")
 
     assert not hasattr(realistic_lighting, "spawn_realistic_lab_lights")
     assert not hasattr(vision_cfg.FactoryCameraEventCfg(), "realistic_lab_lights")

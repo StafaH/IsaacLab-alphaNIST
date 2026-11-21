@@ -8,8 +8,6 @@
 
 import numpy as np
 from isaaceye.learning.dino import DEFAULT_CHECKPOINT, DEFAULT_MD5
-from isaaclab_newton.renderers import NewtonOptixRendererCfg
-from isaaclab_ov.renderers.ovrtx_renderer_cfg import OVRTXRendererCfg
 from scipy.spatial.transform import Rotation
 
 from isaaclab.assets import AssetBaseCfg
@@ -48,16 +46,18 @@ from ..mdp.vision import GraspGatedDinoTokens, UniformDinoTokens, grasp_gated_ga
 from ..renderers.lab_panorama import (
     LAB_ASSETS,
     LAB_PANORAMA,
-    OptixLabPanoramaRendererCfg,
-    WarpLabPanoramaRendererCfg,
 )
 from .camera_cfg import (
+    COLOR_CAMERA_DATA_TYPES,
+    COLOR_CAMERA_RENDER_SETTINGS,
     D415_DEPTH_CAMERA_CFG,
     D415_FOVEATED_CAMERA_CFG,
     D415_SCENE_CAMERA_CFG,
     FOVEATED_CAMERA_CFG,
     UNIFORM_SCENE_CAMERA_CFG,
     WRIST_CAMERA_CFG,
+    FactoryColorRendererCfg,
+    FactoryRendererCfg,
 )
 from .franka_factory_cfg import FrankaActionsCfg
 from .lab_bench_cfg import LAB_GROUND_CFG, LAB_LIGHTING_CFG, LAB_MOUNT_BOARD_CFG, LAB_TABLE_CFG, LAB_TASKBOARD_CENTER
@@ -161,67 +161,46 @@ class FactoryCameraSceneCfg(FrankaFactoryTrainingSceneCfg):
     lab_lighting = preset(default=None, realistic_lab=LAB_LIGHTING_CFG)
 
 
-def _camera_presets(camera, *, color=True):
-    """Declare renderer and appearance options once for each camera calibration."""
-    appearances = {}
-    for name, lab_minimal in (("default", False), ("realistic_lab_minimal", True)):
-        warp = camera.renderer_cfg
-        optix = NewtonOptixRendererCfg(enable_textures=warp.enable_textures, max_distance=warp.max_distance)
-        ovrtx = OVRTXRendererCfg()
-        data_types = camera.data_types
-        render_settings = camera.render_settings
-        if color and not isinstance(data_types, PresetCfg):
-            data_types = preset(default=data_types, ovrtx_minimal=["simple_shading_full_mdl"])
-
-        ovrtx_minimal = ovrtx
-        if lab_minimal and color:
-            warp = WarpLabPanoramaRendererCfg()
-            optix = OptixLabPanoramaRendererCfg()
-            ovrtx_minimal = OVRTXRendererCfg(
-                class_type="isaaclab_tasks.contrib.nist.renderers.ovrtx_lab_panorama:OVRTXLabPanoramaRenderer",
-                enable_shadows=True,
-            )
-            render_settings = preset(
-                default=render_settings,
-                ovrtx_minimal={
-                    **render_settings,
-                    "omni:rtx:rt:ambientLight:color": ("Color3f", (1.0, 1.0, 1.0)),
-                    "omni:rtx:rt:ambientLight:intensity": ("Float", 0.2),
-                },
-            )
-
-        renderers = {
-            "default": warp,
-            "newton_warp": warp,
-            "newton_optix": optix,
-            "ovrtx": ovrtx,
-            "ovrtx_minimal": ovrtx_minimal,
-        }
-        if not lab_minimal:
-            renderers["realistic_lab"] = ovrtx
-        appearances[name] = camera.replace(
-            renderer_cfg=preset(**renderers), data_types=data_types, render_settings=render_settings
-        )
-
-    return preset(**appearances)
-
-
 @configclass
 class FactoryFoveatedSceneCfg(FactoryCameraSceneCfg):
-    eye = preset(default=_camera_presets(D415_FOVEATED_CAMERA_CFG), legacy_camera=_camera_presets(FOVEATED_CAMERA_CFG))
+    eye = preset(
+        default=D415_FOVEATED_CAMERA_CFG.replace(
+            renderer_cfg=FactoryColorRendererCfg(),
+            data_types=COLOR_CAMERA_DATA_TYPES,
+            render_settings=COLOR_CAMERA_RENDER_SETTINGS,
+        ),
+        legacy_camera=FOVEATED_CAMERA_CFG.replace(
+            renderer_cfg=FactoryColorRendererCfg(),
+            data_types=COLOR_CAMERA_DATA_TYPES,
+            render_settings=COLOR_CAMERA_RENDER_SETTINGS,
+        ),
+    )
 
 
 @configclass
 class FactoryUniformSceneCfg(FactoryCameraSceneCfg):
     eye = preset(
-        default=_camera_presets(D415_SCENE_CAMERA_CFG), legacy_camera=_camera_presets(UNIFORM_SCENE_CAMERA_CFG)
+        default=D415_SCENE_CAMERA_CFG.replace(
+            renderer_cfg=FactoryColorRendererCfg(),
+            data_types=COLOR_CAMERA_DATA_TYPES,
+            render_settings=COLOR_CAMERA_RENDER_SETTINGS,
+        ),
+        legacy_camera=UNIFORM_SCENE_CAMERA_CFG.replace(
+            renderer_cfg=FactoryColorRendererCfg(),
+            data_types=COLOR_CAMERA_DATA_TYPES,
+            render_settings=COLOR_CAMERA_RENDER_SETTINGS,
+        ),
     )
-    depth_eye = preset(default=_camera_presets(D415_DEPTH_CAMERA_CFG, color=False), legacy_camera=None)
+    depth_eye = preset(default=D415_DEPTH_CAMERA_CFG.replace(renderer_cfg=FactoryRendererCfg()), legacy_camera=None)
 
 
 @configclass
 class FactoryUniformWristSceneCfg(FactoryUniformSceneCfg):
-    wrist_eye = _camera_presets(WRIST_CAMERA_CFG)
+    wrist_eye = WRIST_CAMERA_CFG.replace(
+        renderer_cfg=FactoryColorRendererCfg(),
+        data_types=COLOR_CAMERA_DATA_TYPES,
+        render_settings=COLOR_CAMERA_RENDER_SETTINGS,
+    )
 
 
 @configclass

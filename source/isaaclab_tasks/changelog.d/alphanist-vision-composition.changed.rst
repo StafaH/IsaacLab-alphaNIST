@@ -3,3 +3,4 @@
   under the task renderer package and added the Newton OptiX camera selection.
 * Declared the lab lighting and floor as USD scene assets using standard spawners;
   reused native clone planning for panorama selection and renderer light partitioning.
+* Declared camera renderer and appearance alternatives directly through camera preset configs.
