@@ -37,6 +37,7 @@ MAX_PROFILE_SPEED = 0.65  # rad/s, from generate_franka_profiles.py
 ABORT_TRACKING_ERR = 0.15  # rad, any joint, while streaming
 ABORT_STATE_AGE = 0.25  # s without a fresh robot state while streaming
 GOTO_SPEED = 0.15  # rad/s for the move to the profile's first row
+HOME = [0.00871, -0.10368, -0.00794, -1.49139, -0.00083, 1.38774, 0.0]  # suite HOME (IsaacLab FRANKA_DEFAULT)
 
 
 def load_profile(path):
@@ -113,6 +114,11 @@ def main():
         action="store_true",
         help="skip frankapy's workspace-wall check on the move to start (franka-interface still checks)",
     )
+    p.add_argument(
+        "--via-home",
+        action="store_true",
+        help="go to HOME before the move to the first row, and back to HOME after a complete run",
+    )
     a = p.parse_args()
 
     t, q, fingers = load_profile(a.profile)
@@ -178,6 +184,15 @@ def main():
             fa.goto_gripper(width, speed=0.04)
             time.sleep(0.5)
 
+        def goto_slow(q_goal, label):
+            d = float(np.max(np.abs(fa.get_joints() - np.asarray(q_goal))))
+            if d > 0.01:
+                dur = max(5.0, d / GOTO_SPEED)
+                print(f"moving to {label} ({d:.3f} rad, {dur:.1f} s)", flush=True)
+                fa.goto_joints(list(q_goal), duration=dur, ignore_virtual_walls=a.ignore_virtual_walls)
+
+        if a.via_home:
+            goto_slow(HOME, "HOME")
         q_now = fa.get_joints()
         dev = float(np.max(np.abs(q_now - q[0])))
         meta["start_deviation_rad"] = dev
@@ -235,6 +250,8 @@ def main():
         terminate()
         fa.wait_for_skill()
         meta["result"] = "complete"
+        if a.via_home:
+            goto_slow(HOME, "HOME")
     except BaseException as exc:
         meta["result"] = f"aborted: {exc!r}"
         try:

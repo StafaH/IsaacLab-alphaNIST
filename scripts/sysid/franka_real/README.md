@@ -44,6 +44,14 @@ dynamic joint-impedance skill (`player.py`), cuts the run out of the 1 kHz logs 
 (`thor_extract.py`), and joins it with the sent targets (`join_run.py` → `joined_1khz.npz`,
 `summary.json`, `tracking.png`).
 
+## Policy-speed profiles
+
+[`POLICY_SPEED_CAPTURE.md`](POLICY_SPEED_CAPTURE.md) is the operator guide for capturing
+[`../policy_speed_motions`](../policy_speed_motions/README.md) with `run_policy_speed_session.py`: it does a
+read-only preflight (`preflight_state.py`, `walls.py`), then runs every profile HOME → start → stream → HOME
+(`run_profile.py --via-home`), resumes, and stops at the first problem. `thor_restart.sh` restarts the control-PC
+software after a stop.
+
 ## Task replay
 
 `task_replay/` replays AlphaNIST policy motion open loop: log the sim targets (`rollout_log.py`), scale the

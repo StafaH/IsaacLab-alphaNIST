@@ -77,6 +77,7 @@ def main():
     p.add_argument("--profiles-dir", default=PROFILES)
     p.add_argument("--task-replay", action="store_true", help="passed to player.py")
     p.add_argument("--ignore-virtual-walls", action="store_true", help="passed to player.py")
+    p.add_argument("--via-home", action="store_true", help="passed to player.py")
     a = p.parse_args()
 
     csv_path = os.path.join(a.profiles_dir, a.profile + ".csv")
@@ -101,6 +102,7 @@ def main():
         + (" --goto-start" if a.goto_start else "")
         + (" --task-replay" if a.task_replay else "")
         + (" --ignore-virtual-walls" if a.ignore_virtual_walls else "")
+        + (" --via-home" if a.via_home else "")
     )
     t_start = time.time()
     proc = subprocess.run(
@@ -126,6 +128,7 @@ def main():
         "profile": a.profile,
         "profiles_dir": a.profiles_dir,
         "task_replay": a.task_replay,
+        "via_home": a.via_home,
         "session": a.session,
         "repeat": a.repeat,
         "run_dir": run_dir,
