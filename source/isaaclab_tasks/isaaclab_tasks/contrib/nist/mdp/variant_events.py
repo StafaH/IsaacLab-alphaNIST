@@ -7,16 +7,18 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Generator
 from typing import TYPE_CHECKING, Any, Literal
 
 import torch
 import warp as wp
 from newton import ModelFlags
+from newton.sensors import SensorContact
 
 from isaaclab.controllers import DifferentialIKControllerCfg
 from isaaclab.envs.mdp.actions.actions_cfg import DifferentialInverseKinematicsActionCfg
-from isaaclab.managers import EventTermCfg, ManagerTermBase, SceneEntityCfg
+from isaaclab.managers import EventTermCfg, ManagerTermBase, ManagerTermBaseCfg, SceneEntityCfg
 from isaaclab.utils import math as math_utils
 
 from ..assembly_profile import UniformPoseNoise
@@ -183,6 +185,7 @@ class sample_settled_asset_pose(ManagerTermBase):
         drop_term: EventTermCfg,
         scene_assets: list[str],
         num_steps: int = 20,
+        support_assets: tuple[str, ...] = (),
     ) -> None:
         if env_ids.numel() == 0:
             return
@@ -212,10 +215,9 @@ class sample_settled_asset_pose(ManagerTermBase):
         snapshot = reset_state.get_reset_state(env, all_env_ids, banked, is_relative=True)
         settled_poses = torch.empty((num_poses, 7), device=env.device)
 
-        # Leave only the table in the settling scene so the poses remain valid when the board and
-        # fixed asset are randomized later.
+        # Keep declared support geometry; park obstacles whose placements can change between candidates.
         for name in banked:
-            if name == self.cfg.params["held_asset_cfg"].name:
+            if name == self.cfg.params["held_asset_cfg"].name or name in self.cfg.params.get("support_assets", ()):
                 continue
             asset = env.scene[name]
             pose = asset.data.root_link_pose_w.torch.clone()
@@ -283,25 +285,143 @@ def reset_variant_held_asset_in_gripper(
     )  # type: ignore
 
 
-def grasp_variant_held_asset(
+def reset_variant_gripper(
     env: ManagerBasedRLEnv,
     env_ids: torch.Tensor,
     robot_cfg: SceneEntityCfg,
-    flexible_angle: bool = True,
+    opening_ratio_range: tuple[float, float] = (0.0, 1.0),
     variant_context: str = "assembly_variants",
 ) -> None:
+    """Set jaw opening between nominal grasp clearance (0) and fully open (1)."""
+    lower, upper = opening_ratio_range
+    if not 0.0 <= lower <= upper <= 1.0:
+        raise ValueError("Gripper opening ratios must satisfy 0 <= lower <= upper <= 1.")
     robot: Articulation = env.scene[robot_cfg.name]
-    joint_pos = wp.to_torch(robot.data.joint_pos)[:, robot_cfg.joint_ids][env_ids].clone()
-    min_angle = assembly_variant_context(env, variant_context).grasp_diameter(env_ids) / 2 * 1.05
-    if flexible_angle:
-        max_angle = wp.to_torch(robot.data.joint_pos_limits)[0, robot_cfg.joint_ids[0], 1]
-        joint_pos[:] = (torch.rand((len(env_ids),), device=env.device) * (max_angle - min_angle) + min_angle).unsqueeze(
-            1
-        )
-    else:
-        joint_pos[:] = min_angle.unsqueeze(1)
+    clearance = assembly_variant_context(env, variant_context).grasp_diameter(env_ids)[:, None] / 2 * 1.05
+    fully_open = robot.data.joint_pos_limits.torch[env_ids][:, robot_cfg.joint_ids, 1]
+    ratio = math_utils.sample_uniform(lower, upper, (len(env_ids), 1), device=env.device)
+    positions = torch.lerp(clearance, fully_open, ratio)
+    robot.write_joint_position_to_sim(positions, robot_cfg.joint_ids, env_ids)
 
-    robot.write_joint_position_to_sim(joint_pos, robot_cfg.joint_ids, env_ids)  # type: ignore
+
+class validate_variant_reset(ManagerTermBase):
+    """Reject unstable reset candidates and verify the categories that require a held part.
+
+    The contact query belongs only to precollection: it is not registered for per-step sensor updates.
+    Preparation holds sampled arm and object poses while the fingers close. Validation then releases
+    those holds and checks the restored state using the existing actions, without advancing gaze actions
+    or episode managers.
+    """
+
+    def __init__(self, cfg: ManagerTermBaseCfg, env: ManagerBasedRLEnv):
+        super().__init__(cfg, env)
+        params = cfg.params
+        self.robot = env.scene[params["robot_cfg"].name]
+        self.arm_joint_ids = params["robot_cfg"].joint_ids
+        self.held = env.scene[params["held_asset_cfg"].name]
+        self.hand_id = params["robot_cfg"].body_ids[0]
+        self.backend = env.sim.backend_manager.backend
+        fingers = params["contact_bodies_cfg"]
+        names = [re.escape(self.robot.body_names[index]) for index in fingers.body_ids]
+        self.contacts = SensorContact(
+            self.backend.model,
+            sensing_bodies=re.compile(self.robot.cfg.prim_path + "/.*(?:" + "|".join(names) + ")"),
+            counterpart_bodies=re.compile(self.held.cfg.prim_path + "/.*"),
+            measure_total=False,
+            request_contact_attributes=False,
+        )
+        self.forces = wp.to_torch(self.contacts.force_matrix).view(env.num_envs, len(names), -1, 3)
+        self.action_terms = None
+        self.joint_zeros = torch.zeros_like(self.robot.data.joint_vel.torch)
+        self.held_zeros = torch.zeros_like(self.held.data.root_com_vel_w.torch)
+
+    def __call__(
+        self,
+        env: ManagerBasedRLEnv,
+        env_ids: torch.Tensor,
+        robot_cfg: SceneEntityCfg,
+        contact_bodies_cfg: SceneEntityCfg,
+        held_asset_cfg: SceneEntityCfg,
+        actions: dict[str, float],
+        num_steps: int,
+        ungrasped_num_steps: int,
+        ungrasped_actions: dict[str, float],
+        joint_limit_tolerance: float,
+        confirmation_steps: int,
+        force_threshold: float,
+        max_drift: float,
+        max_speed: float,
+        prepare: bool = False,
+        check_grasp: bool = True,
+    ) -> torch.Tensor:
+        if not env_ids.numel():
+            return torch.empty(0, dtype=torch.bool, device=env.device)
+        # Reset terms initialize before ActionManager exists; bind its terms on the first precollection batch.
+        if self.action_terms is None:
+            self.action_terms = []
+            for name, command in actions.items():
+                term = env.action_manager.get_term(name)
+                values = torch.full((env.num_envs, term.action_dim), command, device=env.device)
+                ungrasped = torch.full_like(values, ungrasped_actions.get(name, command))
+                self.action_terms.append((term, values, ungrasped))
+        for term, _, _ in self.action_terms:
+            term.reset()
+
+        if prepare:
+            arm_positions = self.robot.data.joint_pos.torch[env_ids][:, self.arm_joint_ids]
+            arm_velocities = self.joint_zeros[env_ids][:, self.arm_joint_ids]
+            held_pose = self.held.data.root_link_pose_w.torch[env_ids]
+            held_velocity = self.held_zeros[env_ids]
+        elif check_grasp:
+            hand = self.robot.data.body_link_pose_w.torch[env_ids, self.hand_id]
+            relative = math_utils.quat_apply_inverse(
+                hand[:, 3:], self.held.data.root_link_pos_w.torch[env_ids] - hand[:, :3]
+            )
+        valid = torch.ones(env_ids.numel(), dtype=torch.bool, device=env.device)
+        substeps = 1 if env.sim.physics_manager.handles_decimation() else env.cfg.decimation
+        num_steps = num_steps if check_grasp else ungrasped_num_steps
+        limits = self.robot.data.joint_pos_limits.torch[env_ids]
+        for step in range(num_steps):
+            for term, held, ungrasped in self.action_terms:
+                term.process_actions(held if check_grasp else ungrasped)
+            for _ in range(substeps):
+                if prepare:
+                    self.robot.write_joint_state_to_sim(arm_positions, arm_velocities, self.arm_joint_ids, env_ids)
+                    self.held.write_root_link_pose_to_sim(held_pose, env_ids)
+                    self.held.write_root_com_velocity_to_sim(held_velocity, env_ids)
+                for term, _, _ in self.action_terms:
+                    term.apply_actions()
+                env.scene.write_data_to_sim()
+                env.sim.step(render=False)
+                env.scene.update(env.step_dt / substeps)
+            positions = self.robot.data.joint_pos.torch[env_ids]
+            valid &= positions.isfinite().all(dim=-1)
+            valid &= self.robot.data.joint_vel.torch[env_ids].isfinite().all(dim=-1)
+            valid &= self.held.data.root_link_pose_w.torch[env_ids].isfinite().all(dim=-1)
+            valid &= self.held.data.root_com_vel_w.torch[env_ids].isfinite().all(dim=-1)
+            valid &= (positions >= limits[..., 0] - joint_limit_tolerance).all(dim=-1)
+            valid &= (positions <= limits[..., 1] + joint_limit_tolerance).all(dim=-1)
+            if check_grasp and not prepare and step >= num_steps - confirmation_steps:
+                self.contacts.update(
+                    self.backend.state_0, self.backend.contacts, observables=self.backend.contact_observables
+                )
+                holding = self.forces.norm(dim=-1).amax(dim=-1).amin(dim=-1) > force_threshold
+                valid &= holding[env_ids]
+
+        if prepare:
+            self.robot.write_joint_state_to_sim(arm_positions, arm_velocities, self.arm_joint_ids, env_ids)
+            self.held.write_root_link_pose_to_sim(held_pose, env_ids)
+        elif check_grasp:
+            hand = self.robot.data.body_link_pose_w.torch[env_ids, self.hand_id]
+            final = math_utils.quat_apply_inverse(
+                hand[:, 3:], self.held.data.root_link_pos_w.torch[env_ids] - hand[:, :3]
+            )
+            valid &= (final - relative).norm(dim=-1) < max_drift
+            valid &= self.held.data.root_com_vel_w.torch[env_ids, :3].norm(dim=-1) < max_speed
+        # Restore the motionless reset convention after the physics trial.
+        self.robot.write_joint_velocity_to_sim(self.joint_zeros[env_ids], env_ids=env_ids)
+        self.held.write_root_com_velocity_to_sim(self.held_zeros[env_ids], env_ids=env_ids)
+        return valid
 
 
 class reset_variant_end_effector_around_asset(ManagerTermBase):

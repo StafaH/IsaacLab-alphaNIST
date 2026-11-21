@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING
 import torch
 from tqdm import tqdm
 
-from isaaclab.managers import EventTermCfg, ManagerTermBase
+from isaaclab.managers import EventTermCfg, ManagerTermBase, ManagerTermBaseCfg
 from isaaclab.utils import instantiate
 
 from isaaclab_tasks.utils.success_monitor import SuccessMonitorCfg
@@ -32,13 +32,15 @@ class variant_reset_accumulator(ManagerTermBase):
     against acceptance conditions until the table is full. After that, every
     call samples from the finalized table.
 
-    All envs share a single table of validated states stored in
-    env-origin-relative coordinates, so any env can be reset to any stored state.
+    Each environment owns an equal-sized slice in env-origin-relative coordinates.
+    Poses stay with the mass, friction, and other persistent randomization they were validated under.
     """
 
     def __init__(self, cfg, env):
         super().__init__(cfg, env)
         self.acceptance_conditions = cfg.params["acceptance_conditions"]
+        self.reset_validation = cfg.params.get("reset_validation")
+        self.grasp_reset_labels = cfg.params.get("grasp_reset_labels", ())
 
         reset_assets = list(cfg.params["reset_assets"])
         self._requested_reset_assets = reset_assets
@@ -50,7 +52,10 @@ class variant_reset_accumulator(ManagerTermBase):
             for name, asset in env.scene._rigid_objects.items()
             if name in self.reset_assets
         )
-        self._state_target_size = int(cfg.params["state_table_size"])
+        self._states_per_env = int(cfg.params["states_per_env"])
+        if self._states_per_env < 1:
+            raise ValueError("states_per_env must be positive.")
+        self._state_target_size = env.num_envs * self._states_per_env
         self._tag_term_name: str = cfg.params.get("state_tag_term", "reset_strategies")
         self._variant_context_name: str = cfg.params.get("variant_context", "assembly_variants")
 
@@ -80,7 +85,7 @@ class variant_reset_accumulator(ManagerTermBase):
         env_ids: torch.Tensor,
         reset_assets: list[str],
         acceptance_conditions: dict,
-        state_table_size: int,
+        states_per_env: int,
         success_monitor_cfg: SuccessMonitorCfg,
         sampling: SamplerCfg,
         reset_term: EventTermCfg | None = None,
@@ -88,6 +93,8 @@ class variant_reset_accumulator(ManagerTermBase):
         variant_context: str = "assembly_variants",
         report: bool = False,
         monitor_exclude_terms: list[str] | tuple[str, ...] = (),
+        reset_validation: ManagerTermBaseCfg | None = None,
+        grasp_reset_labels: tuple[str, ...] = (),
     ):
         if env_ids is None or isinstance(env_ids, slice):
             env_ids = torch.arange(env.num_envs, device=env.device)[env_ids if env_ids is not None else slice(None)]
@@ -130,7 +137,7 @@ class variant_reset_accumulator(ManagerTermBase):
             if self._sampler is None:
                 self._sampler = instantiate(self._sampling_cfg, self.monitor_success_rate)
 
-            probs, slot_idx = self._sample_marginally_balanced(len(env_ids))
+            probs, slot_idx = self._sample_marginally_balanced(env_ids)
             self.sampled_slots[env_ids] = slot_idx
             self.sampled_cells[env_ids] = self.state_cell_indices[slot_idx]
             reset_state.set_reset_state(env, self.state_data[slot_idx], env_ids, self.reset_assets, is_relative=True)
@@ -170,7 +177,7 @@ class variant_reset_accumulator(ManagerTermBase):
         self._num_variants = len(self.variant_names)
         self._num_cells = len(self.state_tag_names) * self._num_variants
         if self._state_target_size < self._num_cells:
-            raise ValueError("state_table_size must cover every reset-label and assembly-variant cell.")
+            raise ValueError("The reset bank must cover every reset-label and assembly-variant cell.")
         self.cell_success_rate = torch.full(
             (len(self.state_tag_names), self._num_variants), torch.nan, device=env.device
         )
@@ -179,10 +186,11 @@ class variant_reset_accumulator(ManagerTermBase):
         capacity = self.state_data.shape[0]
         all_env_ids = torch.arange(env.num_envs, device=env.device)
         all_tag_indices = tag_choice.term_samples
+        state_counts = torch.zeros(env.num_envs, dtype=torch.long, device=env.device)
         state_size = 0
+        counts = torch.zeros(self._num_cells, dtype=torch.long, device=env.device)
         pbar = tqdm(total=capacity, desc="reset_accumulator")
         while state_size < capacity:
-            counts = torch.bincount(self.state_cell_indices[:state_size], minlength=self._num_cells)
             cell_weights = counts.float().add_(1.0).reciprocal_()
             planned_cells = torch.multinomial(cell_weights, env.num_envs, replacement=True)
             tag_choice.prepare(torch.div(planned_cells, self._num_variants, rounding_mode="floor"))
@@ -197,6 +205,39 @@ class variant_reset_accumulator(ManagerTermBase):
                 condition_func = condition if callable(condition) else condition.func
                 valid_mask &= condition_func(env, all_env_ids)
 
+            states = reset_state.get_reset_state(env, all_env_ids, self.reset_assets, is_relative=True)
+            valid_mask &= states.isfinite().all(dim=1)
+            if self.reset_validation is not None:
+                grasp_mask = torch.zeros_like(valid_mask)
+                for tag, label in enumerate(self.state_tag_names):
+                    if label in self.grasp_reset_labels:
+                        grasp_mask |= all_tag_indices == tag
+                grasp_ids = all_env_ids[valid_mask & grasp_mask & (state_counts < self._states_per_env)]
+                validation = self.reset_validation
+                valid_mask[grasp_ids] &= validation.func(env, grasp_ids, **(validation.params | {"prepare": True}))
+                states[grasp_ids] = reset_state.get_reset_state(env, grasp_ids, self.reset_assets, is_relative=True)
+                valid_mask[grasp_ids] &= states[grasp_ids].isfinite().all(dim=1)
+                grasp_ids = grasp_ids[valid_mask[grasp_ids]]
+                # Validate the serialized, motionless state that training will actually restore.
+                reset_state.set_reset_state(env, states[grasp_ids], grasp_ids, self.reset_assets, is_relative=True)
+                apply_variant_asset_properties(env, grasp_ids)
+                env.sim.forward()
+                for condition in self.acceptance_conditions.values():
+                    condition_func = condition if callable(condition) else condition.func
+                    valid_mask[grasp_ids] &= condition_func(env, grasp_ids)
+                valid_mask[grasp_ids] &= validation.func(env, grasp_ids, **(validation.params | {"prepare": False}))
+
+                ungrasped_ids = all_env_ids[valid_mask & ~grasp_mask & (state_counts < self._states_per_env)]
+                reset_state.set_reset_state(
+                    env, states[ungrasped_ids], ungrasped_ids, self.reset_assets, is_relative=True
+                )
+                apply_variant_asset_properties(env, ungrasped_ids)
+                env.sim.forward()
+                valid_mask[ungrasped_ids] &= validation.func(
+                    env, ungrasped_ids, **(validation.params | {"prepare": False, "check_grasp": False})
+                )
+
+            valid_mask &= state_counts < self._states_per_env
             valid_env_ids = all_env_ids[valid_mask]
             if valid_env_ids.numel() == 0:
                 continue
@@ -204,30 +245,41 @@ class variant_reset_accumulator(ManagerTermBase):
             variant_ids = self._variant_ids[valid_env_ids].long()
             cells = tags * self._num_variants + variant_ids
 
-            count = min(valid_env_ids.numel(), capacity - state_size)
-            selected_env_ids = valid_env_ids[:count]
-            selected_cells = cells[:count]
-            states = reset_state.get_reset_state(env, selected_env_ids, self.reset_assets, is_relative=True)
-            end = state_size + count
-            self.state_data[state_size:end] = states
-            self.state_cell_indices[state_size:end] = selected_cells
-            pbar.update(end - state_size)
-            state_size = end
+            states = states[valid_env_ids]
+            finite = states.isfinite().all(dim=1)
+            valid_env_ids, states, cells = valid_env_ids[finite], states[finite], cells[finite]
+            slots = valid_env_ids * self._states_per_env + state_counts[valid_env_ids]
+            self.state_data[slots] = states
+            self.state_cell_indices[slots] = cells
+            state_counts[valid_env_ids] += 1
+            counts.scatter_add_(0, cells, torch.ones_like(cells))
+            pbar.update(valid_env_ids.numel())
+            state_size += valid_env_ids.numel()
         pbar.close()
 
-        order = torch.argsort(self.state_cell_indices)
-        self.state_data = self.state_data[order].contiguous()
-        self.state_cell_indices = self.state_cell_indices[order].contiguous()
         counts = torch.bincount(self.state_cell_indices, minlength=self._num_cells)
+        missing = (counts == 0).nonzero().flatten().tolist()
+        if missing:
+            cells = [
+                (self.state_tag_names[cell // self._num_variants], self.variant_names[cell % self._num_variants])
+                for cell in missing
+            ]
+            raise RuntimeError(
+                f"Reset bank is missing label/asset cells: {cells}. Check reset validity and bank capacity."
+            )
         populated_counts = counts[counts > 0]
         print(
             f"[reset_accumulator] joint cells: {int((counts > 0).sum())}/{self._num_cells}, "
             f"states per populated cell: {int(populated_counts.min())}-{int(populated_counts.max())}"
         )
         del self.cfg.params["reset_term"]
+        self.cfg.params.pop("reset_validation", None)
+        self.cfg.params.pop("grasp_reset_labels", None)
+        self.reset_validation = None
+        self.grasp_reset_labels = ()
         self.precollecting_phase = False
 
-    def _sample_marginally_balanced(self, num_samples: int) -> tuple[torch.Tensor, torch.Tensor]:
+    def _sample_marginally_balanced(self, env_ids: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         """Balance label and asset marginals without flattening their joint curriculum."""
         probabilities = self._sampler.probabilities()
         raw_cell_probabilities = probabilities.new_zeros(self._num_cells)
@@ -243,10 +295,15 @@ class variant_reset_accumulator(ManagerTermBase):
             )
         cell_probabilities.div_(cell_probabilities.sum())
 
-        self.cell_probabilities.copy_(cell_probabilities)
         cell_scale = cell_probabilities.flatten().div_(raw_cell_probabilities.clamp_min(tiny))
         probabilities.mul_(cell_scale[self.state_cell_indices]).div_(probabilities.sum())
-        return probabilities, self._sampler.sample(probabilities, num_samples)
+        # Condition on the source environment without mixing its persistent physical parameters.
+        per_env = probabilities.view(-1, self._states_per_env)
+        per_env.div_(per_env.sum(dim=1, keepdim=True).clamp_min(tiny) * per_env.shape[0])
+        self.cell_probabilities.zero_()
+        self.cell_probabilities.view(-1).scatter_add_(0, self.state_cell_indices, probabilities)
+        local_slots = torch.multinomial(per_env[env_ids], 1).flatten()
+        return probabilities, env_ids * self._states_per_env + local_slots
 
     def _update_cell_success_rate(self) -> None:
         successes = self.success_monitor.success_buf.sum(dim=1)

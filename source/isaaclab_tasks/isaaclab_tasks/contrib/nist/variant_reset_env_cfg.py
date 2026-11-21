@@ -14,7 +14,13 @@ from isaaclab_tasks.utils.success_monitor import SuccessMonitorCfg
 
 from . import mdp
 from .assembly_profile_cfg import UniformPoseNoiseCfg
-from .factory_presets import EndEffectorBodyCfg, GripperGraspOffsetCfg, GripperJointNamesCfg, IKJointNamesCfg
+from .factory_presets import (
+    EndEffectorBodyCfg,
+    GripperBodyNamesCfg,
+    GripperGraspOffsetCfg,
+    GripperJointNamesCfg,
+    IKJointNamesCfg,
+)
 from .utils import (
     BetaSamplingStrategyCfg,
     SamplerCfg,
@@ -74,8 +80,8 @@ START_RANDOM = EventTerm(
                     "ik_iterations": (1, 30),
                 },
             ),
-            "grasp_held_asset": EventTerm(
-                func=mdp.grasp_variant_held_asset,
+            "reset_gripper": EventTerm(
+                func=mdp.reset_variant_gripper,
                 mode="reset",
                 params={
                     "robot_cfg": SceneEntityCfg("robot", joint_names=GripperJointNamesCfg()),
@@ -135,8 +141,8 @@ START_ASSEMBLED = EventTerm(
                     "pose_tolerance": (0.001, 0.05),
                 },
             ),
-            "grasp_held_asset": EventTerm(
-                func=mdp.grasp_variant_held_asset,
+            "reset_gripper": EventTerm(
+                func=mdp.reset_variant_gripper,
                 mode="reset",
                 params={
                     "robot_cfg": SceneEntityCfg("robot", joint_names=GripperJointNamesCfg()),
@@ -162,9 +168,8 @@ START_NEAR_ASSEMBLED.params["terms"]["reset_held_asset"].params.update(
         yaw=(-0.5, 0.5),
     ),
 )
-# Clear of the hole, the part has nothing under it, so the gripper has to be the thing holding it.
-# The flexible angle would leave it anywhere up to wide open, which drops the part on the first step.
-START_NEAR_ASSEMBLED.params["terms"]["grasp_held_asset"].params["flexible_angle"] = False
+# Begin with clear fingers; bank preparation closes them on the sampled pose and verifies the grasp.
+START_NEAR_ASSEMBLED.params["terms"]["reset_gripper"].params["opening_ratio_range"] = (1.0, 1.0)
 
 start_near_grasped = EventTerm(
     func=mdp.ChainedResetTerms,
@@ -209,21 +214,21 @@ start_near_grasped = EventTerm(
                     "gripper_grasp_offset": GripperGraspOffsetCfg(),
                 },
             ),
-            "grasp_held_asset": EventTerm(
-                func=mdp.grasp_variant_held_asset,
+            "reset_gripper": EventTerm(
+                func=mdp.reset_variant_gripper,
                 mode="reset",
                 params={
                     "robot_cfg": SceneEntityCfg("robot", joint_names=GripperJointNamesCfg()),
-                    "flexible_angle": True,
+                    "opening_ratio_range": (0.0, 1.0),
                 },
             ),
         }
     },
 )
 
-# Identical to start_near_grasped but with a fixed grasp angle.
+# Start clear of the sampled part; bank preparation determines and verifies its closed grasp aperture.
 ASSET_IN_GRIPPER = start_near_grasped.copy()
-ASSET_IN_GRIPPER.params["terms"]["grasp_held_asset"].params["flexible_angle"] = False
+ASSET_IN_GRIPPER.params["terms"]["reset_gripper"].params["opening_ratio_range"] = (1.0, 1.0)
 
 
 # Identical to ASSET_IN_GRIPPER but with the gripper sampled close to the fixed asset.
@@ -251,7 +256,8 @@ START_PICK.params["terms"]["reset_end_effector"].params.update(
 )
 START_PICK.params["terms"]["reset_end_effector"].params["pose_range_b"]["z"] = (0.00, 0.01)
 START_PICK.params["terms"]["reset_end_effector"].params["pose_range_b"]["yaw"] = (-0.3, 0.3)
-START_PICK.params["terms"]["grasp_held_asset"].params["flexible_angle"] = False
+# A resting part can present a wider face than its authored in-hand grasp width.
+START_PICK.params["terms"]["reset_gripper"].params["opening_ratio_range"] = (1.0, 1.0)
 
 
 SCENE_RESET = EventTerm(
@@ -344,7 +350,25 @@ VARIANT_ACCUMULATOR_RESET = EventTerm(
                 },
             ),
         },
-        "state_table_size": 32760,
+        "states_per_env": 32,
+        "grasp_reset_labels": ("start_near_assembled", "grasped_near_goal", "start_grasped"),
+        "reset_validation": ManagerTermBaseCfg(
+            func=mdp.validate_variant_reset,
+            params={
+                "robot_cfg": SceneEntityCfg("robot", joint_names=IKJointNamesCfg(), body_names=EndEffectorBodyCfg()),
+                "contact_bodies_cfg": SceneEntityCfg("robot", body_names=GripperBodyNamesCfg()),
+                "held_asset_cfg": SceneEntityCfg("held_asset"),
+                "actions": {"arm_action": 0.0, "gripper_action": -1.0},
+                "num_steps": 40,
+                "ungrasped_num_steps": 4,
+                "ungrasped_actions": {"gripper_action": 1.0},
+                "joint_limit_tolerance": 0.005,
+                "confirmation_steps": 2,
+                "force_threshold": 0.05,
+                "max_drift": 0.005,
+                "max_speed": 0.01,
+            },
+        ),
         "state_tag_term": "reset_strategies",
         "variant_context": "assembly_variants",
         "success_monitor_cfg": SuccessMonitorCfg(monitored_history_len=50),
