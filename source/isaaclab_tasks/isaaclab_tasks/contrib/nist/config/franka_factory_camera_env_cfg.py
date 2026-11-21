@@ -10,19 +10,20 @@ import numpy as np
 from isaaceye.learning.dino import DEFAULT_CHECKPOINT, DEFAULT_MD5
 from scipy.spatial.transform import Rotation
 
+from isaaclab.assets import AssetBaseCfg
 from isaaclab.managers import EventTermCfg as EventTerm
 from isaaclab.managers import ObservationGroupCfg as ObsGroup
 from isaaclab.managers import ObservationTermCfg as ObsTerm
 from isaaclab.managers import SceneEntityCfg
 from isaaclab.managers import TerminationTermCfg as DoneTerm
 from isaaclab.sensors import ContactSensorCfg
-from isaaclab.sim import PreviewSurfaceCfg
+from isaaclab.sim import DistantLightCfg, DomeLightCfg, PreviewSurfaceCfg, UsdFileCfg
 from isaaclab.utils.configclass import configclass
 
-from isaaclab_tasks.utils import PresetCfg
+from isaaclab_tasks.utils import PresetCfg, preset
 
 from ..assembly_keypoints import NIST_BOARD_CFG
-from ..factory_assets_cfg import NIST_BOARD_TOP_HEIGHT
+from ..factory_assets_cfg import DOMELIGHT_CFG, GROUND_CFG, NIST_BOARD_TOP_HEIGHT
 from ..factory_variant_env_cfg import (
     FactoryVariantEnvCfg,
     FactoryVariantEventCfg,
@@ -40,16 +41,26 @@ from ..mdp.gaze import (
     motor_last_action,
 )
 from ..mdp.grasp import GraspFixationContext, update_grasp_fixation
+from ..mdp.realistic_lighting import RandomizeRealisticLabLights
 from ..mdp.vision import GraspGatedDinoTokens, UniformDinoTokens, grasp_gated_gaze_angles
+from ..renderers.lab_panorama import (
+    LAB_ASSETS,
+    LAB_PANORAMA,
+)
 from .camera_cfg import (
+    COLOR_CAMERA_DATA_TYPES,
+    COLOR_CAMERA_RENDER_SETTINGS,
     D415_DEPTH_CAMERA_CFG,
+    D415_FOVEATED_CAMERA_CFG,
     D415_SCENE_CAMERA_CFG,
     FOVEATED_CAMERA_CFG,
     UNIFORM_SCENE_CAMERA_CFG,
     WRIST_CAMERA_CFG,
+    FactoryColorRendererCfg,
+    FactoryRendererCfg,
 )
 from .franka_factory_cfg import FrankaActionsCfg
-from .lab_bench_cfg import LAB_GROUND_CFG, LAB_MOUNT_BOARD_CFG, LAB_TABLE_CFG, LAB_TASKBOARD_CENTER
+from .lab_bench_cfg import LAB_GROUND_CFG, LAB_LIGHTING_CFG, LAB_MOUNT_BOARD_CFG, LAB_TABLE_CFG, LAB_TASKBOARD_CENTER
 
 
 @configclass
@@ -124,28 +135,94 @@ class FrankaFactoryStateTeacherEnvCfg(FactoryVariantEnvCfg):
         }
 
 
-@configclass
-class FactoryFoveatedSceneCfg(FrankaFactoryTrainingSceneCfg):
-    eye = FOVEATED_CAMERA_CFG
+# Match the direction of Newton Warp's default Z-up light.
+_MINIMAL_DISTANT_LIGHT = AssetBaseCfg(
+    prim_path="/World/AlphaNistMinimalKey",
+    spawn=DistantLightCfg(intensity=1000.0),
+    init_state=AssetBaseCfg.InitialStateCfg(
+        rot=tuple(Rotation.align_vectors([(-1, 1, -1)], [(0, 0, -1)])[0].as_quat())
+    ),
+)
+
+
+_MINIMAL_LAB_DOME = AssetBaseCfg(
+    prim_path="/World/AlphaNistLabDome",
+    spawn=DomeLightCfg(intensity=1500.0, texture_file=str(LAB_PANORAMA), texture_format="latlong"),
+    init_state=AssetBaseCfg.InitialStateCfg(rot=tuple(Rotation.from_euler("z", 9.0, degrees=True).as_quat())),
+)
 
 
 @configclass
-class FactoryUniformSceneCfg(FrankaFactoryTrainingSceneCfg):
-    eye = UNIFORM_SCENE_CAMERA_CFG
+class FactoryGroundSpawnCfg(PresetCfg):
+    default = GROUND_CFG.spawn
+    realistic_lab = UsdFileCfg(
+        usd_path=str(LAB_ASSETS / "lab_floor.usda"),
+        variants={"floor": "panorama"},
+        physics_material_path="physicsMaterial",
+        physics_material=GROUND_CFG.spawn.physics_material,
+    )
+    realistic_lab_minimal = realistic_lab
 
 
 @configclass
-class FactorySceneV2Cfg(FactoryUniformSceneCfg):
-    eye = D415_SCENE_CAMERA_CFG
-    depth_eye = D415_DEPTH_CAMERA_CFG
-    ground = LAB_GROUND_CFG
-    table = LAB_TABLE_CFG
-    mount_board = LAB_MOUNT_BOARD_CFG
+class FactoryCameraSceneCfg(FrankaFactoryTrainingSceneCfg):
+    depth_eye = None
+    mount_board = None
+    ground = preset(
+        default=LAB_GROUND_CFG.replace(spawn=FactoryGroundSpawnCfg()),
+        legacy_scene=GROUND_CFG.replace(spawn=FactoryGroundSpawnCfg()),
+    )
+    dome_light = preset(
+        default=preset(default=DOMELIGHT_CFG, realistic_lab=None),
+        realistic_lab_minimal=preset(default=None, ovrtx=_MINIMAL_LAB_DOME),
+    )
+    minimal_distant_light = preset(
+        default=preset(default=None, ovrtx_minimal=_MINIMAL_DISTANT_LIGHT),
+        realistic_lab_minimal=preset(default=None, ovrtx=_MINIMAL_DISTANT_LIGHT, ovrtx_minimal=_MINIMAL_DISTANT_LIGHT),
+    )
+    lab_lighting = preset(default=None, realistic_lab=LAB_LIGHTING_CFG)
+
+
+@configclass
+class FactoryFoveatedSceneCfg(FactoryCameraSceneCfg):
+    eye = preset(
+        default=D415_FOVEATED_CAMERA_CFG.replace(
+            renderer_cfg=FactoryColorRendererCfg(),
+            data_types=COLOR_CAMERA_DATA_TYPES,
+            render_settings=COLOR_CAMERA_RENDER_SETTINGS,
+        ),
+        legacy_camera=FOVEATED_CAMERA_CFG.replace(
+            renderer_cfg=FactoryColorRendererCfg(),
+            data_types=COLOR_CAMERA_DATA_TYPES,
+            render_settings=COLOR_CAMERA_RENDER_SETTINGS,
+        ),
+    )
+
+
+@configclass
+class FactoryUniformSceneCfg(FactoryCameraSceneCfg):
+    eye = preset(
+        default=D415_SCENE_CAMERA_CFG.replace(
+            renderer_cfg=FactoryColorRendererCfg(),
+            data_types=COLOR_CAMERA_DATA_TYPES,
+            render_settings=COLOR_CAMERA_RENDER_SETTINGS,
+        ),
+        legacy_camera=UNIFORM_SCENE_CAMERA_CFG.replace(
+            renderer_cfg=FactoryColorRendererCfg(),
+            data_types=COLOR_CAMERA_DATA_TYPES,
+            render_settings=COLOR_CAMERA_RENDER_SETTINGS,
+        ),
+    )
+    depth_eye = preset(default=D415_DEPTH_CAMERA_CFG.replace(renderer_cfg=FactoryRendererCfg()), legacy_camera=None)
 
 
 @configclass
 class FactoryUniformWristSceneCfg(FactoryUniformSceneCfg):
-    wrist_eye = WRIST_CAMERA_CFG
+    wrist_eye = WRIST_CAMERA_CFG.replace(
+        renderer_cfg=FactoryColorRendererCfg(),
+        data_types=COLOR_CAMERA_DATA_TYPES,
+        render_settings=COLOR_CAMERA_RENDER_SETTINGS,
+    )
 
 
 @configclass
@@ -229,42 +306,31 @@ class FactoryFoveatedObservationsCfg(FactoryFixedGazeObservationsCfg):
 
 
 @configclass
-class FactoryFoveatedEnvCfg(FrankaFactoryStateTeacherEnvCfg):
-    """Historical grasp-gated fixed-gaze recipe for existing checkpoints."""
-
-    scene: FactoryFoveatedSceneCfg = FactoryFoveatedSceneCfg(num_envs=64)
-    observations: FactoryFixedGazeObservationsCfg = FactoryFixedGazeObservationsCfg()
-    num_rerenders_on_reset: int = 1
+class FactoryCameraEventCfg(FrankaFactoryTrainingEventCfg):
+    randomize_lab_lights = preset(
+        default=None,
+        realistic_lab=EventTerm(
+            func=RandomizeRealisticLabLights,
+            mode="reset",
+            params={"asset_cfg": SceneEntityCfg("lab_lighting"), "camera_cfg": SceneEntityCfg("eye")},
+        ),
+    )
 
 
 @configclass
-class FactoryFoveatedOracleEnvCfg(FrankaFactoryStateTeacherEnvCfg):
-    """Policy-controlled gaze with separate training-only oracle labels."""
+class FactoryVisionEnvCfg(FrankaFactoryStateTeacherEnvCfg):
+    """Shared measured lab composition for every visual recipe and entry point."""
 
-    scene: FactoryFoveatedSceneCfg = FactoryFoveatedSceneCfg(num_envs=64)
-    observations: FactoryFoveatedObservationsCfg = FactoryFoveatedObservationsCfg()
-    actions: FactoryGazeActionsCfg = FactoryGazeActionsCfg()
+    events: FactoryCameraEventCfg = FactoryCameraEventCfg()
     num_rerenders_on_reset: int = 1
 
     def __post_init__(self) -> None:
         super().__post_init__()
-        self.rewards.action_l2.func = motor_action_l2
-        self.rewards.action_rate_l2.func = motor_action_rate_l2
-
-
-@configclass
-class FactoryUniformSceneEnvCfg(FrankaFactoryStateTeacherEnvCfg):
-    scene: FactoryUniformSceneCfg = FactoryUniformSceneCfg(num_envs=64)
-    observations: FactoryCameraObservationsCfg = FactoryCameraObservationsCfg()
-    num_rerenders_on_reset: int = 1
-
-
-@configclass
-class FactorySceneV2EnvCfg(FactoryUniformSceneEnvCfg):
-    scene: FactorySceneV2Cfg = FactorySceneV2Cfg(num_envs=64)
-
-    def __post_init__(self) -> None:
-        super().__post_init__()
+        scene = self.scene
+        legacy_scene = scene.copy()
+        legacy_resets = self.events.reset_strategies.copy()
+        scene.table = LAB_TABLE_CFG.copy()
+        scene.mount_board = LAB_MOUNT_BOARD_CFG.copy()
         board = self.scene.nistboard
         center_offset = Rotation.from_quat(board.init_state.rot).apply(NIST_BOARD_CFG.nist_board_center.pos)
         board_position = np.asarray(LAB_TASKBOARD_CENTER) - center_offset
@@ -285,6 +351,36 @@ class FactorySceneV2EnvCfg(FactoryUniformSceneEnvCfg):
             limits[axis] = tuple(shift + edge for edge in limits[axis])
         for name in ("object_collision_free", "robot_collision_free"):
             conditions[name].obstacle_cfgs.append(SceneEntityCfg("mount_board"))
+        self.scene = preset(default=scene, legacy_scene=legacy_scene)
+        self.events.reset_strategies = preset(default=self.events.reset_strategies, legacy_scene=legacy_resets)
+
+
+@configclass
+class FactoryFoveatedEnvCfg(FactoryVisionEnvCfg):
+    """Historical grasp-gated fixed-gaze recipe for existing checkpoints."""
+
+    scene: FactoryFoveatedSceneCfg = FactoryFoveatedSceneCfg(num_envs=64)
+    observations: FactoryFixedGazeObservationsCfg = FactoryFixedGazeObservationsCfg()
+
+
+@configclass
+class FactoryFoveatedOracleEnvCfg(FactoryVisionEnvCfg):
+    """Policy-controlled gaze with separate training-only oracle labels."""
+
+    scene: FactoryFoveatedSceneCfg = FactoryFoveatedSceneCfg(num_envs=64)
+    observations: FactoryFoveatedObservationsCfg = FactoryFoveatedObservationsCfg()
+    actions: FactoryGazeActionsCfg = FactoryGazeActionsCfg()
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        self.rewards.action_l2.func = motor_action_l2
+        self.rewards.action_rate_l2.func = motor_action_rate_l2
+
+
+@configclass
+class FactoryUniformSceneEnvCfg(FactoryVisionEnvCfg):
+    scene: FactoryUniformSceneCfg = FactoryUniformSceneCfg(num_envs=64)
+    observations: FactoryCameraObservationsCfg = FactoryCameraObservationsCfg()
 
 
 @configclass
@@ -301,5 +397,6 @@ class FactoryCameraEnvCfg(PresetCfg):
     foveated = FactoryFoveatedOracleEnvCfg()
     uniform_scene = FactoryUniformSceneEnvCfg()
     uniform_wrist_scene = FactoryUniformWristSceneEnvCfg()
-    scene_v2 = FactorySceneV2EnvCfg()
+    # Keep the previously released uniform D415 preset spelling.
+    scene_v2 = uniform_scene
     default = foveated
