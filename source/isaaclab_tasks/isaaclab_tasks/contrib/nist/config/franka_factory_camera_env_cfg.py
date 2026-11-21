@@ -19,7 +19,7 @@ from isaaclab.managers import ObservationTermCfg as ObsTerm
 from isaaclab.managers import SceneEntityCfg
 from isaaclab.managers import TerminationTermCfg as DoneTerm
 from isaaclab.sensors import ContactSensorCfg
-from isaaclab.sim import DistantLightCfg, DomeLightCfg, PreviewSurfaceCfg
+from isaaclab.sim import DistantLightCfg, DomeLightCfg, PreviewSurfaceCfg, UsdFileCfg
 from isaaclab.utils.configclass import configclass
 
 from isaaclab_tasks.utils import PresetCfg, preset
@@ -43,11 +43,11 @@ from ..mdp.gaze import (
     motor_last_action,
 )
 from ..mdp.grasp import GraspFixationContext, update_grasp_fixation
-from ..mdp.realistic_lighting import RandomizeRealisticLabLights, spawn_realistic_lab_lights
+from ..mdp.realistic_lighting import RandomizeRealisticLabLights
 from ..mdp.vision import GraspGatedDinoTokens, UniformDinoTokens, grasp_gated_gaze_angles
 from ..renderers.lab_panorama import (
+    LAB_ASSETS,
     LAB_PANORAMA,
-    LabPanoramaGroundCfg,
     OptixLabPanoramaRendererCfg,
     WarpLabPanoramaRendererCfg,
 )
@@ -60,7 +60,7 @@ from .camera_cfg import (
     WRIST_CAMERA_CFG,
 )
 from .franka_factory_cfg import FrankaActionsCfg
-from .lab_bench_cfg import LAB_GROUND_CFG, LAB_MOUNT_BOARD_CFG, LAB_TABLE_CFG, LAB_TASKBOARD_CENTER
+from .lab_bench_cfg import LAB_GROUND_CFG, LAB_LIGHTING_CFG, LAB_MOUNT_BOARD_CFG, LAB_TABLE_CFG, LAB_TASKBOARD_CENTER
 
 
 @configclass
@@ -158,6 +158,7 @@ class FactoryCameraSceneCfg(FrankaFactoryTrainingSceneCfg):
     mount_board = None
     dome_light = preset(default=DOMELIGHT_CFG, realistic_lab=None)
     minimal_distant_light = preset(default=None, ovrtx_minimal=_MINIMAL_DISTANT_LIGHT)
+    lab_lighting = preset(default=None, realistic_lab=LAB_LIGHTING_CFG)
 
 
 def _camera_presets(camera, *, color=True):
@@ -305,15 +306,14 @@ class FactoryFoveatedObservationsCfg(FactoryFixedGazeObservationsCfg):
 
 @configclass
 class FactoryCameraEventCfg(FrankaFactoryTrainingEventCfg):
-    realistic_lab_lights = preset(
+    randomize_lab_lights = preset(
         default=None,
         realistic_lab=EventTerm(
-            func=spawn_realistic_lab_lights,
-            mode="prestartup",
-            params={"panorama_dir": None, "panorama_yaw_deg": 9.0, "panorama_floor": True},
+            func=RandomizeRealisticLabLights,
+            mode="reset",
+            params={"asset_cfg": SceneEntityCfg("lab_lighting"), "camera_cfg": SceneEntityCfg("eye")},
         ),
     )
-    randomize_lab_lights = preset(default=None, realistic_lab=EventTerm(func=RandomizeRealisticLabLights, mode="reset"))
 
 
 @configclass
@@ -353,18 +353,15 @@ class FactoryVisionEnvCfg(FrankaFactoryStateTeacherEnvCfg):
             conditions[name].obstacle_cfgs.append(SceneEntityCfg("mount_board"))
         for layout in (scene, legacy_scene):
             ground = layout.ground
-            layout.ground = preset(
-                default=ground,
-                realistic_lab=ground,
-                realistic_lab_minimal=ground.replace(
-                    spawn=LabPanoramaGroundCfg(
-                        usd_path=ground.spawn.usd_path,
-                        size=ground.spawn.size,
-                        color=ground.spawn.color,
-                        physics_material=ground.spawn.physics_material,
-                    )
-                ),
+            lab_ground = ground.replace(
+                spawn=UsdFileCfg(
+                    usd_path=str(LAB_ASSETS / "lab_floor.usda"),
+                    variants={"floor": "panorama"},
+                    physics_material_path="physicsMaterial",
+                    physics_material=ground.spawn.physics_material,
+                )
             )
+            layout.ground = preset(default=ground, realistic_lab=lab_ground, realistic_lab_minimal=lab_ground)
             layout.dome_light = preset(
                 default=layout.dome_light,
                 realistic_lab_minimal=preset(default=None, ovrtx=_MINIMAL_LAB_DOME),

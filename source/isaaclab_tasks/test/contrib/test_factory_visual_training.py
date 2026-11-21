@@ -962,6 +962,8 @@ def test_installed_task_discovery_keeps_isaaclab_as_alphanist_owner():
 
     from isaaclab_tasks.contrib.nist.config import franka_factory_camera_env_cfg as vision_cfg
     from isaaclab_tasks.contrib.nist.config.franka_factory_camera_env_cfg import FactoryFoveatedOracleEnvCfg
+    from isaaclab_tasks.contrib.nist.mdp import realistic_lighting
+    from isaaclab_tasks.contrib.nist.renderers import lab_panorama
     from isaaclab_tasks.utils import load_cfg_from_registry
 
     # Exercise the normal CLI plugin-loading boundary, after built-in registration.
@@ -969,6 +971,10 @@ def test_installed_task_discovery_keeps_isaaclab_as_alphanist_owner():
     cfg = load_cfg_from_registry("IsaacEye-AlphaNIST-Foveated-Franka", "env_cfg_entry_point")
     assert isinstance(cfg, FactoryFoveatedOracleEnvCfg)
     assert not hasattr(vision_cfg, "_with_measured_lab")
+
+    assert not hasattr(realistic_lighting, "spawn_realistic_lab_lights")
+    assert not hasattr(vision_cfg.FactoryCameraEventCfg(), "realistic_lab_lights")
+    assert not hasattr(lab_panorama, "LabPanoramaGroundCfg")
     assert find_spec("isaaclab_tasks.contrib.nist.mdp.lab_panorama") is None
     assert find_spec("isaaclab_tasks.contrib.nist.mdp.ovrtx_lab_panorama") is None
     assert gym.spec("IsaacEye-AlphaNIST-Foveated-Franka").entry_point == "isaaclab.envs:ManagerBasedRLEnv"
@@ -1036,9 +1042,9 @@ def test_realistic_lab_composes_with_camera_and_layout_presets():
     assert default.scene.nistboard.to_dict() == realistic.scene.nistboard.to_dict()
     assert default.actions.to_dict() == realistic.actions.to_dict()
     assert agent.to_dict() == realistic_agent.to_dict()
-    assert default.events.realistic_lab_lights is None
+    assert default.scene.lab_lighting is None
     assert default.scene.eye.renderer_cfg.renderer_type == "newton_warp"
-    assert realistic.events.realistic_lab_lights is not None and realistic.scene.dome_light is None
+    assert realistic.scene.lab_lighting is not None and realistic.scene.dome_light is None
     assert realistic.scene.eye.renderer_cfg.renderer_type == "ovrtx"
     assert warp_lab.scene.eye.renderer_cfg.renderer_type == "newton_warp"
     assert warp_lab.scene.eye.renderer_cfg.enable_shadows
@@ -1047,8 +1053,8 @@ def test_realistic_lab_composes_with_camera_and_layout_presets():
     assert optix_lab.scene.eye.renderer_cfg.class_type == warp_lab.scene.eye.renderer_cfg.class_type
     assert optix_lab.scene.eye.offset == warp_lab.scene.eye.offset
     assert optix_agent.to_dict() == agent.to_dict()
-    assert warp_lab.scene.ground.spawn.panorama_floor and ovrtx_lab.scene.ground.spawn.panorama_floor
-    assert warp_lab.events.realistic_lab_lights is None and ovrtx_lab.events.realistic_lab_lights is None
+    assert warp_lab.scene.ground.spawn.variants == ovrtx_lab.scene.ground.spawn.variants == {"floor": "panorama"}
+    assert warp_lab.scene.lab_lighting is None and ovrtx_lab.scene.lab_lighting is None
     assert ovrtx_lab.scene.eye.renderer_cfg.renderer_type == "ovrtx"
     assert ovrtx_lab.scene.eye.data_types == ["simple_shading_full_mdl"]
     assert ovrtx_lab.scene.eye.renderer_cfg.enable_shadows
@@ -1062,11 +1068,66 @@ def test_realistic_lab_composes_with_camera_and_layout_presets():
     assert wrist_lab.scene.depth_eye.data_types == ["distance_to_image_plane"]
     assert path_traced_lab.scene.minimal_distant_light == ovrtx_lab.scene.minimal_distant_light
     assert path_traced_lab.scene.dome_light.spawn.texture_file.endswith("lab_reference_floor.png")
-    assert path_traced_lab.scene.ground.spawn.panorama_floor
-    assert path_traced_lab.events.realistic_lab_lights is None
+    assert path_traced_lab.scene.ground.spawn.variants == {"floor": "panorama"}
+    assert path_traced_lab.scene.lab_lighting is None
     assert path_traced_lab.events.randomize_lab_lights is None
     assert warp_agent.to_dict() == ovrtx_agent.to_dict() == path_traced_agent.to_dict() == agent.to_dict()
     assert legacy_scene.scene.mount_board is None
     assert legacy_scene.scene.eye.offset.pos == D415_SCENE_POSITION
     assert legacy_camera.scene.eye.offset.pos != D415_SCENE_POSITION
     assert legacy_camera.scene.nistboard.to_dict() == default.scene.nistboard.to_dict()
+
+    # Exercise the ordinary USD asset boundary, including all panorama variants and both floor styles.
+    from pxr import Usd, UsdGeom, UsdPhysics
+
+    from isaaclab.sim import spawn_from_usd
+    from isaaclab.sim.utils.stage import use_stage
+
+    stage = Usd.Stage.CreateInMemory()
+    lighting = realistic.scene.lab_lighting
+    names = ("lab_reference", "lab_shades", "lab_adjacent", "lab_similar")
+    paths = [f"/World/envs/env_{index}" for index in range(12)]
+    with use_stage(stage):
+        for index in (0, 1, 2, 3, 4, 8, 5, 9, 6, 10, 7, 11):
+            path = paths[index]
+            stage.DefinePrim(path, "Xform")
+            spawn_from_usd(f"{path}/LabLighting", lighting.spawn.assets_cfg[index % 4])
+        for index, path in enumerate(paths):
+            rig = stage.GetPrimAtPath(f"{path}/LabLighting")
+            assert rig.GetVariantSet("panorama").GetVariantSelection() == names[index % 4]
+            assert len(rig.GetChildren()) == 6
+            sky = rig.GetChild("Sky")
+            assert sky.GetAttribute("inputs:intensity").Get() == (0 if index % 4 == 1 else 700)
+            dome = rig.GetChild("Dome")
+            texture = dome.GetAttribute("inputs:texture:file").Get()
+            expected_texture = "lab_reference_floor" if index % 4 == 0 else names[index % 4]
+            assert texture.resolvedPath.endswith(f"/{expected_texture}.png")
+            assert dome.GetAttribute("xformOp:rotateZ").Get() == 9
+            assert rig.GetChild("Ceiling0").GetAttribute("inputs:radius").Get() == pytest.approx(0.18)
+        for style in ("panorama", "textured"):
+            prim = spawn_from_usd(f"/Floor_{style}", warp_lab.scene.ground.spawn.replace(variants={"floor": style}))
+            collider = stage.GetPrimAtPath(f"{prim.GetPath()}/GroundPlane/CollisionPlane")
+            assert collider.IsA(UsdGeom.Plane) and collider.HasAPI(UsdPhysics.CollisionAPI)
+            assert collider.GetAttribute("axis").Get() == "Z"
+            assert stage.GetPrimAtPath(f"{prim.GetPath()}/Environment").IsActive() == (style == "textured")
+            if style == "textured":
+                shader = stage.GetPrimAtPath(f"{prim.GetPath()}/Looks/theGrid/Shader")
+                assert shader.GetAttribute("inputs:diffuse_texture").Get().resolvedPath.endswith("/floor_albedo.png")
+                assert shader.GetAttribute("inputs:reflection_roughness_constant").Get() == pytest.approx(0.68)
+
+        from isaaclab_tasks.contrib.nist.mdp.realistic_lighting import RandomizeRealisticLabLights
+
+        class Scene(dict):
+            env_prim_paths = paths
+
+        env = SimpleNamespace(
+            scene=Scene(
+                lab_lighting=SimpleNamespace(cfg=lighting.replace(prim_path="/World/envs/env_.*/LabLighting")),
+                eye=object(),
+            ),
+            cfg=SimpleNamespace(seed=42),
+            num_envs=12,
+        )
+        term = RandomizeRealisticLabLights(realistic.events.randomize_lab_lights, env)
+        assert term.roots == [f"{path}/LabLighting" for path in paths]
+        assert term.closed.tolist() == [index % 4 == 1 for index in range(12)]

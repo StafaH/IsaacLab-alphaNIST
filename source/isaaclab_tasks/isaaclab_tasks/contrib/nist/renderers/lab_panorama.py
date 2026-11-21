@@ -13,31 +13,10 @@ from isaaclab_newton.renderers import NewtonOptixRendererCfg, NewtonWarpRenderer
 from isaaclab_newton.renderers.newton_warp_renderer import NewtonWarpRenderer
 from PIL import Image
 
-from pxr import Gf, Sdf
-
-from isaaclab.sim import GroundPlaneCfg, get_current_stage
-from isaaclab.sim.spawners.from_files.from_files import spawn_ground_plane
 from isaaclab.utils import configclass
 
 LAB_ASSETS = Path(__file__).resolve().parents[1] / "assets" / "realistic_lab"
 LAB_PANORAMA = LAB_ASSETS / "lab_reference_floor.png"
-
-
-def configure_lab_floor(stage, ground, panorama_floor):
-    """Style the existing floor or leave its appearance to the panorama."""
-    if panorama_floor:
-        # The collider is a sibling of the visual Environment subtree.
-        stage.GetPrimAtPath(f"{ground}/Environment").SetActive(False)
-        return
-    floor_albedo = LAB_ASSETS / "floor_albedo.png"
-    if not floor_albedo.is_file():
-        raise FileNotFoundError(f"Missing AlphaNIST lab floor texture: {floor_albedo}")
-    shader = stage.GetPrimAtPath(f"{ground}/Looks/theGrid/Shader")
-    shader.GetAttribute("inputs:diffuse_texture").Set(Sdf.AssetPath(str(floor_albedo)))
-    # The default grid has one UV unit per two meters. The lab swatch covers 0.6 m.
-    shader.GetAttribute("inputs:texture_scale").Set(Gf.Vec2f(2.0 / 0.6))
-    shader.GetAttribute("inputs:reflection_roughness_texture_influence").Set(0.0)
-    shader.GetAttribute("inputs:reflection_roughness_constant").Set(0.68)
 
 
 def load_lab_panorama(device) -> wp.Texture2D:
@@ -55,19 +34,6 @@ def sample_lab_panorama(texture: wp.Texture2D, world_ray: wp.vec3f) -> wp.vec3ui
     v = 0.5 - wp.atan2(z, wp.sqrt(x * x + y * y)) / wp.pi
     rgb = wp.texture_sample(texture, wp.vec2f(u, v), dtype=wp.vec4f)
     return wp.vec3ui(wp.uint32(rgb[0] * 255.0 + 0.5), wp.uint32(rgb[1] * 255.0 + 0.5), wp.uint32(rgb[2] * 255.0 + 0.5))
-
-
-def spawn_lab_panorama_ground(prim_path, cfg, translation=None, orientation=None, **kwargs):
-    """Hide the floor's visual mesh before renderer import while retaining its collider."""
-    prim = spawn_ground_plane(prim_path, cfg, translation, orientation, **kwargs)
-    configure_lab_floor(get_current_stage(), prim_path, cfg.panorama_floor)
-    return prim
-
-
-@configclass
-class LabPanoramaGroundCfg(GroundPlaneCfg):
-    func = spawn_lab_panorama_ground
-    panorama_floor: bool = True
 
 
 @wp.kernel(enable_backward=False)

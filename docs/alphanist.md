@@ -138,20 +138,21 @@ appearance. Newton/MuJoCo Warp still runs physics.
 
 Install the `alphanist` and `ovrtx` extras and use OpenEXR to write the calibrated
 retinal ray textures. IsaacLab packages all four 8-bit sRGB lab panoramas.
-To use a custom panorama set, pass
-`env.events.realistic_lab_lights.params.panorama_dir=/path/to/panoramas`.
-The preset assigns one panorama per environment at startup and holds it fixed.
+The lighting rig is an ordinary scene asset declared with `AssetBaseCfg`,
+`MultiAssetSpawnerCfg`, and four `UsdFileCfg` panorama variants. Isaac Lab's
+cloner assigns the variants once; episode resets keep each panorama fixed.
+Custom rigs can replace the USD paths in `env.scene.lab_lighting.spawn.assets_cfg`.
 It uses the reduced near-table rig, with three independent ceiling dimmers and
 randomized sky and sun at episode reset. The closed-shade panorama gets no sky
-or direct sun. To adjust panorama registration, pass
-`env.events.realistic_lab_lights.params.panorama_yaw_deg=<degrees>`.
+or direct sun. Panorama registration and individual light properties are authored in the USD rig.
 
 The panoramas supply the visible floor for a continuous backdrop. The reference
 panorama includes the floor matched to the setup photos. The other three use
 their original floors. The floor collider stays active, and the scene casts
 dynamic shadows on the bench and robot. To receive dynamic shadows on the floor
 itself, use the separate flecked ground texture with
-`env.events.realistic_lab_lights.params.panorama_floor=false`.
+`env.scene.ground.spawn.variants.floor=textured` and
+`env.scene.lab_lighting.spawn.assets_cfg.0.variants.floor=textured`.
 
 ```bash
 uv run --extra alphanist --extra ovrtx --with OpenEXR isaaclab train \
@@ -183,7 +184,7 @@ model; OptiX execution still needs validation on a supported machine.
 The panorama and lighting stay fixed across environments and resets. The preset
 uses the panorama's floor while keeping the original floor collider. To use a
 separate textured floor that receives shadows, set
-`env.scene.ground.spawn.panorama_floor=false`.
+`env.scene.ground.spawn.variants.floor=textured`.
 
 Warp, OptiX and OVRTX Minimal enable shadows by default in this preset.
 Set `env.scene.eye.renderer_cfg.enable_shadows=false` to disable them.

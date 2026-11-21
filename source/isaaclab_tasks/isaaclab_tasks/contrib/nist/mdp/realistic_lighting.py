@@ -7,91 +7,20 @@
 
 from __future__ import annotations
 
-from pathlib import Path
-
 import numpy as np
 
-from pxr import Gf, Sdf, UsdGeom, UsdLux
+from pxr import Gf
 
 from isaaclab.managers import ManagerTermBase
+from isaaclab.sim import find_matching_prims
 
-from ..renderers.lab_panorama import LAB_ASSETS, configure_lab_floor
-
-_PANORAMAS = ("lab_reference", "lab_shades", "lab_adjacent", "lab_similar")
-_CLOSED_SHADES = _PANORAMAS.index("lab_shades")
-_LIGHT_ROOT = "/World/AlphaNistLabLighting"
 # Calibrated near_table sources from dextrah-unified's realisticv2 rig
 # (0bea88751). The ceiling intensities include the per-row irradiance correction.
-_CEILING_Y = (0.5, -2.0, -4.5)
 _CEILING_INTENSITY = (254454.72, 295058.55, 396692.89)
-_SKY = (
-    ((-0.014476, -0.967411, -0.252796), 61.74255),
-    ((0.0, 0.0, -1.0), 0.0),
-    ((-0.434199, -0.832195, -0.344852), 92.26190),
-    ((-0.506568, -0.767048, -0.393733), 63.66171),
-)
 
 
 def _orientation(direction) -> Gf.Rotation:
     return Gf.Rotation(Gf.Vec3d(0, 0, -1), Gf.Vec3d(*direction))
-
-
-def spawn_realistic_lab_lights(
-    env, env_ids, panorama_dir: str | None, panorama_yaw_deg: float = 9.0, panorama_floor: bool = True
-):
-    """Author a panorama and the near-table analytic sources for each render partition."""
-    if env.scene["eye"].cfg.renderer_cfg.renderer_type != "ovrtx":
-        raise ValueError("AlphaNIST realistic_v2 requires OVRTX RGB rendering.")
-    directory = Path(panorama_dir).expanduser().resolve() if panorama_dir else LAB_ASSETS
-    textures = [directory / f"{name}.png" for name in _PANORAMAS]
-    if panorama_floor:
-        textures[_PANORAMAS.index("lab_reference")] = LAB_ASSETS / "lab_reference_floor.png"
-    missing = [str(path) for path in textures if not path.is_file()]
-    if missing:
-        raise FileNotFoundError(f"Missing realisticv2 panoramas: {', '.join(missing)}")
-    if not np.isfinite(panorama_yaw_deg):
-        raise ValueError("The panorama yaw must be finite.")
-
-    stage = env.sim.stage
-    configure_lab_floor(stage, env.cfg.scene.ground.prim_path, panorama_floor)
-    for env_id, origin in enumerate(env.scene.env_origins.cpu().numpy()):
-        panorama = env_id % len(_PANORAMAS)
-        root = f"{_LIGHT_ROOT}/env_{env_id}"
-        UsdGeom.Xform.Define(stage, root)
-        dome = UsdLux.DomeLight.Define(stage, f"{root}/Dome")
-        dome.CreateTextureFileAttr(Sdf.AssetPath(str(textures[panorama])))
-        dome.CreateTextureFormatAttr("latlong")
-        dome.CreateIntensityAttr(1000.0)
-        dome.CreateColorAttr((0.75, 0.75, 0.75))
-        dome.CreateDiffuseAttr(0.1)
-        dome.CreateSpecularAttr(0.1)
-        UsdGeom.Xformable(dome).AddRotateZOp().Set(panorama_yaw_deg)
-        lights = [dome]
-        for row, y in enumerate(_CEILING_Y):
-            ceiling = UsdLux.DiskLight.Define(stage, f"{root}/Ceiling{row}")
-            ceiling.CreateRadiusAttr(0.18)
-            ceiling.CreateNormalizeAttr(False)
-            ceiling.CreateIntensityAttr(0.25 * _CEILING_INTENSITY[row])
-            ceiling.CreateEnableColorTemperatureAttr(True)
-            ceiling.CreateColorTemperatureAttr(4300.0)
-            UsdGeom.Xformable(ceiling).AddTranslateOp().Set(Gf.Vec3d(*(origin + (0.0, y, 2.65))))
-            lights.append(ceiling)
-        sky = UsdLux.DistantLight.Define(stage, f"{root}/Sky")
-        direction, angle = _SKY[panorama]
-        sky.CreateAngleAttr(angle)
-        sky.CreateIntensityAttr(0.0 if panorama == _CLOSED_SHADES else 700.0)
-        sky.CreateEnableColorTemperatureAttr(True)
-        sky.CreateColorTemperatureAttr(6500.0)
-        sky.GetPrim().CreateAttribute("visibleInPrimaryRay", Sdf.ValueTypeNames.Bool).Set(False)
-        UsdGeom.Xformable(sky).AddOrientOp().Set(Gf.Quatf(_orientation(direction).GetQuat()))
-        sun = UsdLux.DistantLight.Define(stage, f"{root}/Sun")
-        sun.CreateAngleAttr(0.53)
-        sun.CreateIntensityAttr(0.0)
-        sun.CreateEnableColorTemperatureAttr(True)
-        sun.CreateColorTemperatureAttr(4500.0)
-        UsdGeom.Xformable(sun).AddOrientOp().Set(Gf.Quatf(1.0))
-        for light in (*lights, sky, sun):
-            light.GetPrim().CreateAttribute("omni:scenePartition", Sdf.ValueTypeNames.Token).Set(f"env_{env_id}")
 
 
 class RandomizeRealisticLabLights(ManagerTermBase):
@@ -101,14 +30,20 @@ class RandomizeRealisticLabLights(ManagerTermBase):
         super().__init__(cfg, env)
         self.rng = np.random.default_rng(np.random.SeedSequence([int(env.cfg.seed) % (2**32), 0x1AB11]))
         self.native = None
-        self.camera = env.scene["eye"]
+        self.camera = env.scene[cfg.params["camera_cfg"].name]
+        prims_by_env = {
+            str(prim.GetParent().GetPath()): prim
+            for prim in find_matching_prims(env.scene[cfg.params["asset_cfg"].name].cfg.prim_path)
+        }
+        prims = [prims_by_env[path] for path in env.scene.env_prim_paths]
+        self.roots = [str(prim.GetPath()) for prim in prims]
+        self.closed = np.array([prim.GetChild("Sky").GetAttribute("inputs:intensity").Get() == 0 for prim in prims])
         self.env_ids = np.arange(env.num_envs)
-        roots = [f"{_LIGHT_ROOT}/env_{env_id}" for env_id in self.env_ids]
-        self.ceiling_paths = [[f"{root}/Ceiling{row}" for row in range(3)] for root in roots]
-        self.sky_paths = [f"{root}/Sky" for root in roots]
-        self.sun_paths = [f"{root}/Sun" for root in roots]
+        self.ceiling_paths = [[f"{root}/Ceiling{row}" for row in range(3)] for root in self.roots]
+        self.sky_paths = [f"{root}/Sky" for root in self.roots]
+        self.sun_paths = [f"{root}/Sun" for root in self.roots]
 
-    def __call__(self, env, env_ids):
+    def __call__(self, env, env_ids, asset_cfg, camera_cfg):
         if env_ids is None:
             ids = self.env_ids
         elif isinstance(env_ids, slice):
@@ -120,7 +55,7 @@ class RandomizeRealisticLabLights(ManagerTermBase):
             return
         if self.native is None:
             self._bind_renderer(env.num_envs)
-        closed = ids % len(_PANORAMAS) == _CLOSED_SHADES
+        closed = self.closed[ids]
 
         sliders = self.rng.uniform(0.08, 1.0, (count, 3))
         sliders[self.rng.random((count, 3)) < 0.15] = 0.0
@@ -166,19 +101,7 @@ class RandomizeRealisticLabLights(ManagerTermBase):
         settings = list(native.query_prims(require_all=[(ovrtx.FilterKind.PRIM_TYPE, "RenderSettings")]))
         if not settings or not products:
             raise RuntimeError("Initialize the OVRTX camera before randomizing the lab lights.")
-        light_paths = [
-            f"{_LIGHT_ROOT}/env_{env_id}/{name}"
-            for env_id in range(num_envs)
-            for name in ("Dome", "Ceiling0", "Ceiling1", "Ceiling2", "Sky", "Sun")
-        ]
-        native.write_attribute(
-            light_paths,
-            "omni:scenePartition",
-            [f"env_{env_id}" for env_id in range(num_envs) for _ in range(6)],
-            semantic=ovrtx.Semantic.TOKEN_STRING,
-        )
-        sun_paths = light_paths[5::6]
-        native.write_attribute(sun_paths, "omni:resetXformStack", np.ones(num_envs, dtype=np.bool_))
+        native.write_attribute(self.sun_paths, "omni:resetXformStack", np.ones(num_envs, dtype=np.bool_))
         native.write_attribute(
             settings,
             "omni:rtx:scenePartitioning:showAllPartitionsByDefault",
