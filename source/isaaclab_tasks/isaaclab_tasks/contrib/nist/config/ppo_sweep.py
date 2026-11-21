@@ -95,19 +95,21 @@ def _agent(mode: str, state_std: bool) -> FactoryVariantPPORunnerCfg:
         "Depth": FactoryDepthPPORunnerCfg,
         "StateGuidedDepth": FactorySharedDecoderPPORunnerCfg,
     }[mode]()
-    if state_std:
-        distribution = cfg.actor.distribution_cfg
-        # Predict bounded log-std, as in the decision-aware policy. Direct std can
-        # cross zero in one update; its 1e-6 floor makes PPO likelihoods overflow.
-        cfg.actor.distribution_cfg = RslRlMLPModelCfg.HeteroscedasticGaussianDistributionCfg(
-            init_std=distribution.init_std, std_type="log", std_range=(0.05, 2.0)
-        )
+    # Use the same numerical contract so the ablation changes only state dependence.
+    distribution_type = (
+        RslRlMLPModelCfg.HeteroscedasticGaussianDistributionCfg
+        if state_std
+        else RslRlMLPModelCfg.GaussianDistributionCfg
+    )
+    cfg.actor.distribution_cfg = distribution_type(
+        init_std=cfg.actor.distribution_cfg.init_std, std_type="log", std_range=(0.05, 2.0)
+    )
     return cfg
 
 
 def register() -> None:
     """Register the ablations without changing the standard Factory tasks."""
-    cases = [("Canonical", _canonical_env, FactoryVariantPPORunnerCfg)]
+    cases = [("Canonical", _canonical_env, lambda: _agent("State", False))]
     for mode, controller, clip, state_std in product(
         ("State", "Foveated", "Depth", "StateGuidedDepth"), (False, True), (False, True), (False, True)
     ):

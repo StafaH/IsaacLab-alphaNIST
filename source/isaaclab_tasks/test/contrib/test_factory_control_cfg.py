@@ -23,6 +23,45 @@ from isaaclab_tasks.utils import resolve_task_config
 pytestmark = [pytest.mark.unit, pytest.mark.kitless]
 
 
+@pytest.mark.parametrize("mode", ["State", "Foveated", "Depth", "StateGuidedDepth"])
+def test_sweep_std_ablation_shares_bounds_and_parameterization(mode: str) -> None:
+    from rsl_rl import modules
+
+    from isaaclab_tasks.contrib.nist.config.ppo_sweep import _agent
+
+    agents = [_agent(mode, state_std) for state_std in (False, True)]
+    contracts = []
+    for agent in agents:
+        cfg = agent.actor.distribution_cfg.to_dict()
+        distribution = getattr(modules, cfg.pop("class_name"))(output_dim=8, **cfg)
+        assert cfg["std_type"] == "log" and cfg["std_range"] == (0.05, 2.0)
+        contracts.append(cfg)
+        for value, expected in ((-1000.0, 0.05), (1000.0, 2.0)):
+            if hasattr(distribution, "log_std_param"):
+                with torch.no_grad():
+                    distribution.log_std_param.fill_(value)
+                outputs = torch.zeros(4, 8)
+            else:
+                outputs = torch.stack((torch.zeros(4, 8), torch.full((4, 8), value)), dim=-2)
+            distribution.update(outputs)
+            torch.testing.assert_close(distribution.std, torch.full((4, 8), expected))
+            assert distribution.log_prob(torch.zeros(4, 8)).isfinite().all()
+    assert contracts[0] == contracts[1]
+
+
+def test_canonical_sweep_uses_the_same_global_std_contract() -> None:
+    from isaaclab_tasks.contrib.nist.config.ppo_sweep import register
+
+    register()
+    _, agent = resolve_task_config(
+        "IsaacContrib-Factory-Sweep-Canonical-Franka", "rsl_rl_cfg_entry_point", overrides=[]
+    )
+    _, symmetric_agent = resolve_task_config(
+        "IsaacContrib-Factory-Sweep-State-C0-A0-S0-Franka", "rsl_rl_cfg_entry_point", overrides=[]
+    )
+    assert agent.to_dict() == symmetric_agent.to_dict()
+
+
 @pytest.mark.parametrize("task", ["IsaacContrib-Factory-Franka", "IsaacContrib-Factory-Variant-Franka"])
 def test_gripper_preset_keeps_task_contract_and_runs_through_action_manager(task: str) -> None:
     """The CLI preset selects gripper timing without changing the surrounding task."""
