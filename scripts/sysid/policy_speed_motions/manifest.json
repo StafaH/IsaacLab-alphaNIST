@@ -1,0 +1,1064 @@
+{
+  "sample_hz": 200,
+  "joint_names": [
+    "panda_joint1",
+    "panda_joint2",
+    "panda_joint3",
+    "panda_joint4",
+    "panda_joint5",
+    "panda_joint6",
+    "panda_joint7",
+    "panda_finger_joint1",
+    "panda_finger_joint2"
+  ],
+  "position_units": [
+    "rad",
+    "rad",
+    "rad",
+    "rad",
+    "rad",
+    "rad",
+    "rad",
+    "m",
+    "m"
+  ],
+  "profiles": [
+    {
+      "file": "fit/dsub_env038_recorded_timing.csv",
+      "split": "fit",
+      "purpose": "Archived 0.2x task targets, original timing, reduced excursion.",
+      "source_profile": "task_dsub_env038.csv",
+      "source_sha256": "810895cfae8bc7b055cb5f5a8b279e41c5da2f24303f889eaff472ae679dd38b",
+      "source_action_scale": 0.2,
+      "excursion_multiplier": 0.061281370914273006,
+      "time_multiplier": 1,
+      "duration_s": 4.875,
+      "start_position": [
+        0.296381407,
+        -0.648380502,
+        0.108511861,
+        -2.503347671,
+        0.210836713,
+        1.80443845,
+        -0.498362182,
+        0.03,
+        0.03
+      ],
+      "end_position": [
+        0.24455026086824677,
+        -0.5849721191080134,
+        0.10085467520282544,
+        -2.4923296624151177,
+        0.1920454790329225,
+        1.8659062352902747,
+        -0.41399106650353945,
+        0.03,
+        0.03
+      ],
+      "peak_target_speed_rad_s": 0.5,
+      "repeats": 3,
+      "sha256": "32d68df68b4a2259b9d5bda4d9427e60875c7a2773c6e584deee218014f38364"
+    },
+    {
+      "file": "fit/dsub_env038_slower_path.csv",
+      "split": "fit",
+      "purpose": "Archived 0.2x task path, larger excursion, interpolated and slowed.",
+      "source_profile": "task_dsub_env038.csv",
+      "source_sha256": "810895cfae8bc7b055cb5f5a8b279e41c5da2f24303f889eaff472ae679dd38b",
+      "source_action_scale": 0.2,
+      "excursion_multiplier": 0.18384411274281903,
+      "time_multiplier": 3,
+      "duration_s": 14.625,
+      "start_position": [
+        0.296381407,
+        -0.648380502,
+        0.108511861,
+        -2.503347671,
+        0.210836713,
+        1.80443845,
+        -0.498362182,
+        0.03,
+        0.03
+      ],
+      "end_position": [
+        0.1408879686047403,
+        -0.45815535332404017,
+        0.08554030360847634,
+        -2.470293645245352,
+        0.15446301109876748,
+        1.9888418058708242,
+        -0.24524883551061832,
+        0.03,
+        0.03
+      ],
+      "peak_target_speed_rad_s": 0.5,
+      "repeats": 3,
+      "sha256": "d9a6800a0929b7f5d055c1d18d2a67d3ff60b3732f5968d49e2ea95ae6ef59d4"
+    },
+    {
+      "file": "fit/gear_mesh_small_env016_recorded_timing.csv",
+      "split": "fit",
+      "purpose": "Archived 0.2x task targets, original timing, reduced excursion.",
+      "source_profile": "task_gear_mesh_small_env016.csv",
+      "source_sha256": "3dee1962ad0262ee0b1a20d46f2bfdecc3e5552e55915f3006109f4c917ea591",
+      "source_action_scale": 0.2,
+      "excursion_multiplier": 0.07339736343165414,
+      "time_multiplier": 1,
+      "duration_s": 4.555,
+      "start_position": [
+        -0.019639071,
+        -0.666522429,
+        -0.262595834,
+        -2.496376581,
+        -0.124357376,
+        1.890932706,
+        -1.186525449,
+        0.03,
+        0.03
+      ],
+      "end_position": [
+        -0.005735133792207796,
+        -0.5836685802374989,
+        -0.23453660370758117,
+        -2.4651719935267984,
+        -0.13103543496503434,
+        1.9373706435822362,
+        -1.0989595482230774,
+        0.03,
+        0.03
+      ],
+      "peak_target_speed_rad_s": 0.5,
+      "repeats": 3,
+      "sha256": "873ada260aadb0bb1cd696efe7d19eb0bcb1895c340b5ea09cc0d04e162bbb9a"
+    },
+    {
+      "file": "fit/gear_mesh_small_env016_slower_path.csv",
+      "split": "fit",
+      "purpose": "Archived 0.2x task path, larger excursion, interpolated and slowed.",
+      "source_profile": "task_gear_mesh_small_env016.csv",
+      "source_sha256": "3dee1962ad0262ee0b1a20d46f2bfdecc3e5552e55915f3006109f4c917ea591",
+      "source_action_scale": 0.2,
+      "excursion_multiplier": 0.22019209029496242,
+      "time_multiplier": 3,
+      "duration_s": 13.665,
+      "start_position": [
+        -0.019639071,
+        -0.666522429,
+        -0.262595834,
+        -2.496376581,
+        -0.124357376,
+        1.890932706,
+        -1.186525449,
+        0.03,
+        0.03
+      ],
+      "end_position": [
+        0.022072740623376615,
+        -0.41796088271249676,
+        -0.1784181431227435,
+        -2.4027628185803955,
+        -0.14439155289510297,
+        2.0302465187467083,
+        -0.9238277466692324,
+        0.03,
+        0.03
+      ],
+      "peak_target_speed_rad_s": 0.5,
+      "repeats": 3,
+      "sha256": "f69b065fcf59c3927183ce2ad76126cd860885ccb618df8334cc651219ec1d0e"
+    },
+    {
+      "file": "heldout/rj45_env043_recorded_timing.csv",
+      "split": "heldout",
+      "purpose": "Archived 0.2x task targets, original timing, reduced excursion.",
+      "source_profile": "task_rj45_env043.csv",
+      "source_sha256": "60ebab2f79aaf19203ccfe33994cba522812adf234ed12c3fb8852df049d8073",
+      "source_action_scale": 0.2,
+      "excursion_multiplier": 0.019073632867037206,
+      "time_multiplier": 1,
+      "duration_s": 5.475,
+      "start_position": [
+        0.037198332,
+        -0.44008029,
+        -0.285760723,
+        -2.37837952,
+        -0.247964345,
+        2.120680072,
+        -1.670565505,
+        0.03,
+        0.03
+      ],
+      "end_position": [
+        0.03397985699386344,
+        -0.43624168237992955,
+        -0.27227252119016093,
+        -2.388299611263061,
+        -0.24421452926083032,
+        2.1266835338414767,
+        -1.6930101067396084,
+        0.03,
+        0.03
+      ],
+      "peak_target_speed_rad_s": 0.5,
+      "repeats": 3,
+      "sha256": "d33e206f982f1f40851028b8ee5eba4792102e9d96262b547d419127ba948ba3"
+    },
+    {
+      "file": "heldout/rj45_env043_slower_path.csv",
+      "split": "heldout",
+      "purpose": "Archived 0.2x task path, larger excursion, interpolated and slowed.",
+      "source_profile": "task_rj45_env043.csv",
+      "source_sha256": "60ebab2f79aaf19203ccfe33994cba522812adf234ed12c3fb8852df049d8073",
+      "source_action_scale": 0.2,
+      "excursion_multiplier": 0.057220898601111625,
+      "time_multiplier": 3,
+      "duration_s": 16.425,
+      "start_position": [
+        0.037198332,
+        -0.44008029,
+        -0.285760723,
+        -2.37837952,
+        -0.247964345,
+        2.120680072,
+        -1.670565505,
+        0.03,
+        0.03
+      ],
+      "end_position": [
+        0.027542906981590308,
+        -0.42856446713978863,
+        -0.2452961175704828,
+        -2.4081397937891826,
+        -0.2367148977824909,
+        2.1386904575244308,
+        -1.7378993102188252,
+        0.03,
+        0.03
+      ],
+      "peak_target_speed_rad_s": 0.5,
+      "repeats": 3,
+      "sha256": "c92329a686f58aa897f2590116fa7a1c5aa988f66629df4483cb65e2e75ea1a0"
+    },
+    {
+      "file": "fit/rod_insert_12mm_env006_recorded_timing.csv",
+      "split": "fit",
+      "purpose": "Archived 0.2x task targets, original timing, reduced excursion.",
+      "source_profile": "task_rod_insert_12mm_env006.csv",
+      "source_sha256": "9d93854d48602b9fe0ccafc28ad1e7e262fb66ae2b565abb09f949233f544f72",
+      "source_action_scale": 0.2,
+      "excursion_multiplier": 0.03100399723374903,
+      "time_multiplier": 1,
+      "duration_s": 10.675,
+      "start_position": [
+        0.232022111,
+        -0.614180539,
+        -0.012036731,
+        -2.444860141,
+        -0.010140633,
+        1.951389111,
+        -1.144550563,
+        0.03,
+        0.03
+      ],
+      "end_position": [
+        0.24483857190016464,
+        -0.5781440875570466,
+        -0.016690469398738302,
+        -2.428914136029985,
+        -0.007163195594714103,
+        1.9667642901224935,
+        -1.0835748534722829,
+        0.03,
+        0.03
+      ],
+      "peak_target_speed_rad_s": 0.5,
+      "repeats": 3,
+      "sha256": "e9c227db0c9a10e01fdb4e9d38ca2ffddfcc1890c691b497954309b9fc34e495"
+    },
+    {
+      "file": "fit/rod_insert_12mm_env006_slower_path.csv",
+      "split": "fit",
+      "purpose": "Archived 0.2x task path, larger excursion, interpolated and slowed.",
+      "source_profile": "task_rod_insert_12mm_env006.csv",
+      "source_sha256": "9d93854d48602b9fe0ccafc28ad1e7e262fb66ae2b565abb09f949233f544f72",
+      "source_action_scale": 0.2,
+      "excursion_multiplier": 0.09301199170124709,
+      "time_multiplier": 3,
+      "duration_s": 32.025,
+      "start_position": [
+        0.232022111,
+        -0.614180539,
+        -0.012036731,
+        -2.444860141,
+        -0.010140633,
+        1.951389111,
+        -1.144550563,
+        0.03,
+        0.03
+      ],
+      "end_position": [
+        0.2704714937004939,
+        -0.5060711846711399,
+        -0.025997946196214906,
+        -2.3970221260899542,
+        -0.0012083207841423124,
+        1.9975146483674808,
+        -0.9616234344168489,
+        0.03,
+        0.03
+      ],
+      "peak_target_speed_rad_s": 0.5,
+      "repeats": 3,
+      "sha256": "0ef8c06abb30a151e60ef5cf9ddf45bc061553b0c8406ac5bbc23c1f25436450"
+    },
+    {
+      "file": "fit/j5_gear_08hz_higher.csv",
+      "split": "fit",
+      "purpose": "Measure J5 velocity gain, phase and command reversals.",
+      "group": "diagnostic",
+      "duration_s": 4.5,
+      "start_position": [
+        -0.019639071,
+        -0.666522429,
+        -0.262595834,
+        -2.496376581,
+        -0.124357376,
+        1.890932706,
+        -1.186525449,
+        0.03,
+        0.03
+      ],
+      "repeats": 3,
+      "peak_target_speed_rad_s": 0.03192,
+      "peak_discrete_target_accel_rad_s2": 1.6019,
+      "sha256": "20f665bd78b27ad1ac9488793e2e9790e8c5a2cbb8c9da53a4646cd0c7a42306",
+      "posture": "gear",
+      "frequency_hz": 8,
+      "steady_target_speed_rad_s": 0.032
+    },
+    {
+      "file": "fit/j5_gear_12hz_higher.csv",
+      "split": "fit",
+      "purpose": "Measure J5 velocity gain, phase and command reversals.",
+      "group": "diagnostic",
+      "duration_s": 4.5,
+      "start_position": [
+        -0.019639071,
+        -0.666522429,
+        -0.262595834,
+        -2.496376581,
+        -0.124357376,
+        1.890932706,
+        -1.186525449,
+        0.03,
+        0.03
+      ],
+      "repeats": 3,
+      "peak_target_speed_rad_s": 0.03175,
+      "peak_discrete_target_accel_rad_s2": 2.3819,
+      "sha256": "d2255ca9b102c8fe16c5f82cf8c7ab183ec3643bfdc5f7e4824052a2e8a42df3",
+      "posture": "gear",
+      "frequency_hz": 12,
+      "steady_target_speed_rad_s": 0.032
+    },
+    {
+      "file": "fit/j1_gear_reversal_long.csv",
+      "split": "fit",
+      "purpose": "Isolated bidirectional acceleration, braking, dwell and return.",
+      "group": "diagnostic",
+      "duration_s": 5.8,
+      "start_position": [
+        -0.019639071,
+        -0.666522429,
+        -0.262595834,
+        -2.496376581,
+        -0.124357376,
+        1.890932706,
+        -1.186525449,
+        0.03,
+        0.03
+      ],
+      "repeats": 3,
+      "peak_target_speed_rad_s": 0.51915,
+      "peak_discrete_target_accel_rad_s2": 2.4587,
+      "sha256": "a23dd02215a079856a835e2785e6d9f397e9a7d152119976401b2b55158c638d",
+      "posture": "gear",
+      "travel_rad": 0.18,
+      "move_time_s": 0.65
+    },
+    {
+      "file": "fit/j3_gear_reversal_long.csv",
+      "split": "fit",
+      "purpose": "Isolated bidirectional acceleration, braking, dwell and return.",
+      "group": "diagnostic",
+      "duration_s": 5.8,
+      "start_position": [
+        -0.019639071,
+        -0.666522429,
+        -0.262595834,
+        -2.496376581,
+        -0.124357376,
+        1.890932706,
+        -1.186525449,
+        0.03,
+        0.03
+      ],
+      "repeats": 3,
+      "peak_target_speed_rad_s": 0.51915,
+      "peak_discrete_target_accel_rad_s2": 2.4587,
+      "sha256": "534f51a5390d9428e34b996ae8971cceb99f94ceba2140a77eecac42b861869b",
+      "posture": "gear",
+      "travel_rad": 0.18,
+      "move_time_s": 0.65
+    },
+    {
+      "file": "fit/j5_gear_reversal_long.csv",
+      "split": "fit",
+      "purpose": "Isolated bidirectional acceleration, braking, dwell and return.",
+      "group": "diagnostic",
+      "duration_s": 5.8,
+      "start_position": [
+        -0.019639071,
+        -0.666522429,
+        -0.262595834,
+        -2.496376581,
+        -0.124357376,
+        1.890932706,
+        -1.186525449,
+        0.03,
+        0.03
+      ],
+      "repeats": 3,
+      "peak_target_speed_rad_s": 0.51915,
+      "peak_discrete_target_accel_rad_s2": 2.4587,
+      "sha256": "05d6c6b3a5ac036f26448764c73e0522bd1ca82c60a819f52367929399954d2d",
+      "posture": "gear",
+      "travel_rad": 0.18,
+      "move_time_s": 0.65
+    },
+    {
+      "file": "fit/j5_rj45_08hz_higher.csv",
+      "split": "fit",
+      "purpose": "Measure J5 velocity gain, phase and command reversals.",
+      "group": "diagnostic",
+      "duration_s": 4.5,
+      "start_position": [
+        0.037198332,
+        -0.44008029,
+        -0.285760723,
+        -2.37837952,
+        -0.247964345,
+        2.120680072,
+        -1.670565505,
+        0.03,
+        0.03
+      ],
+      "repeats": 3,
+      "peak_target_speed_rad_s": 0.03192,
+      "peak_discrete_target_accel_rad_s2": 1.6019,
+      "sha256": "88c24143a4cd830691e1c2e821574dce92386f89cab0b7afc2bcb80d943e85e8",
+      "posture": "rj45",
+      "frequency_hz": 8,
+      "steady_target_speed_rad_s": 0.032
+    },
+    {
+      "file": "fit/j5_rj45_12hz_higher.csv",
+      "split": "fit",
+      "purpose": "Measure J5 velocity gain, phase and command reversals.",
+      "group": "diagnostic",
+      "duration_s": 4.5,
+      "start_position": [
+        0.037198332,
+        -0.44008029,
+        -0.285760723,
+        -2.37837952,
+        -0.247964345,
+        2.120680072,
+        -1.670565505,
+        0.03,
+        0.03
+      ],
+      "repeats": 3,
+      "peak_target_speed_rad_s": 0.03175,
+      "peak_discrete_target_accel_rad_s2": 2.3819,
+      "sha256": "34c309ae4e2e7d8aa7a2ef661c2a9a1e8af4de49ef2317266f60b095c5734453",
+      "posture": "rj45",
+      "frequency_hz": 12,
+      "steady_target_speed_rad_s": 0.032
+    },
+    {
+      "file": "fit/j1_task_range_linear_chirp.csv",
+      "split": "fit",
+      "group": "range_matched_chirp",
+      "purpose": "Raised open-loop posture, single-joint task-range linear chirp.",
+      "source_recording": "s0.2_dsub_env038_r0/joined_1khz.npz",
+      "source_sha256": "4c30d0b7ed661d0ffcc49fa20e689eea8b146c24e1b600758541c27f8b225c67",
+      "source_action_scale": 0.2,
+      "source_position_percentiles": [
+        5,
+        95
+      ],
+      "source_joint_range_rad": [
+        -0.575318999355,
+        0.7276493370599999
+      ],
+      "source_anchor_sample": 2779,
+      "joint": 1,
+      "amplitude_rad": 0.6514841682074999,
+      "start_frequency_hz": 0.02748329425579448,
+      "end_frequency_hz": 0.10992653054667889,
+      "sweep_duration_s": 58.22,
+      "duration_s": 60.22,
+      "start_position": [
+        0.076165169,
+        -0.108468572,
+        -0.19545224,
+        -2.206793486,
+        -0.063631009,
+        2.097322869,
+        0.193544105,
+        0.03,
+        0.03
+      ],
+      "end_position": [
+        0.076165169,
+        -0.108468572,
+        -0.19545224,
+        -2.206793486,
+        -0.063631009,
+        2.097322869,
+        0.193544105,
+        0.03,
+        0.03
+      ],
+      "peak_target_speed_rad_s": 0.422823,
+      "repeats": 3,
+      "sha256": "54a8d1d219099a21ae9dbf44f50e3cbd55854c0f6da3c747043b70630c90e60b",
+      "min_commanded_virtual_wall_margin_m": 0.012000040742293466,
+      "start_tip_base_z_m": 0.321791500239311,
+      "prior_min_tip_base_z_m": 0.1697915200906448,
+      "min_commanded_tip_base_z_m": 0.321791500239311,
+      "posture_offset_rad": [
+        0.0,
+        -0.212061800515048,
+        0.11471088405514834,
+        0.12935090958058248,
+        0.0,
+        0.007563387893060103,
+        0.0
+      ],
+      "min_newton_tip_base_z_m": 0.3217640817165375,
+      "self_collision_validation": {
+        "min_gap_m": 0.02179138793431648,
+        "body_pair": [
+          "link5",
+          "link7"
+        ],
+        "samples": 12045,
+        "command_wall_margin_m": 0.012000040668968898,
+        "sim_response": {
+          "min_gap_m": 0.021791188516332716,
+          "body_pair": [
+            "link5",
+            "link7"
+          ],
+          "samples": 6022
+        },
+        "sim_wall_margin_m": 0.011873032589125171
+      }
+    },
+    {
+      "file": "fit/j2_task_range_linear_chirp.csv",
+      "split": "fit",
+      "group": "range_matched_chirp",
+      "purpose": "J2 half-range linear chirp at doubled sweep frequencies.",
+      "source_recording": "s0.2_rod_insert_12mm_env006_r0/joined_1khz.npz",
+      "source_sha256": "6258105f17cec9545c40540aaea112b2c98d58808cd966d74d34cda76875dfcd",
+      "source_action_scale": 0.2,
+      "source_position_percentiles": [
+        5,
+        95
+      ],
+      "source_joint_range_rad": [
+        -0.6136090629500001,
+        0.6349115710200001
+      ],
+      "source_anchor_sample": 1907,
+      "joint": 2,
+      "amplitude_rad": 0.31213015849250003,
+      "start_frequency_hz": 0.05736366900370652,
+      "end_frequency_hz": 0.2294260782628287,
+      "sweep_duration_s": 27.895,
+      "duration_s": 29.895,
+      "start_position": [
+        -0.28978712,
+        0.634911571,
+        -0.160569846,
+        -1.348389428,
+        0.017176816,
+        1.734287758,
+        -0.656033332,
+        0.03,
+        0.03
+      ],
+      "end_position": [
+        -0.28978712,
+        0.634911571,
+        -0.160569846,
+        -1.348389428,
+        0.017176816,
+        1.734287758,
+        -0.656033332,
+        0.03,
+        0.03
+      ],
+      "peak_target_speed_rad_s": 0.436648,
+      "repeats": 3,
+      "sha256": "678cb3c4a19135d17cdac4d7ea2651a4ff58853e432e4d12a5bb38f6d75c6ba0",
+      "min_commanded_virtual_wall_margin_m": 0.012000058834654687,
+      "start_tip_base_z_m": 0.23200009268286798,
+      "prior_min_tip_base_z_m": -0.057967359550210804,
+      "min_commanded_tip_base_z_m": 0.23200009268286798,
+      "posture_offset_rad": [
+        -0.7657699931981774,
+        0.6242603170200001,
+        -0.41560202290697923,
+        1.341717718390714,
+        0.0,
+        -0.5691905258137029,
+        0.0
+      ],
+      "source_range_fraction": 0.5,
+      "commanded_joint_range_rad": [
+        0.010651295,
+        0.634911571
+      ],
+      "min_newton_tip_base_z_m": 0.22998429834842682,
+      "self_collision_validation": {
+        "min_gap_m": 0.022943433694435984,
+        "body_pair": [
+          "link5",
+          "link7"
+        ],
+        "samples": 5980,
+        "command_wall_margin_m": 0.012000058899894722,
+        "sim_response": {
+          "min_gap_m": 0.02293915894479342,
+          "body_pair": [
+            "link5",
+            "link7"
+          ],
+          "samples": 2990
+        },
+        "sim_wall_margin_m": 0.011976947080955508
+      },
+      "newton_min_vertical_clearance_to_table_top_m": 0.24268429914842682,
+      "newton_min_vertical_clearance_to_board_top_m": 0.22114026734842682
+    },
+    {
+      "file": "fit/j3_task_range_linear_chirp.csv",
+      "split": "fit",
+      "group": "range_matched_chirp",
+      "purpose": "Raised open-loop posture, single-joint task-range linear chirp.",
+      "source_recording": "s0.2_dsub_env038_r0/joined_1khz.npz",
+      "source_sha256": "4c30d0b7ed661d0ffcc49fa20e689eea8b146c24e1b600758541c27f8b225c67",
+      "source_action_scale": 0.2,
+      "source_position_percentiles": [
+        5,
+        95
+      ],
+      "source_joint_range_rad": [
+        -0.33790596126,
+        0.309962053365
+      ],
+      "source_anchor_sample": 2568,
+      "joint": 3,
+      "amplitude_rad": 0.3239340073125,
+      "start_frequency_hz": 0.055273391165026074,
+      "end_frequency_hz": 0.2210651235154575,
+      "sweep_duration_s": 28.95,
+      "duration_s": 30.95,
+      "start_position": [
+        0.348713993,
+        -0.11554585,
+        -0.013971954,
+        -2.363445588,
+        0.018455186,
+        2.318793556,
+        0.09438153,
+        0.03,
+        0.03
+      ],
+      "end_position": [
+        0.348713993,
+        -0.11554585,
+        -0.013971954,
+        -2.363445588,
+        0.018455186,
+        2.318793556,
+        0.09438153,
+        0.03,
+        0.03
+      ],
+      "peak_target_speed_rad_s": 0.422791,
+      "repeats": 3,
+      "sha256": "d573082864e66a5ccd17678803af456e47981d3d0a7db0276ae7052574e36aa3",
+      "min_commanded_virtual_wall_margin_m": 0.06805910678308688,
+      "start_tip_base_z_m": 0.27550286236457405,
+      "prior_min_tip_base_z_m": 0.11980745048951506,
+      "min_commanded_tip_base_z_m": 0.2720000013130329,
+      "posture_offset_rad": [
+        -1.8429341719361503e-08,
+        -0.1842928822144771,
+        0.0,
+        0.17699000653677777,
+        0.0,
+        0.033770206729748065,
+        0.0
+      ],
+      "min_newton_tip_base_z_m": 0.272024929523468,
+      "self_collision_validation": {
+        "min_gap_m": 0.024443931357844444,
+        "body_pair": [
+          "link5",
+          "link7"
+        ],
+        "samples": 6191,
+        "command_wall_margin_m": 0.06805910651149136,
+        "sim_response": {
+          "min_gap_m": 0.02444391580066133,
+          "body_pair": [
+            "link5",
+            "link7"
+          ],
+          "samples": 3095
+        },
+        "sim_wall_margin_m": 0.06785181406318178
+      }
+    },
+    {
+      "file": "fit/j4_task_range_linear_chirp.csv",
+      "split": "fit",
+      "group": "range_matched_chirp",
+      "purpose": "Raised open-loop posture, single-joint task-range linear chirp.",
+      "source_recording": "s0.2_rod_insert_12mm_env006_r0/joined_1khz.npz",
+      "source_sha256": "6258105f17cec9545c40540aaea112b2c98d58808cd966d74d34cda76875dfcd",
+      "source_action_scale": 0.2,
+      "source_position_percentiles": [
+        5,
+        95
+      ],
+      "source_joint_range_rad": [
+        -2.72660613425,
+        -1.7558735989
+      ],
+      "source_anchor_sample": 6352,
+      "joint": 4,
+      "amplitude_rad": 0.4853662676749999,
+      "start_frequency_hz": 0.03688952506651601,
+      "end_frequency_hz": 0.1475485152793053,
+      "sweep_duration_s": 43.375,
+      "duration_s": 45.375,
+      "start_position": [
+        0.804748727,
+        -0.103373179,
+        -0.216197624,
+        -2.241239867,
+        0.370786789,
+        3.423267227,
+        0.474101879,
+        0.03,
+        0.03
+      ],
+      "end_position": [
+        0.804748727,
+        -0.103373179,
+        -0.216197624,
+        -2.241239867,
+        0.370786789,
+        3.423267227,
+        0.474101879,
+        0.03,
+        0.03
+      ],
+      "peak_target_speed_rad_s": 0.422819,
+      "repeats": 3,
+      "sha256": "8dc23748a488534610b2c8509653894642a66043d715d3cf6a0852e1a25cab9d",
+      "min_commanded_virtual_wall_margin_m": 0.10451635203308887,
+      "start_tip_base_z_m": 0.5323559701189725,
+      "prior_min_tip_base_z_m": -0.030991671327757504,
+      "min_commanded_tip_base_z_m": 0.27200000050669243,
+      "posture_offset_rad": [
+        1.6685680614969556e-09,
+        -0.6173183260709222,
+        0.01663963019464873,
+        0.0,
+        0.0,
+        0.24366335989745247,
+        0.0
+      ],
+      "min_newton_tip_base_z_m": 0.27198004722595215,
+      "self_collision_validation": {
+        "min_gap_m": 0.0218256407511207,
+        "body_pair": [
+          "link5",
+          "link7"
+        ],
+        "samples": 9076,
+        "command_wall_margin_m": 0.10451635196199402,
+        "sim_response": {
+          "min_gap_m": 0.021824386108621474,
+          "body_pair": [
+            "link5",
+            "link7"
+          ],
+          "samples": 4538
+        },
+        "sim_wall_margin_m": 0.1044876279201101
+      }
+    },
+    {
+      "file": "fit/j5_task_range_linear_chirp.csv",
+      "split": "fit",
+      "group": "range_matched_chirp",
+      "purpose": "Raised open-loop posture, single-joint task-range linear chirp.",
+      "source_recording": "s0.2_gear_mesh_small_env016_r0/joined_1khz.npz",
+      "source_sha256": "dc5199037371e5d4d2aa6eaefc22862612909aafee0fc545de98478fc044d324",
+      "source_action_scale": 0.2,
+      "source_position_percentiles": [
+        5,
+        95
+      ],
+      "source_joint_range_rad": [
+        -0.62225866556,
+        -0.123972655
+      ],
+      "source_anchor_sample": 2929,
+      "joint": 5,
+      "amplitude_rad": 0.24914300528,
+      "start_frequency_hz": 0.07186607979507884,
+      "end_frequency_hz": 0.2874422516668569,
+      "sweep_duration_s": 22.265,
+      "duration_s": 24.265,
+      "start_position": [
+        -0.094830439,
+        0.034984366,
+        0.134142682,
+        -2.147492582,
+        -0.37311566,
+        2.386579913,
+        -0.512947179,
+        0.03,
+        0.03
+      ],
+      "end_position": [
+        -0.094830439,
+        0.034984366,
+        0.134142682,
+        -2.147492582,
+        -0.37311566,
+        2.386579913,
+        -0.512947179,
+        0.03,
+        0.03
+      ],
+      "peak_target_speed_rad_s": 0.422812,
+      "repeats": 3,
+      "sha256": "2242a1becbc571c1f0e3e7094429069cc4c01b85f1c333ba1861184f193b673e",
+      "min_commanded_virtual_wall_margin_m": 0.08612474226742226,
+      "start_tip_base_z_m": 0.3022265064122183,
+      "prior_min_tip_base_z_m": 0.14687231661935632,
+      "min_commanded_tip_base_z_m": 0.2988722565081643,
+      "posture_offset_rad": [
+        -4.385382029736817e-09,
+        -0.16897484643525668,
+        0.0008388351440764552,
+        0.1410106658976389,
+        0.0,
+        0.03024595742852032,
+        0.0
+      ],
+      "min_newton_tip_base_z_m": 0.29888302087783813,
+      "self_collision_validation": {
+        "min_gap_m": 0.02475880366553742,
+        "body_pair": [
+          "link5",
+          "link7"
+        ],
+        "samples": 4854,
+        "command_wall_margin_m": 0.08612474224413944,
+        "sim_response": {
+          "min_gap_m": 0.0247586117931333,
+          "body_pair": [
+            "link5",
+            "link7"
+          ],
+          "samples": 2426
+        },
+        "sim_wall_margin_m": 0.08612898574471714
+      }
+    },
+    {
+      "file": "fit/j6_task_range_linear_chirp.csv",
+      "split": "fit",
+      "group": "range_matched_chirp",
+      "purpose": "Raised open-loop posture, single-joint task-range linear chirp.",
+      "source_recording": "s0.2_rod_insert_12mm_env006_r0/joined_1khz.npz",
+      "source_sha256": "6258105f17cec9545c40540aaea112b2c98d58808cd966d74d34cda76875dfcd",
+      "source_action_scale": 0.2,
+      "source_position_percentiles": [
+        5,
+        95
+      ],
+      "source_joint_range_rad": [
+        1.9505750194,
+        3.19112150345
+      ],
+      "source_anchor_sample": 9118,
+      "joint": 6,
+      "amplitude_rad": 0.6202732420249999,
+      "start_frequency_hz": 0.028866199417831046,
+      "end_frequency_hz": 0.11545997774255141,
+      "sweep_duration_s": 55.43,
+      "duration_s": 57.43,
+      "start_position": [
+        0.505173988,
+        0.434305899,
+        0.010741412,
+        -1.589156304,
+        0.141638486,
+        2.570848261,
+        0.379976998,
+        0.03,
+        0.03
+      ],
+      "end_position": [
+        0.505173988,
+        0.434305899,
+        0.010741412,
+        -1.589156304,
+        0.141638486,
+        2.570848261,
+        0.379976998,
+        0.03,
+        0.03
+      ],
+      "peak_target_speed_rad_s": 0.422831,
+      "repeats": 3,
+      "sha256": "f04d6a46b73c2158341e30a08471e32db66e57890628f75bd8247d83d2061f90",
+      "min_commanded_virtual_wall_margin_m": 0.011993383866170632,
+      "start_tip_base_z_m": 0.3552937164385244,
+      "prior_min_tip_base_z_m": 0.040282555987710356,
+      "min_commanded_tip_base_z_m": 0.272000345869557,
+      "posture_offset_rad": [
+        0.01861148649816774,
+        -0.26501968010187066,
+        0.014303009529494533,
+        0.17420662050002034,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "min_newton_tip_base_z_m": 0.27205681800842285,
+      "self_collision_validation": {
+        "min_gap_m": 0.02182587591582805,
+        "body_pair": [
+          "link5",
+          "link7"
+        ],
+        "samples": 11487,
+        "command_wall_margin_m": 0.011993383772848393,
+        "sim_response": {
+          "min_gap_m": 0.0218258733730596,
+          "body_pair": [
+            "link5",
+            "link7"
+          ],
+          "samples": 5743
+        },
+        "sim_wall_margin_m": 0.01199385884036161
+      }
+    },
+    {
+      "file": "fit/j7_task_range_linear_chirp.csv",
+      "split": "fit",
+      "group": "range_matched_chirp",
+      "purpose": "Raised open-loop posture, single-joint task-range linear chirp.",
+      "source_recording": "s0.2_rod_insert_12mm_env006_r0/joined_1khz.npz",
+      "source_sha256": "6258105f17cec9545c40540aaea112b2c98d58808cd966d74d34cda76875dfcd",
+      "source_action_scale": 0.2,
+      "source_position_percentiles": [
+        5,
+        95
+      ],
+      "source_joint_range_rad": [
+        -1.14530762,
+        0.79190948302
+      ],
+      "source_anchor_sample": 2270,
+      "joint": 7,
+      "amplitude_rad": 0.96860855151,
+      "start_frequency_hz": 0.018485208570506177,
+      "end_frequency_hz": 0.07393623320398551,
+      "sweep_duration_s": 86.56,
+      "duration_s": 88.56,
+      "start_position": [
+        0.474050902,
+        -0.200895044,
+        0.131940047,
+        -2.521106823,
+        -0.016996018,
+        2.609646504,
+        -0.176699068,
+        0.03,
+        0.03
+      ],
+      "end_position": [
+        0.474050902,
+        -0.200895044,
+        0.131940047,
+        -2.521106823,
+        -0.016996018,
+        2.609646504,
+        -0.176699068,
+        0.03,
+        0.03
+      ],
+      "peak_target_speed_rad_s": 0.422823,
+      "repeats": 3,
+      "sha256": "2bcd35be89105d3d2b5c6b790cfb694d6e2064ff0b00feafe268ae51c9671a83",
+      "min_commanded_virtual_wall_margin_m": 0.10196728986538581,
+      "start_tip_base_z_m": 0.27293963717154884,
+      "prior_min_tip_base_z_m": 0.07490348375760861,
+      "min_commanded_tip_base_z_m": 0.27199811021530046,
+      "posture_offset_rad": [
+        -1.498369156527346e-08,
+        -0.24863711571660896,
+        -0.006679647617196582,
+        0.2410255269227548,
+        0.0,
+        0.0615449600149387,
+        0.0
+      ],
+      "min_newton_tip_base_z_m": 0.27199798822402954,
+      "self_collision_validation": {
+        "min_gap_m": 0.023601198786088688,
+        "body_pair": [
+          "link5",
+          "link7"
+        ],
+        "samples": 17713,
+        "command_wall_margin_m": 0.10196729001346441,
+        "sim_response": {
+          "min_gap_m": 0.023601240430502664,
+          "body_pair": [
+            "link5",
+            "link7"
+          ],
+          "samples": 8856
+        },
+        "sim_wall_margin_m": 0.1019649895751307
+      }
+    }
+  ]
+}
