@@ -12,7 +12,9 @@ import warp as wp
 
 from isaaclab_rl.rsl_rl import RslRlMLPModelCfg
 
+from isaaclab_tasks.contrib.nist.config.agents.rsl_rl_depth_cfg import FactoryDepthPPORunnerCfg
 from isaaclab_tasks.contrib.nist.config.agents.rsl_rl_ppo_cfg import FactoryVariantPPORunnerCfg
+from isaaclab_tasks.contrib.nist.config.agents.rsl_rl_shared_decoder_cfg import FactorySharedDecoderPPORunnerCfg
 from isaaclab_tasks.contrib.nist.config.agents.rsl_rl_visual_cfg import FactoryFoveatedOraclePPORunnerCfg
 from isaaclab_tasks.contrib.nist.config.franka_factory_camera_env_cfg import FactoryFoveatedOracleEnvCfg
 from isaaclab_tasks.contrib.nist.config.franka_factory_cfg import FRANKA_ARM_LIMITS, RobotActionsCfg
@@ -21,6 +23,7 @@ from isaaclab_tasks.contrib.nist.factory_controller_aware_env_cfg import (
     FactoryControllerAwareObservationsCfg,
     FactoryControllerAwareRewardsCfg,
 )
+from isaaclab_tasks.contrib.nist.factory_depth_env_cfg import FactoryDepthEnvCfg, FactorySharedDecoderEnvCfg
 from isaaclab_tasks.contrib.nist.factory_variant_env_cfg import FactoryVariantEnvCfg
 from isaaclab_tasks.contrib.nist.mdp.assembly_variants import AssemblyVariantContext
 
@@ -45,9 +48,15 @@ def _canonical_env() -> FactoryVariantEnvCfg:
     return cfg
 
 
-def _environment(vision: bool, controller: bool, clip: bool) -> FactoryVariantEnvCfg:
-    if vision:
-        cfg = FactoryFoveatedOracleEnvCfg()
+def _environment(mode: str, controller: bool, clip: bool) -> FactoryVariantEnvCfg:
+    if mode in ("Foveated", "Depth", "StateGuidedDepth"):
+        cfg = {
+            "Foveated": FactoryFoveatedOracleEnvCfg,
+            "Depth": FactoryDepthEnvCfg,
+            "StateGuidedDepth": FactorySharedDecoderEnvCfg,
+        }[mode]()
+        if mode != "Foveated":
+            cfg.actions = RobotActionsCfg().default.copy()
         if controller:
             cfg.actions.gripper_action = RobotActionsCfg().rate_limited_gripper.gripper_action
             control_obs = FactoryControllerAwareObservationsCfg().policy
@@ -62,7 +71,8 @@ def _environment(vision: bool, controller: bool, clip: bool) -> FactoryVariantEn
             cfg.rewards.action_rate_l2 = control_rewards.action_rate_l2
             cfg.rewards.gripper_switch = control_rewards.gripper_switch
         cfg.actions.arm_action.clip = FRANKA_ARM_LIMITS.copy() if clip else None
-        cfg.observations.vision.tokens.params["reference"] = "/opt/alphanist-runtime/dino"
+        if mode == "Foveated":
+            cfg.observations.vision.tokens.params["reference"] = "/opt/alphanist-runtime/dino"
         return cfg
 
     if controller:
@@ -78,8 +88,13 @@ def _environment(vision: bool, controller: bool, clip: bool) -> FactoryVariantEn
     return cfg
 
 
-def _agent(vision: bool, state_std: bool) -> FactoryVariantPPORunnerCfg:
-    cfg = FactoryFoveatedOraclePPORunnerCfg() if vision else FactoryVariantPPORunnerCfg()
+def _agent(mode: str, state_std: bool) -> FactoryVariantPPORunnerCfg:
+    cfg = {
+        "State": FactoryVariantPPORunnerCfg,
+        "Foveated": FactoryFoveatedOraclePPORunnerCfg,
+        "Depth": FactoryDepthPPORunnerCfg,
+        "StateGuidedDepth": FactorySharedDecoderPPORunnerCfg,
+    }[mode]()
     if state_std:
         distribution = cfg.actor.distribution_cfg
         cfg.actor.distribution_cfg = RslRlMLPModelCfg.HeteroscedasticGaussianDistributionCfg(
@@ -91,14 +106,15 @@ def _agent(vision: bool, state_std: bool) -> FactoryVariantPPORunnerCfg:
 def register() -> None:
     """Register the ablations without changing the standard Factory tasks."""
     cases = [("Canonical", _canonical_env, FactoryVariantPPORunnerCfg)]
-    for vision, controller, clip, state_std in product((False, True), repeat=4):
-        mode = "Foveated" if vision else "State"
+    for mode, controller, clip, state_std in product(
+        ("State", "Foveated", "Depth", "StateGuidedDepth"), (False, True), (False, True), (False, True)
+    ):
         name = f"{mode}-C{int(controller)}-A{int(clip)}-S{int(state_std)}"
         cases.append(
             (
                 name,
-                lambda flags=(vision, controller, clip): _environment(*flags),
-                lambda flags=(vision, state_std): _agent(*flags),
+                lambda flags=(mode, controller, clip): _environment(*flags),
+                lambda flags=(mode, state_std): _agent(*flags),
             )
         )
 

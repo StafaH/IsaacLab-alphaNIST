@@ -204,10 +204,15 @@ def test_single_sample_branch_advantage_normalization_stays_finite():
     assert metrics["state_rollout_fraction"] == 1.0
 
 
-def test_registered_shared_recipe_exposes_terminal_observations():
-    env, runner = resolve_task_config(
-        "IsaacContrib-Factory-SharedDecoder-Franka", "rsl_rl_cfg_entry_point", overrides=[]
-    )
+@pytest.mark.parametrize(
+    "task", ["IsaacContrib-Factory-SharedDecoder-Franka", "IsaacContrib-Factory-Sweep-StateGuidedDepth-C1-A1-S1-Franka"]
+)
+def test_registered_shared_recipe_exposes_terminal_observations(task):
+    from isaaclab_tasks.contrib.nist.config import ppo_sweep
+
+    if "Sweep" in task:
+        ppo_sweep.register()
+    env, runner = resolve_task_config(task, "rsl_rl_cfg_entry_point", overrides=[])
     assert env.compute_final_obs
     # Exercise construction using the resolved launch configuration, not a duplicate runner fixture.
     runner.num_steps_per_env = 1
