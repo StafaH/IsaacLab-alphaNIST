@@ -363,6 +363,15 @@ def test_context_gathers_all_variant_geometry_from_mesh_ids() -> None:
     pegs = torch.tensor([variant.name.startswith("peg_insert_") for variant in ASSEMBLY_VARIANTS])
     torch.testing.assert_close(profile_quat[~pegs], torch.cat([sample[1] for sample in expected_profile])[~pegs])
     torch.testing.assert_close(profile_quat[pegs], identity[pegs])
+    # The BNC entry quaternion already includes the bayonet quarter-turn; segment joins must be continuous.
+    bnc = AssemblyProfile(ASSEMBLY_VARIANTS[ASSEMBLY_VARIANT_NAMES.index("bnc")].profile)
+    _, assembled = bnc.sample((0.0, 0.0), 1, "cpu")
+    position, rotation = bnc.sample((0.4, 0.4), 1, "cpu")
+    next_position, next_rotation = bnc.sample((0.400001, 0.400001), 1, "cpu")
+    torch.testing.assert_close(position, next_position, atol=1e-6, rtol=0)
+    assert math_utils.quat_error_magnitude(rotation, next_rotation).item() < 1e-4
+    quarter_turn = math_utils.quat_error_magnitude(assembled, rotation)
+    torch.testing.assert_close(quarter_turn, torch.tensor([np.pi / 2]), atol=2e-5, rtol=0)
     torch.testing.assert_close(context.one_hot(), torch.eye(len(ASSEMBLY_VARIANTS)))
 
     prepared = env_ids.flip(0)
