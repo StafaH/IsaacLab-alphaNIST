@@ -180,6 +180,67 @@ def test_uniform_baselines_keep_motor_recipe_without_gaze_or_oracle(wrist):
     assert cfg.observations.vision.tokens.params["camera_names"] == (("eye", "wrist_eye") if wrist else ("eye",))
 
 
+@pytest.mark.kitless
+@pytest.mark.parametrize(
+    "foveated,raster,precision",
+    [
+        (True, (128, 128), "bfloat16"),
+        (False, (128, 128), "bfloat16"),
+        (False, (144, 256), "bfloat16"),
+        (True, (128, 128), "float32"),
+        (False, (144, 256), "float32"),
+    ],
+)
+def test_dino_token_precision_survives_rollout_and_recurrent_padding(monkeypatch, foveated, raster, precision):
+    """Frozen features must not expand back to FP32 in RSL-RL's training buffers."""
+    from isaaceye.learning import dino
+    from rsl_rl.storage import RolloutStorage
+
+    from isaaclab_tasks.contrib.nist.config.agents.storage import RecurrentRolloutStorage
+    from isaaclab_tasks.contrib.nist.config.franka_factory_camera_env_cfg import FactoryCameraObservationsCfg
+
+    class Backbone(torch.nn.Module):
+        config = SimpleNamespace(patch_size=16)
+
+        def forward(self, pixel_values):
+            # Native frozen DINO returns float32 even under BF16 autocast.
+            return torch.full((len(pixel_values), 2, 3), 0.125)
+
+    monkeypatch.setattr(dino, "load_backbone", lambda *args: Backbone())
+    camera = SimpleNamespace(
+        cfg=SimpleNamespace(data_types=("rgb",)),
+        data=SimpleNamespace(output={"rgb": torch.zeros(2, *raster, 3, dtype=torch.uint8)}),
+        update=lambda *args, **kwargs: None,
+        set_calibrated_angles=lambda angles: None,
+    )
+    env = SimpleNamespace(scene={"eye": camera}, device="cpu", num_envs=2)
+    cfg = (FactoryFoveatedEnvCfg().observations if foveated else FactoryCameraObservationsCfg()).vision.tokens
+    if precision == "float32":
+        cfg.params["token_dtype"] = precision
+    if foveated:
+        monkeypatch.setattr(cfg.func, "gaze_angles", staticmethod(lambda env: torch.zeros(2, 2)))
+    term = cfg.func(cfg, env)
+    tokens = term(env, **cfg.params)
+    expected_dtype = torch.bfloat16 if precision == "bfloat16" else torch.float32
+    assert tokens.dtype == expected_dtype
+    obs = TensorDict({"vision": tokens, "proprio": torch.zeros(2, 5)}, [2])
+    storage = RecurrentRolloutStorage("distillation", 2, 4, obs, [8], "cpu")
+    for step in range(4):
+        transition = RolloutStorage.Transition()
+        transition.observations = obs
+        transition.actions = transition.privileged_actions = torch.zeros(2, 8)
+        transition.rewards = torch.zeros(2)
+        transition.dones = torch.tensor([step == 1, False])
+        storage.add_transition(transition)
+    vision = storage.observations["vision"]
+    assert vision.dtype == expected_dtype
+    assert vision.element_size() == (2 if precision == "bfloat16" else 4)
+    assert storage.observations["proprio"].dtype == torch.float32
+    for batch in storage.recurrent_mini_batch_generator(1, 1):
+        assert batch.observations["vision"].dtype == expected_dtype
+        assert torch.all(batch.observations["vision"][batch.masks] == 0.125)
+
+
 def test_recurrent_padding_allocates_only_current_minibatch():
     from rsl_rl.utils import split_and_pad_trajectories
 

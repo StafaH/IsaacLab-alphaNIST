@@ -20,6 +20,14 @@ from .assembly_variants import assembly_variant_context
 from .grasp import grasp_fixation_context
 
 
+def _token_dtype(cfg: ObservationTermCfg) -> torch.dtype:
+    """Resolve the observation precision before RSL-RL allocates rollout storage."""
+    name = cfg.params.get("token_dtype", "bfloat16")
+    if name not in ("bfloat16", "float32"):
+        raise ValueError("DINO token_dtype must be 'bfloat16' or 'float32'.")
+    return getattr(torch, name)
+
+
 def goal_position_w(env: ManagerBasedRLEnv) -> torch.Tensor:
     """Return each active assembly's destination keypoint in world coordinates [m]."""
     return assembly_variant_context(env).apply("fixed_tip", env.scene["fixed_asset"])[0]
@@ -62,6 +70,7 @@ class GoalDinoTokens(ManagerTermBase):
 
     def __init__(self, cfg: ObservationTermCfg, env: ManagerBasedRLEnv) -> None:
         super().__init__(cfg, env)
+        self.token_dtype = _token_dtype(cfg)
         self.camera = env.scene["eye"]
         self.encoder = (
             FrozenDino(
@@ -73,12 +82,19 @@ class GoalDinoTokens(ManagerTermBase):
             .eval()
         )
 
-    def __call__(self, env: ManagerBasedRLEnv, reference: str, checksum: str | None, batch_size: int) -> torch.Tensor:
+    def __call__(
+        self,
+        env: ManagerBasedRLEnv,
+        reference: str,
+        checksum: str | None,
+        batch_size: int,
+        token_dtype: str = "bfloat16",
+    ) -> torch.Tensor:
         self.camera.set_calibrated_angles(self.gaze_angles(env))
         # Also refresh after selective resets, at the same physics timestamp.
         self.camera.update(0.0, force_recompute=True)
         image = self.camera.data.output[self.camera.cfg.data_types[0]]
-        return self.encoder(image.torch if hasattr(image, "torch") else image)
+        return self.encoder(image.torch if hasattr(image, "torch") else image).to(self.token_dtype)
 
 
 class GraspGatedDinoTokens(GoalDinoTokens):
@@ -116,6 +132,7 @@ class UniformDinoTokens(ManagerTermBase):
 
     def __init__(self, cfg, env):
         super().__init__(cfg, env)
+        self.token_dtype = _token_dtype(cfg)
         self.cameras = [env.scene[name] for name in cfg.params["camera_names"]]
         self.encoder = (
             UniformFrozenDino(**{key: cfg.params[key] for key in ("reference", "checksum", "batch_size")})
@@ -123,7 +140,15 @@ class UniformDinoTokens(ManagerTermBase):
             .eval()
         )
 
-    def __call__(self, env, reference: str, checksum: str | None, batch_size: int, camera_names: tuple):
+    def __call__(
+        self,
+        env,
+        reference: str,
+        checksum: str | None,
+        batch_size: int,
+        camera_names: tuple,
+        token_dtype: str = "bfloat16",
+    ):
         # Force a capture after selective resets at the same physics timestamp.
         # Body-attached Camera poses are resolved by the native sensor backend.
         tokens = []
@@ -133,7 +158,7 @@ class UniformDinoTokens(ManagerTermBase):
             key = sensor_key_for_gt_type("rgb", frozenset(outputs))
             image = outputs[key]
             images = image.torch if hasattr(image, "torch") else image
-            tokens.append(self.encoder(images[..., :3]))
+            tokens.append(self.encoder(images[..., :3]).to(self.token_dtype))
         return torch.cat(tokens, dim=1)
 
 

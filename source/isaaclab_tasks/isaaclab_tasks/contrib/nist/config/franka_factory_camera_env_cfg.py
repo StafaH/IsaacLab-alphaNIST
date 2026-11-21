@@ -473,6 +473,7 @@ class FactoryCameraObservationsCfg(FactoryVariantObservationsCfg):
                 "reference": DEFAULT_CHECKPOINT,
                 "checksum": DEFAULT_MD5,
                 "batch_size": 128,
+                "token_dtype": "bfloat16",
                 "camera_names": ("eye",),
             },
         )
@@ -499,7 +500,12 @@ class FactoryFixedGazeObservationsCfg(FactoryCameraObservationsCfg):
     class VisionCfg(FactoryCameraObservationsCfg.VisionCfg):
         tokens = ObsTerm(
             func=GraspGatedDinoTokens,
-            params={"reference": DEFAULT_CHECKPOINT, "checksum": DEFAULT_MD5, "batch_size": 128},
+            params={
+                "reference": DEFAULT_CHECKPOINT,
+                "checksum": DEFAULT_MD5,
+                "batch_size": 128,
+                "token_dtype": "bfloat16",
+            },
         )
 
     @configclass
