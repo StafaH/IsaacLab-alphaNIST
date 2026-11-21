@@ -271,6 +271,7 @@ class AssemblyVariantContext(ManagerTermBase):
         return self.combine(name, pos, quat, env_ids)
 
     def _prepare_symmetry(self, device: str) -> None:
+        """Derive reset and grasp frames from every complete insertion candidate, never only the first offset."""
         insertion = []
         keypoints = {name: [] for name in ("held_align", "held_grasp_point", "held_grasp_middle")}
         axes, modes = [], []
@@ -282,9 +283,13 @@ class AssemblyVariantContext(ManagerTermBase):
                 reference = reference.replace(pos=(*reference.pos[:2], variant.seating_face_height))
             # Each candidate defines a full rigid transform C_i * inverse(reference).
             transforms = reference.subtract(poses[:, :3], poses[:, 3:])
-            for name, groups in keypoints.items():
-                pos, quat = getattr(variant, name).combine(*transforms)
-                groups.append(torch.cat((pos, quat), dim=-1))
+            for name, offset in (
+                ("held_align", variant.held_align),
+                ("held_grasp_point", variant.held_grasp_point),
+                ("held_grasp_middle", variant.held_grasp_middle),
+            ):
+                pos, quat = offset.combine(*transforms)
+                keypoints[name].append(torch.cat((pos, quat), dim=-1))
             axis, mode = insertion_axis_and_mode(variant.insertion_keypoint, len(poses), variant.strip_insertion_twist)
             axes.append(axis)
             modes.append(mode)
