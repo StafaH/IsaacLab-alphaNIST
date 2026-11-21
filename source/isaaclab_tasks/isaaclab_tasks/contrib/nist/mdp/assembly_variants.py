@@ -79,8 +79,8 @@ def _evaluate_insertion(
     pos = local_p + wp.quat_rotate(local_q, wp.transform_get_translation(best))
 
     if observe:
-        if mode == 3:
-            # Round rods alone discard twist. Thread/tooth phase affects contact.
+        if mode == 2:
+            # A declared continuous axis removes unobservable twist.
             axial = axis * wp.dot(wp.vec3f(best_q[0], best_q[1], best_q[2]), axis)
             twist = wp.normalize(wp.quatf(axial[0], axial[1], axial[2], best_q[3]))
             best_q = best_q * wp.quat_inverse(twist)
@@ -92,11 +92,7 @@ def _evaluate_insertion(
     else:
         error = float(0.0)
         x, y, z, w = best_q[0], best_q[1], best_q[2], best_q[3]
-        if mode == 0:
-            roll = wp.atan2(2.0 * (w * x + y * z), 1.0 - 2.0 * (x * x + y * y))
-            pitch = wp.asin(wp.clamp(2.0 * (w * y - z * x), -1.0, 1.0))
-            error = wp.abs(roll) + wp.abs(pitch)
-        elif mode == 1:
+        if mode <= 1:
             error = 2.0 * wp.atan2(wp.length(wp.vec3f(x, y, z)), wp.abs(w))
         else:
             rotated = wp.quat_rotate(best_q, axis)
@@ -125,9 +121,7 @@ def pack_insertion_geometry(
     )
 
 
-def insertion_axis_and_mode(
-    keypoint: KeyPointCfg, count: int, strip_twist: bool
-) -> tuple[tuple[float, float, float], int]:
+def insertion_axis_and_mode(keypoint: KeyPointCfg, count: int) -> tuple[tuple[float, float, float], int]:
     axis = next(
         (
             axis
@@ -138,8 +132,8 @@ def insertion_axis_and_mode(
         ),
         None,
     )
-    # Fixed frame, discrete equivalents, free axis, or free axis with observation twist removed.
-    mode = 3 if strip_twist else 2 if axis else int(count > 1)
+    # Fixed frame, discrete equivalents, or a continuous axial equivalence.
+    mode = 2 if axis else int(count > 1)
     return axis or (0.0, 0.0, 1.0), mode
 
 
@@ -271,23 +265,26 @@ class AssemblyVariantContext(ManagerTermBase):
         return self.combine(name, pos, quat, env_ids)
 
     def _prepare_symmetry(self, device: str) -> None:
-        insertion, reset_insertions, grasps, grasp_middles = [], [], [], []
+        """Derive reset and grasp frames from every complete insertion candidate, never only the first offset."""
+        insertion = []
+        keypoints = {name: [] for name in ("held_align", "held_grasp_point", "held_grasp_middle")}
         axes, modes = [], []
         for variant in ASSEMBLY_VARIANTS:
             poses = variant.insertion_keypoint.offsets_group()
             insertion.append(poses)
-            reset_poses = poses.clone()
-            # Keep the original assembly path when sampling the authored end.
+            reference = variant.held_align
             if variant.seating_face_height is not None:
-                reset_poses[:, 2] += variant.held_align.pos[2] - variant.seating_face_height
-            reset_insertions.append(reset_poses)
-            grasps.append(variant.grasp_keypoint.offsets_group())
-            grasp = variant.grasp_keypoint.offsets[0]
-            middle = variant.held_grasp_middle
-            if isinstance(grasp, SymmetryOffsets):
-                middle = grasp.replace(offset=middle)
-            grasp_middles.append(KeyPointCfg(offsets=(middle,)).offsets_group())
-            axis, mode = insertion_axis_and_mode(variant.insertion_keypoint, len(poses), variant.strip_insertion_twist)
+                reference = reference.replace(pos=(*reference.pos[:2], variant.seating_face_height))
+            # Each candidate defines a full rigid transform C_i * inverse(reference).
+            transforms = reference.subtract(poses[:, :3], poses[:, 3:])
+            for name, offset in (
+                ("held_align", variant.held_align),
+                ("held_grasp_point", variant.held_grasp_point),
+                ("held_grasp_middle", variant.held_grasp_middle),
+            ):
+                pos, quat = offset.combine(*transforms)
+                keypoints[name].append(torch.cat((pos, quat), dim=-1))
+            axis, mode = insertion_axis_and_mode(variant.insertion_keypoint, len(poses))
             axes.append(axis)
             modes.append(mode)
 
@@ -295,11 +292,7 @@ class AssemblyVariantContext(ManagerTermBase):
         assembled = self._offsets[:, _OFFSET_NAMES.index("assembled")]
         self.insertion_geometry = pack_insertion_geometry(insertion, assembled, tip, axes, modes, device)
         self._keypoint_tables = {}
-        for name, groups in (
-            ("held_align", reset_insertions),
-            ("held_grasp_point", grasps),
-            ("held_grasp_middle", grasp_middles),
-        ):
+        for name, groups in keypoints.items():
             width = max(len(group) for group in groups)
             poses = torch.stack([torch.cat((group, group[:1].expand(width - len(group), -1))) for group in groups])
             counts = torch.tensor([len(group) for group in groups], device=device)
