@@ -175,11 +175,10 @@ def _make_variant(
     alignment = getattr(_HELD_ALIGN_OFFSETS, name)
     insertion = alignment if face_height is None else alignment.replace(pos=(*alignment.pos[:2], face_height))
     grasp = getattr(_HELD_GRASP_POINTS, name)
-    keypoint = (
-        symmetry
-        if isinstance(symmetry, KeyPointCfg)
-        else KeyPointCfg(offsets=(insertion if symmetry is None else symmetry.replace(offset=insertion),))
-    )
+    if isinstance(symmetry, KeyPointCfg):
+        keypoint = symmetry
+    else:
+        keypoint = KeyPointCfg(offsets=(insertion if symmetry is None else symmetry.replace(offset=insertion),))
     return AssemblyVariant(
         name=name,
         fixed_asset=fixed_asset,
