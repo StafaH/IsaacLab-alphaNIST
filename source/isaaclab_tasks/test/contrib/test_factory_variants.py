@@ -28,6 +28,7 @@ import isaaclab_tasks.contrib.nist.assembly_variants as factory_variants
 import isaaclab_tasks.contrib.nist.mdp.observations as factory_observations
 import isaaclab_tasks.contrib.nist.mdp.variant_events as factory_events
 import isaaclab_tasks.contrib.nist.utils.collision_analyzer as factory_collision_analyzer
+import isaaclab_tasks.contrib.nist.utils.mesh_ops as factory_mesh_ops
 import isaaclab_tasks.contrib.nist.utils.rigid_object_hasher as factory_rigid_object_hasher
 from isaaclab_tasks.contrib.nist.assembly_profile import AssemblyProfile
 from isaaclab_tasks.contrib.nist.assembly_variants import ASSEMBLY_VARIANT_NAMES, ASSEMBLY_VARIANTS
@@ -738,8 +739,10 @@ def test_scene_point_cloud_selects_live_variants_and_tracks_robot_links() -> Non
     torch.testing.assert_close(wp.to_torch(output), expected)
 
 
-def test_articulation_mesh_queries_resolve_clone_sources(monkeypatch) -> None:
-    """Pass clone expressions through the source resolver before querying USD."""
+def test_mesh_queries_preserve_geometry_and_resolve_clone_sources(monkeypatch) -> None:
+    """Resolve clone sources and preserve collider topology and board support."""
+    from pxr import Usd, UsdGeom
+
     asset_path = "/World/envs/env_[^/]+/Robot"
     body_path = f"{asset_path}/Geometry/panda_link0"
     resolved_paths = []
@@ -778,6 +781,27 @@ def test_articulation_mesh_queries_resolve_clone_sources(monkeypatch) -> None:
         factory_observations._sample_articulation_points(env, asset, asset_cfg, num_points=1)
 
     assert resolved_paths == [body_path, body_path]
+
+    stage = Usd.Stage.CreateInMemory()
+    mesh = UsdGeom.Mesh.Define(stage, "/socket")
+    points = np.array([(0, 0, 0), (1, 0, 0), (0, 1, 0), (2, 0, 0), (3, 0, 0), (3, 1, 0), (2, 1, 0)])
+    mesh.CreatePointsAttr(points.tolist())
+    mesh.CreateFaceVertexCountsAttr([3, 4])
+    mesh.CreateFaceVertexIndicesAttr(list(range(7)))
+    converted = factory_mesh_ops.prim_to_warp_mesh(mesh.GetPrim(), device="cpu")
+    np.testing.assert_array_equal(converted.indices.numpy(), [0, 1, 2, 3, 4, 5, 3, 5, 6])
+    np.testing.assert_array_equal(converted.points.numpy(), points)
+
+    # The board is authored with local +Z downward. Its support must reach into the table
+    # without raising the top surface.
+    board = FactoryVariantSceneCfg().nistboard
+    board_stage = Usd.Stage.Open(board.spawn.usd_path)
+    plate = board_stage.GetPrimAtPath("/nistboard/collisions/plate")
+    support = torch.from_numpy(factory_mesh_ops.prim_to_warp_mesh(plate, device="cpu").points.numpy())
+    world = math_utils.quat_apply(torch.tensor(board.init_state.rot).expand(len(support), -1), support)
+    world += torch.tensor(board.init_state.pos)
+    assert world[:, 2].max().item() == pytest.approx(0.0303, abs=1e-6)
+    assert world[:, 2].min().item() <= -0.01 + 1e-6
 
 
 def test_velocity_observation_caches_resolved_assets() -> None:
@@ -886,7 +910,8 @@ def test_reset_state_restores_mesh_before_pose() -> None:
     torch.testing.assert_close(asset.mesh_variant_ids.torch, torch.tensor([4, 9], dtype=torch.int32))
 
 
-def test_settled_pose_bank_steps_only_during_bootstrap(monkeypatch) -> None:
+@pytest.mark.parametrize("keep_support", [False, True])
+def test_settled_pose_bank_steps_only_during_bootstrap(monkeypatch, keep_support: bool) -> None:
     """Replace live-reset stepping with a temporary per-variant pose bank."""
     monkeypatch.setattr(factory_events, "apply_variant_asset_properties", lambda *args, **kwargs: None)
     poses = torch.zeros((4, 7))
@@ -911,6 +936,15 @@ def test_settled_pose_bank_steps_only_during_bootstrap(monkeypatch) -> None:
             velocities[env_ids] = velocity
 
     held_asset = Asset()
+    support_pose = poses.clone()
+    support_asset = SimpleNamespace(
+        data=SimpleNamespace(
+            root_link_pose_w=SimpleNamespace(torch=support_pose),
+            root_com_vel_w=SimpleNamespace(torch=velocities.clone()),
+        ),
+        write_root_link_pose_to_sim=lambda pose, env_ids: support_pose.copy_(pose),
+        write_root_com_velocity_to_sim=lambda velocity, env_ids: None,
+    )
 
     def drop(_env, env_ids: torch.Tensor) -> None:
         ids = held_asset.mesh_variant_ids.torch[env_ids].float()
@@ -919,7 +953,7 @@ def test_settled_pose_bank_steps_only_during_bootstrap(monkeypatch) -> None:
 
     class Scene(dict):
         _articulations = {}
-        _rigid_objects = {"held_asset": held_asset}
+        _rigid_objects = {"held_asset": held_asset, "nistboard": support_asset}
         env_origins = torch.zeros((4, 3))
         env_origins[:, 0] = torch.arange(4, dtype=torch.float32)
 
@@ -932,12 +966,13 @@ def test_settled_pose_bank_steps_only_during_bootstrap(monkeypatch) -> None:
 
         def step(self, render: bool) -> None:
             self.steps += 1
+            torch.testing.assert_close(support_pose[:, 2], torch.full((4,), 0.0 if keep_support else 5.0))
             poses[:, 2] -= 0.01
 
     env = SimpleNamespace(
         num_envs=4,
         device="cpu",
-        scene=Scene(held_asset=held_asset),
+        scene=Scene(held_asset=held_asset, nistboard=support_asset),
         sim=Sim(),
         cfg=SimpleNamespace(decimation=4),
         step_dt=0.04,
@@ -948,7 +983,7 @@ def test_settled_pose_bank_steps_only_during_bootstrap(monkeypatch) -> None:
         params={
             "held_asset_cfg": SceneEntityCfg("held_asset"),
             "drop_term": EventTermCfg(func=drop, mode="reset"),
-            "scene_assets": ["held_asset"],
+            "scene_assets": ["held_asset"] if keep_support else ["held_asset", "nistboard"],
             "num_steps": 2,
         },
     )
@@ -960,6 +995,8 @@ def test_settled_pose_bank_steps_only_during_bootstrap(monkeypatch) -> None:
     monkeypatch.setattr(factory_events.reset_state, "get_reset_state", lambda *args, **kwargs: torch.empty(0))
 
     def restore(*args, **kwargs) -> None:
+        support_pose.zero_()
+        support_pose[:, 6] = 1.0
         poses.copy_(original_poses)
         velocities.copy_(original_velocities)
         held_asset.mesh_variant_ids.torch.copy_(original_variants)
@@ -986,6 +1023,8 @@ def test_settled_pose_bank_steps_only_during_bootstrap(monkeypatch) -> None:
 
 def test_reset_table_tiles_the_label_asset_grid() -> None:
     """Keep enough production states to cover every reset-label and asset cell."""
+    from isaaclab_tasks.contrib.nist.config.franka_factory_camera_env_cfg import FrankaFactoryStateTeacherEnvCfg
+
     reset_choice = VARIANT_ACCUMULATOR_RESET.params["reset_term"].params["terms"]["reset_strategies"]
     start_pick = reset_choice.params["terms"]["start_pick"]
     num_cells = len(reset_choice.params["terms"]) * len(ASSEMBLY_VARIANTS)
@@ -993,11 +1032,24 @@ def test_reset_table_tiles_the_label_asset_grid() -> None:
     assert set(reset_choice.params) == {"terms"}
     assert "settling_term" not in VARIANT_ACCUMULATOR_RESET.params
     assert start_pick.params["terms"]["reset_held_asset"].func is factory_events.sample_settled_asset_pose
-    assert not {
+    # Keep this support fix independent of rollout validation and bank ownership changes.
+    forbidden = {
         "state_tag_names_bind",
         "state_tag_indices_bind",
         "state_tag_weight_bind",
-    }.intersection(VARIANT_ACCUMULATOR_RESET.params)
+        "states_per_env",
+        "reset_validation",
+        "validation_modes",
+    }
+    assert not forbidden.intersection(VARIANT_ACCUMULATOR_RESET.params)
+    assert not hasattr(factory_events, "validate_variant_reset")
+    camera_reset = FrankaFactoryStateTeacherEnvCfg().events.reset_strategies.params
+    camera_pick = camera_reset["reset_term"].params["terms"]["reset_strategies"].params["terms"]["start_pick"]
+    assert "nistboard" not in camera_pick.params["terms"]["reset_held_asset"].params["scene_assets"]
+    assert "nistboard" in camera_reset["reset_assets"]
+    assert "nistboard" in start_pick.params["terms"]["reset_held_asset"].params["scene_assets"]
+    assert camera_reset["state_table_size"] == 2000
+    assert not forbidden.intersection(camera_reset)
 
 
 def test_accumulator_starts_without_an_assigned_slot() -> None:
