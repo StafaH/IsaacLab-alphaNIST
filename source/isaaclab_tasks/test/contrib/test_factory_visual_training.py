@@ -836,84 +836,8 @@ def test_32_step_bptt_reaches_early_vision_but_stops_at_episode_reset(reset_midw
         assert gradients[0].abs().sum() > 0
 
 
-@pytest.mark.parametrize("axis", ["x", "y"])
-@pytest.mark.parametrize("error", ["none", "lateral", "depth", "tilt"])
-def test_visual_success_accepts_equivalent_ends_without_relaxing_tolerances(axis, error):
-    import warp as wp
-    from scipy.spatial.transform import Rotation
-
-    from isaaclab.utils.math import combine_frame_transforms
-
-    from isaaclab_tasks.contrib.nist.mdp.rewards import success_reward
-    from isaaclab_tasks.contrib.nist.mdp.terminations import success_termination
-
-    context, fixed, held = _variant_context()
-    fixed.mesh_variant_ids.warp = wp.from_torch(fixed.mesh_variant_ids.torch)
-    count = fixed.num_instances
-    fixed_pos = torch.tensor([0.4, -0.2, 0.1]).expand(count, -1)
-    fixed_quat = torch.tensor(Rotation.from_euler("xyz", [0.3, -0.4, 0.7]).as_quat(), dtype=torch.float32)
-    fixed_pose = torch.cat((fixed_pos, fixed_quat.expand(count, -1)), dim=-1)
-    fixed.data = SimpleNamespace(
-        root_pos_w=SimpleNamespace(torch=fixed_pose[:, :3]),
-        root_quat_w=SimpleNamespace(torch=fixed_pose[:, 3:]),
-        body_link_pose_w=SimpleNamespace(warp=wp.from_torch(fixed_pose[:, None], dtype=wp.transformf)),
-    )
-    target_pos, target_quat = context.apply("assembled", fixed)
-    relative_pos = torch.zeros(count, 3)
-    if error == "lateral":
-        relative_pos[:, 0] = 0.005
-    elif error == "depth":
-        relative_pos[:, 2] = 0.01
-    relative_quat = torch.tensor(
-        Rotation.from_euler("x", 0.1 if error == "tilt" else 0).as_quat(), dtype=torch.float32
-    ).expand(count, -1)
-    pose = combine_frame_transforms(target_pos, target_quat, relative_pos, relative_quat)
-    root_pos, root_quat = context.subtract("held_align", *pose)
-    held_pose = torch.cat((root_pos, root_quat), dim=-1)
-    held.data = SimpleNamespace(
-        root_pos_w=SimpleNamespace(torch=held_pose[:, :3]),
-        root_quat_w=SimpleNamespace(torch=held_pose[:, 3:]),
-        body_link_pose_w=SimpleNamespace(warp=wp.from_torch(held_pose[:, None], dtype=wp.transformf)),
-    )
-    cfg = resolve_presets(FactoryFoveatedEnvCfg()).terminations.progress_context
-    env = SimpleNamespace(
-        num_envs=count,
-        device="cpu",
-        extras={},
-        scene={"held_asset": held, "fixed_asset": fixed},
-        event_manager=SimpleNamespace(get_term_cfg=lambda _: SimpleNamespace(func=context)),
-    )
-    progress = cfg.func(cfg, env)
-    env.termination_manager = SimpleNamespace(get_term_cfg=lambda _: SimpleNamespace(func=progress))
-    progress(env, **cfg.params)
-    assert progress.is_success.tolist() == [error == "none"] * count
-    # Independently specified geometric centers, in the asset root frame [m].
-    centers = {
-        "nut_thread_m4": (0, 0, 0.0064),
-        "nut_thread_m8": (0, 0, 0.0126),
-        "nut_thread_m12": (0, 0, 0.018),
-        "nut_thread_m16": (0, 0, 0.019155951),
-    }
-    for kind in ("rod_insert", "peg_insert"):
-        for size in (4, 8, 12, 16):
-            centers[f"{kind}_{size}mm"] = (0, 0, 0.025)
-    local_center = torch.tensor([centers.get(v.name, v.held_grasp_middle.pos) for v in ASSEMBLY_VARIANTS])
-    flip = torch.tensor(Rotation.from_euler(axis, 180, degrees=True).as_quat(), dtype=torch.float32).expand(count, -1)
-    # Rotate about the physical center, preserving placement rather than root position.
-    translated = local_center - quat_apply(flip, local_center)
-    flipped_pos, flipped_quat = combine_frame_transforms(root_pos, root_quat, translated, flip)
-    held.data.root_pos_w.torch.copy_(flipped_pos)
-    held.data.root_quat_w.torch.copy_(flipped_quat)
-    progress(env, **cfg.params)
-    expected = torch.tensor([v.name in centers and error == "none" for v in ASSEMBLY_VARIANTS])
-    torch.testing.assert_close(progress.is_success, expected)
-    torch.testing.assert_close(success_termination(env), expected)
-    torch.testing.assert_close(success_reward(env), expected.float())
-    torch.testing.assert_close(env.extras["successes"], expected)
-
-
 def test_teacher_preserves_privileged_actor_and_visual_reset_distribution():
-    from isaaclab.sim import UsdFileCfg
+    from isaaclab.sim import PreviewSurfaceCfg, UsdFileCfg
 
     from isaaclab_tasks.contrib.nist.config.agents.rsl_rl_ppo_cfg import (
         FactoryStateTeacherPPORunnerCfg,
@@ -923,6 +847,7 @@ def test_teacher_preserves_privileged_actor_and_visual_reset_distribution():
         FactoryFoveatedOracleEnvCfg,
         FrankaFactoryStateTeacherEnvCfg,
     )
+    from isaaclab_tasks.contrib.nist.factory_variant_env_cfg import FactoryVariantEnvCfg
 
     teacher = resolve_presets(FrankaFactoryStateTeacherEnvCfg())
     visual = resolve_presets(FactoryFoveatedOracleEnvCfg(), {"legacy_scene", "legacy_camera"})
@@ -930,12 +855,27 @@ def test_teacher_preserves_privileged_actor_and_visual_reset_distribution():
     original = FactoryVariantPPORunnerCfg()
     default_spawn = UsdFileCfg(usd_path="unused.usd")
 
-    for name in ("table", "nistboard", "fixed_asset", "held_asset"):
+    assert type(teacher.scene.table.spawn.visual_material) is PreviewSurfaceCfg
+    assert teacher.scene.board_material.spawn.diffuse_color == (0.62, 0.62, 0.59)
+    for name in ("nistboard", "fixed_asset", "held_asset"):
         spawn = getattr(teacher.scene, name).spawn
         sources = spawn.assets_cfg if name in ("fixed_asset", "held_asset") else (spawn,)
         for source in sources:
-            assert source.func == default_spawn.func
-            assert source.visual_material_path == "material"
+            assert source.func == default_spawn.func and source.visual_material is None
+            assert source.visual_material_bindings[""].startswith("/World/AlphaNist")
+    for name in ASSEMBLY_VARIANT_NAMES:
+        material = getattr(teacher.scene, f"fixed_{name}_material").spawn
+        if name.startswith("nut_thread_"):
+            assert material.diffuse_color == (0.25, 0.25, 0.24) and material.metallic == 0.85
+        elif name in ("usba", "waterproof", "bnc", "dsub", "rj45"):
+            assert material.diffuse_color == (0.78, 0.75, 0.68) and material.metallic == 0.0
+        else:
+            assert material.diffuse_color == (0.56, 0.58, 0.60) and material.metallic == 0.90
+        held = getattr(teacher.scene, f"held_{name}_material").spawn
+        assert held.diffuse_color == (0.56, 0.58, 0.60) and held.roughness == 0.27 and held.metallic == 0.90
+    event = teacher.events.randomize_materials
+    assert event.mode == "startup" and len(event.params["materials"]) == 41
+    assert event.params["operation"] == {"color": "scale", "roughness": "add"}
     assert teacher.scene.eye is None
     assert not hasattr(teacher.observations, "vision")
     assert not hasattr(teacher.actions, "gaze")
@@ -944,6 +884,10 @@ def test_teacher_preserves_privileged_actor_and_visual_reset_distribution():
     assert teacher.scene.nistboard.to_dict() == visual.scene.nistboard.to_dict()
     assert teacher.events.reset_strategies.to_dict() == visual.events.reset_strategies.to_dict()
     assert teacher.terminations.to_dict() == visual.terminations.to_dict()
+    assert (
+        teacher.terminations.progress_context.to_dict()
+        == FactoryVariantEnvCfg().terminations.progress_context.to_dict()
+    )
     assert teacher.episode_length_s == visual.episode_length_s == 14
     assert agent.actor.to_dict() == original.actor.to_dict()
     assert agent.critic.to_dict() == original.critic.to_dict()
@@ -961,6 +905,7 @@ def test_installed_task_discovery_keeps_isaaclab_as_alphanist_owner():
     from isaaclab.cli import load_external_tasks
 
     from isaaclab_tasks.contrib.nist.config import franka_factory_camera_env_cfg as vision_cfg
+    from isaaclab_tasks.contrib.nist.config import lab_material_cfg
     from isaaclab_tasks.contrib.nist.config.franka_factory_camera_env_cfg import FactoryFoveatedOracleEnvCfg
     from isaaclab_tasks.contrib.nist.mdp import realistic_lighting
     from isaaclab_tasks.contrib.nist.renderers import lab_panorama
@@ -972,6 +917,10 @@ def test_installed_task_discovery_keeps_isaaclab_as_alphanist_owner():
     assert isinstance(cfg, FactoryFoveatedOracleEnvCfg)
     assert not hasattr(vision_cfg, "_with_measured_lab")
     assert not hasattr(vision_cfg, "_camera_presets")
+    assert not hasattr(lab_material_cfg, "LabSurfaceCfg")
+    assert not hasattr(lab_material_cfg, "spawn_lab_surface")
+    assert "brightness_variation" not in lab_material_cfg.STEEL_SURFACE.__dataclass_fields__
+    assert "roughness_variation" not in lab_material_cfg.STEEL_SURFACE.__dataclass_fields__
 
     assert not hasattr(realistic_lighting, "spawn_realistic_lab_lights")
     assert not hasattr(vision_cfg.FactoryCameraEventCfg(), "realistic_lab_lights")

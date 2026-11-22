@@ -56,7 +56,7 @@ from isaaclab.utils import instantiate
 
 
 def test_native_body_variants_have_one_geometry_owner():
-    """Native variants must use Newton's model without an Isaac Lab geometry bank."""
+    """Keep variant packing and source-bank projection in Newton, including material updates."""
     package = Path(__file__).resolve().parents[2] / "isaaclab_newton"
     cloner = package / "cloner/replicate.py"
     asset = package / "assets/rigid_object/rigid_object.py"
@@ -70,6 +70,12 @@ def test_native_body_variants_have_one_geometry_owner():
     assert all(
         symbol not in cloner.read_text()
         for symbol in ("plan.asset_catalogs", "catalog_rows", "target_owners", "while catalogs")
+    )
+    writer = package / "renderers/visual_material.py"
+    assert "._body_variants" not in (physics / "newton_backend.py").read_text()
+    assert all(
+        symbol not in writer.read_text()
+        for symbol in ("_variant_shape_geometry", "_shape_variant_shape", "_refresh_variant_colors")
     )
     forbidden = ("MeshVariants", "_SELECT_MESH_VARIANTS", "mesh_variant_definitions")
     for path in (cloner, asset, physics / "newton_backend.py", physics / "newton_manager.py"):

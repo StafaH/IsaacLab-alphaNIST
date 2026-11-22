@@ -143,18 +143,44 @@ class _WriterFactory:
         return writer
 
 
-def test_global_material_write_uses_its_single_flat_row() -> None:
+@pytest.mark.parametrize(
+    "channel, initial, operation",
+    [("roughness", 0.4, "abs"), ("roughness", 0.4, "add"), ("color", (0.2, 0.4, 0.6), "scale")],
+)
+def test_global_material_write_uses_its_single_flat_row(channel, initial, operation) -> None:
+    from isaaclab.assets import VisualMaterialCfg
+    from isaaclab.envs.mdp import randomize_visual_material
+    from isaaclab.managers import EventTermCfg, SceneEntityCfg
+
+    class Scene(dict):
+        num_envs = 1
+
     context = RenderContext([])
-    material = _Material("global", "roughness", torch.zeros(1), is_per_env=False)
+    initial = torch.as_tensor(initial).unsqueeze(0)
+    material = _Material("global", channel, initial.clone(), is_per_env=False)
+    material.cfg = VisualMaterialCfg(prim_path="/World/global", spawn=None)
     context.register_visual_material(material)
     factory = _WriterFactory()
     context.finalize_consumers([SimpleNamespace(visual_material_writer=factory)])
-
-    context.write_visual_materials([material], {"roughness": torch.tensor([0.75])})
-
-    torch.testing.assert_close(material.values, torch.tensor([0.75]))
+    material.data = material._values
+    env = SimpleNamespace(
+        scene=Scene(material=material), device="cpu", num_envs=1, sim=SimpleNamespace(render_context=context)
+    )
+    params = {"materials": SceneEntityCfg("material"), "channels": {channel: (0.75, 0.75)}, "operation": operation}
+    term = randomize_visual_material(EventTermCfg(func=randomize_visual_material, mode="startup", params=params), env)
+    state = torch.random.get_rng_state()
+    term(env, None, **params)
+    expected = torch.full_like(initial, 0.75)
+    if operation == "add":
+        expected = initial + 0.75
+    elif operation == "scale":
+        expected = initial * 0.75
+    torch.testing.assert_close(material.values, expected)
+    term(env, None, **params)
+    torch.testing.assert_close(material.values, expected)
+    assert torch.equal(state, torch.random.get_rng_state())
     offsets, env_ids = factory.writers[0].writes[-1]
-    torch.testing.assert_close(wp.to_torch(offsets["roughness"]), torch.zeros(1, dtype=torch.int32))
+    torch.testing.assert_close(wp.to_torch(offsets[channel]), torch.zeros(1, dtype=torch.int32))
     torch.testing.assert_close(wp.to_torch(env_ids), torch.zeros(1, dtype=torch.int32))
 
 
