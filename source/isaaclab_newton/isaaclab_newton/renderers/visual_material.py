@@ -130,7 +130,7 @@ class VisualMaterialWriter:
                     device=self._model.device,
                 )
         if len(self._targets) == 2:
-            self._model.set_body_variant_shape_colors(self._targets[1][0])
+            self._model.apply_body_variant_shape_attributes(("shape_color",))
 
     def close(self) -> None:
         """Release model and scene-buffer references."""

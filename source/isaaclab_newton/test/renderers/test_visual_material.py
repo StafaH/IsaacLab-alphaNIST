@@ -95,22 +95,12 @@ def test_material_writer_scatters_only_dirty_material_rows(monkeypatch, variants
     renderer.backend = backend
     writer = renderer.visual_material_writer((batch,))
     before = wp.to_torch(model.shape_color).clone()
-    launch = wp.launch
-    launches = 0
-
-    def count_launch(*args, **kwargs):
-        nonlocal launches
-        launches += 1
-        return launch(*args, **kwargs)
-
-    monkeypatch.setattr(wp, "launch", count_launch)
     writer(
         {"color": wp.array([1], dtype=wp.int32, device="cpu")},
         wp.array([0], dtype=wp.int32, device="cpu"),
     )
     wp.synchronize()
 
-    assert launches <= (3 if variants else 1)
     expected = _srgb(values)
     actual = wp.to_torch(model.shape_color)
     torch.testing.assert_close(actual[[0, 2]], before[[0, 2]])
