@@ -190,7 +190,7 @@ class FactoryVariantEnvCfg(FactoryEnvCfg):
         self.scene.num_envs = 128
         uniform = SamplerCfg(strategies=[UniformSamplingStrategyCfg(weight=1.0)], eps=0.0)
         reset = self.events.reset_strategies.params
-        reset["states_per_env"] = 4
+        reset["state_table_size"] = 500
         reset["sampling"] = uniform
         scene_reset = reset.get("reset_term", self.events.reset_strategies)
         choice = scene_reset.params["terms"]["reset_strategies"].params

@@ -117,6 +117,7 @@ class FrankaFactoryStateTeacherEnvCfg(FactoryVariantEnvCfg):
             for source in spawners:
                 source.visual_material = PreviewSurfaceCfg(diffuse_color=color, roughness=0.8)
         reset = self.events.reset_strategies.params
+        reset["state_table_size"] = 2000
         terms = reset["reset_term"].params["terms"]
         # Zero perturbation preserves the nominal central board pose for every variant.
         terms["reset_fixed_asset"].params["pose_range"] = {}
@@ -125,8 +126,8 @@ class FrankaFactoryStateTeacherEnvCfg(FactoryVariantEnvCfg):
             if held is None:
                 continue
             if name == "start_pick":
-                # Pickup locations overlap this fixed board; settle on its surface before checking the fixture.
-                held.params["support_assets"] = ("nistboard",)
+                # Leave the fixed board in place while the collector parks the other scene assets.
+                held.params["scene_assets"] = [asset for asset in held.params["scene_assets"] if asset != "nistboard"]
             params = held.params.get("drop_term", held).params
             if "pose_range" in params:
                 params["pose_range"].update(x=(0.48, 0.8), y=(-0.15, 0.15), z=(0.035, 0.15))

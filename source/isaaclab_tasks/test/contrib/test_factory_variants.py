@@ -733,8 +733,10 @@ def test_scene_point_cloud_selects_live_variants_and_tracks_robot_links() -> Non
     torch.testing.assert_close(wp.to_torch(output), expected)
 
 
-def test_articulation_mesh_queries_resolve_clone_sources(monkeypatch) -> None:
-    """Pass clone expressions through the source resolver before querying USD."""
+def test_mesh_queries_preserve_geometry_and_resolve_clone_sources(monkeypatch) -> None:
+    """Resolve clone sources and preserve collider topology and board support."""
+    from pxr import Usd, UsdGeom
+
     asset_path = "/World/envs/env_[^/]+/Robot"
     body_path = f"{asset_path}/Geometry/panda_link0"
     resolved_paths = []
@@ -773,6 +775,27 @@ def test_articulation_mesh_queries_resolve_clone_sources(monkeypatch) -> None:
         factory_observations._sample_articulation_points(env, asset, asset_cfg, num_points=1)
 
     assert resolved_paths == [body_path, body_path]
+
+    stage = Usd.Stage.CreateInMemory()
+    mesh = UsdGeom.Mesh.Define(stage, "/socket")
+    points = np.array([(0, 0, 0), (1, 0, 0), (0, 1, 0), (2, 0, 0), (3, 0, 0), (3, 1, 0), (2, 1, 0)])
+    mesh.CreatePointsAttr(points.tolist())
+    mesh.CreateFaceVertexCountsAttr([3, 4])
+    mesh.CreateFaceVertexIndicesAttr(list(range(7)))
+    converted = factory_mesh_ops.prim_to_warp_mesh(mesh.GetPrim(), device="cpu")
+    np.testing.assert_array_equal(converted.indices.numpy(), [0, 1, 2, 3, 4, 5, 3, 5, 6])
+    np.testing.assert_array_equal(converted.points.numpy(), points)
+
+    # The board is authored with local +Z downward. Its support must reach into the table
+    # without raising the top surface.
+    board = FactoryVariantSceneCfg().nistboard
+    board_stage = Usd.Stage.Open(board.spawn.usd_path)
+    plate = board_stage.GetPrimAtPath("/nistboard/collisions/plate")
+    support = torch.from_numpy(factory_mesh_ops.prim_to_warp_mesh(plate, device="cpu").points.numpy())
+    world = math_utils.quat_apply(torch.tensor(board.init_state.rot).expand(len(support), -1), support)
+    world += torch.tensor(board.init_state.pos)
+    assert world[:, 2].max().item() == pytest.approx(0.0303, abs=1e-6)
+    assert world[:, 2].min().item() <= -0.01 + 1e-6
 
 
 def test_velocity_observation_caches_resolved_assets() -> None:
@@ -908,24 +931,23 @@ def test_settled_pose_bank_steps_only_during_bootstrap(monkeypatch, keep_support
 
     held_asset = Asset()
     support_pose = poses.clone()
-    support_velocity = velocities.clone()
     support_asset = SimpleNamespace(
         data=SimpleNamespace(
             root_link_pose_w=SimpleNamespace(torch=support_pose),
-            root_com_vel_w=SimpleNamespace(torch=support_velocity),
+            root_com_vel_w=SimpleNamespace(torch=velocities.clone()),
         ),
         write_root_link_pose_to_sim=lambda pose, env_ids: support_pose.copy_(pose),
-        write_root_com_velocity_to_sim=lambda velocity, env_ids: support_velocity.copy_(velocity),
+        write_root_com_velocity_to_sim=lambda velocity, env_ids: None,
     )
 
     def drop(_env, env_ids: torch.Tensor) -> None:
         ids = held_asset.mesh_variant_ids.torch[env_ids].float()
         poses[env_ids, 0] = _env.scene.env_origins[env_ids, 0] + ids
-        poses[env_ids, 2] = 0.05 + env_ids.float() * 0.001
+        poses[env_ids, 2] = 0.05
 
     class Scene(dict):
         _articulations = {}
-        _rigid_objects = {"held_asset": held_asset, "support": support_asset}
+        _rigid_objects = {"held_asset": held_asset, "nistboard": support_asset}
         env_origins = torch.zeros((4, 3))
         env_origins[:, 0] = torch.arange(4, dtype=torch.float32)
 
@@ -944,7 +966,7 @@ def test_settled_pose_bank_steps_only_during_bootstrap(monkeypatch, keep_support
     env = SimpleNamespace(
         num_envs=4,
         device="cpu",
-        scene=Scene(held_asset=held_asset, support=support_asset),
+        scene=Scene(held_asset=held_asset, nistboard=support_asset),
         sim=Sim(),
         cfg=SimpleNamespace(decimation=4),
         step_dt=0.04,
@@ -955,10 +977,8 @@ def test_settled_pose_bank_steps_only_during_bootstrap(monkeypatch, keep_support
         params={
             "held_asset_cfg": SceneEntityCfg("held_asset"),
             "drop_term": EventTermCfg(func=drop, mode="reset"),
-            "scene_assets": ["held_asset", "support"],
-            "support_assets": ("support",) if keep_support else (),
+            "scene_assets": ["held_asset"] if keep_support else ["held_asset", "nistboard"],
             "num_steps": 2,
-            "poses_per_variant": 2,
         },
     )
 
@@ -979,43 +999,51 @@ def test_settled_pose_bank_steps_only_during_bootstrap(monkeypatch, keep_support
     term = factory_events.sample_settled_asset_pose(cfg, env)
     term(env, torch.tensor([0, 2]), **cfg.params)
 
-    assert env.sim.steps == 8
+    assert env.sim.steps == 2
     torch.testing.assert_close(held_asset.mesh_variant_ids.torch, original_variants)
     torch.testing.assert_close(poses[[1, 3]], original_poses[[1, 3]])
     torch.testing.assert_close(poses[[0, 2], 0] - env.scene.env_origins[[0, 2], 0], torch.ones(2))
-    torch.testing.assert_close(poses[[0, 2], 2], torch.tensor([0.03, 0.032]))
+    torch.testing.assert_close(poses[[0, 2], 2], torch.full((2,), 0.03))
     torch.testing.assert_close(velocities[[0, 2]], torch.zeros((2, 6)))
     torch.testing.assert_close(velocities[[1, 3]], original_velocities[[1, 3]])
 
     held_asset.mesh_variant_ids.torch[:] = torch.tensor([0, 1, 0, 1])
     term(env, torch.arange(4), **cfg.params)
-    assert env.sim.steps == 8
+    assert env.sim.steps == 2
     torch.testing.assert_close(poses[:, 0] - env.scene.env_origins[:, 0], torch.tensor([0.0, 1.0, 0.0, 1.0]))
-    torch.testing.assert_close(poses[:, 2], 0.03 + torch.arange(4) * 0.001)
+    torch.testing.assert_close(poses[:, 2], torch.full((4,), 0.03))
     torch.testing.assert_close(velocities, torch.zeros_like(velocities))
 
 
 def test_reset_table_tiles_the_label_asset_grid() -> None:
     """Keep enough production states to cover every reset-label and asset cell."""
+    from isaaclab_tasks.contrib.nist.config.franka_factory_camera_env_cfg import FrankaFactoryStateTeacherEnvCfg
+
     reset_choice = VARIANT_ACCUMULATOR_RESET.params["reset_term"].params["terms"]["reset_strategies"]
     start_pick = reset_choice.params["terms"]["start_pick"]
     num_cells = len(reset_choice.params["terms"]) * len(ASSEMBLY_VARIANTS)
-    assert VARIANT_ACCUMULATOR_RESET.params["states_per_env"] * 1024 >= num_cells
-    assert VARIANT_ACCUMULATOR_RESET.params["validation_modes"] == {
-        "start_near_assembled": "grasp",
-        "start_pick": "rest",
-        "grasped_near_goal": "grasp",
-        "start_grasped": "grasp",
-    }
+    assert VARIANT_ACCUMULATOR_RESET.params["state_table_size"] >= num_cells
     assert set(reset_choice.params) == {"terms"}
     assert "settling_term" not in VARIANT_ACCUMULATOR_RESET.params
     assert start_pick.params["terms"]["reset_held_asset"].func is factory_events.sample_settled_asset_pose
-    assert start_pick.params["terms"]["reset_gripper"].params["opening_ratio_range"] == (1.0, 1.0)
-    assert not {
+    # Keep this support fix independent of rollout validation and bank ownership changes.
+    forbidden = {
         "state_tag_names_bind",
         "state_tag_indices_bind",
         "state_tag_weight_bind",
-    }.intersection(VARIANT_ACCUMULATOR_RESET.params)
+        "states_per_env",
+        "reset_validation",
+        "validation_modes",
+    }
+    assert not forbidden.intersection(VARIANT_ACCUMULATOR_RESET.params)
+    assert not hasattr(factory_events, "validate_variant_reset")
+    camera_reset = FrankaFactoryStateTeacherEnvCfg().events.reset_strategies.params
+    camera_pick = camera_reset["reset_term"].params["terms"]["reset_strategies"].params["terms"]["start_pick"]
+    assert "nistboard" not in camera_pick.params["terms"]["reset_held_asset"].params["scene_assets"]
+    assert "nistboard" in camera_reset["reset_assets"]
+    assert "nistboard" in start_pick.params["terms"]["reset_held_asset"].params["scene_assets"]
+    assert camera_reset["state_table_size"] == 2000
+    assert not forbidden.intersection(camera_reset)
 
 
 def test_accumulator_starts_without_an_assigned_slot() -> None:
@@ -1024,7 +1052,7 @@ def test_accumulator_starts_without_an_assigned_slot() -> None:
         params={
             "acceptance_conditions": {},
             "reset_assets": [],
-            "states_per_env": 1,
+            "state_table_size": 1,
             "sampling": SamplerCfg(strategies=[UniformSamplingStrategyCfg()]),
             "success_monitor_cfg": SuccessMonitorCfg(),
         }
@@ -1038,10 +1066,7 @@ def test_accumulator_starts_without_an_assigned_slot() -> None:
     assert torch.all(accumulator.sampled_slots == -1)
 
 
-@pytest.mark.parametrize("validate_grasp,missing_cell", [(False, False), (True, False), (False, True)])
-def test_accumulator_soft_balances_and_removes_precollection_terms(
-    monkeypatch, validate_grasp: bool, missing_cell: bool
-) -> None:
+def test_accumulator_soft_balances_and_removes_precollection_terms(monkeypatch) -> None:
     """Bias collection toward sparse cells, then discard the one-shot term tree."""
 
     class Variants:
@@ -1057,32 +1082,23 @@ def test_accumulator_soft_balances_and_removes_precollection_terms(
             self.is_valid = torch.ones(1, dtype=torch.bool)
 
         def __call__(self, env, env_ids: torch.Tensor) -> None:
-            self.terms["reset_strategies"].func.term_samples.copy_(choice._next_samples)
-            current_state.fill_(1.0)
+            pass
 
     variants = Variants()
-    if validate_grasp:
-        variants.variant_names = ("asset_a",)
     choice = PreparedTermChoice.__new__(PreparedTermChoice)
     choice.term_samples = torch.zeros(1, dtype=torch.long)
     choice._next_samples = torch.zeros(1, dtype=torch.long)
     choice.term_partitions = {"start_pick": SimpleNamespace()}
-    if validate_grasp:
-        choice.term_partitions["start_grasped"] = SimpleNamespace()
     reset_term = SimpleNamespace(func=Reset(choice), params={})
     env = SimpleNamespace(
         num_envs=1,
         device="cpu",
         event_manager=SimpleNamespace(get_term_cfg=lambda name: SimpleNamespace(func=variants)),
-        sim=SimpleNamespace(forward=lambda: None),
     )
     accumulator = variant_reset_accumulator.__new__(variant_reset_accumulator)
     accumulator._variant_context_name = "assembly_variants"
     accumulator._tag_term_name = "reset_strategies"
     accumulator._state_target_size = 3
-    accumulator._states_per_env = 3
-    accumulator.reset_validation = None
-    accumulator.validation_modes = {}
     accumulator.cfg = SimpleNamespace(params={"reset_term": reset_term})
     accumulator.acceptance_conditions = {}
     accumulator.reset_assets = []
@@ -1092,7 +1108,7 @@ def test_accumulator_soft_balances_and_removes_precollection_terms(
     accumulator.state_cell_indices = torch.full((3,), -1, dtype=torch.long)
     accumulator.precollecting_phase = True
 
-    planned_cells = iter((0, 0, 0) if missing_cell else (0, 1, 0))
+    planned_cells = iter((0, 1, 0))
     sampling_weights = []
 
     def sample(weights: torch.Tensor, num_samples: int, replacement: bool) -> torch.Tensor:
@@ -1101,37 +1117,9 @@ def test_accumulator_soft_balances_and_removes_precollection_terms(
         sampling_weights.append(weights.clone())
         return torch.tensor([next(planned_cells)])
 
-    current_state = torch.ones((1, 1))
-    validation_calls = []
-
-    def validate(_env, env_ids, mode="unheld"):
-        if env_ids.numel():
-            current_state.add_(100.0)
-            validation_calls.append(mode)
-        return torch.ones(env_ids.numel(), dtype=torch.bool)
-
-    if validate_grasp:
-        accumulator.validation_modes = {"start_pick": "rest", "start_grasped": "grasp"}
-        accumulator.reset_validation = SimpleNamespace(func=validate, params={"mode": "unheld"})
     monkeypatch.setattr(torch, "multinomial", sample)
-    monkeypatch.setattr(reset_state, "get_reset_state", lambda _env, ids, *args, **kwargs: current_state[ids].clone())
-    monkeypatch.setattr(
-        reset_state,
-        "set_reset_state",
-        lambda _env, states, *args, **kwargs: current_state.copy_(states) if states.numel() else None,
-    )
-    monkeypatch.setattr(
-        "isaaclab_tasks.contrib.nist.utils.variant_event_combinators.apply_variant_asset_properties",
-        lambda *args: None,
-    )
-    if missing_cell:
-        with pytest.raises(RuntimeError, match="asset_b"):
-            accumulator._precollect(env, reset_term)
-        assert accumulator.precollecting_phase
-        return
+    monkeypatch.setattr(reset_state, "get_reset_state", lambda *args, **kwargs: torch.ones((1, 1)))
     accumulator._precollect(env, reset_term)
-    torch.testing.assert_close(accumulator.state_data[:, 0], torch.tensor([1.0, 101.0 if validate_grasp else 1.0, 1.0]))
-    assert validation_calls == (["rest", "prepare_grasp", "grasp", "rest"] if validate_grasp else [])
 
     torch.testing.assert_close(sampling_weights[0], torch.ones(2))
     assert 0.0 < sampling_weights[1][0] < sampling_weights[1][1]
@@ -1145,33 +1133,74 @@ def test_accumulator_soft_balances_and_removes_precollection_terms(
 
 @pytest.mark.parametrize("empty_margin", [False, True])
 def test_accumulator_reports_adaptive_cell_probabilities(empty_margin: bool) -> None:
-    """Keep poses in their physical domain and report the distribution actually sampled."""
+    """Report the effective curriculum distribution instead of flattening every grid cell."""
     accumulator = variant_reset_accumulator.__new__(variant_reset_accumulator)
-    accumulator._states_per_env = 6
-    accumulator.state_cell_indices = torch.tensor([0, 0, 1, 2, 3, 5] * 4)
+    accumulator.state_cell_indices = torch.arange(6).repeat_interleave(4)
     if empty_margin:
         accumulator.state_cell_indices %= 3
         accumulator.state_cell_indices[accumulator.state_cell_indices == 2] = 0
-    weights = torch.tensor([20.0, 1.0, 1.0, 1.0, 1.0, 1.0] * 4)
-    accumulator._sampler = SimpleNamespace(probabilities=lambda: weights.clone() / weights.sum())
+    weights = torch.tensor([20.0, 1.0, 1.0, 1.0] * 6)
+    weights[4:8] = 1.0
+    probabilities = weights / weights.sum()
+    sampled: dict[str, torch.Tensor] = {}
+
+    def sample(probs: torch.Tensor, count: int) -> torch.Tensor:
+        sampled["probabilities"] = probs.clone()
+        return torch.multinomial(probs, count, replacement=True)
+
+    accumulator._sampler = SimpleNamespace(
+        probabilities=lambda: probabilities,
+        sample=sample,
+    )
+    accumulator.precollecting_phase = False
+    accumulator._requested_reset_assets = []
+    accumulator.reset_assets = []
+    accumulator.state_data = torch.empty((24, 0))
+    accumulator.sampled_slots = torch.full((8,), -1, dtype=torch.long)
+    accumulator.sampled_cells = torch.full_like(accumulator.sampled_slots, -1)
     accumulator._num_cells = 6
+    accumulator._num_variants = 3
+    accumulator.state_tag_names = ["reset_a", "reset_b"]
+    accumulator.variant_names = ("asset_a", "asset_b", "asset_c")
+    accumulator.cell_success_rate = torch.empty((2, 3))
     accumulator.cell_probabilities = torch.empty((2, 3))
-    env_ids = torch.tensor([3, 1, 0, 2])
+    accumulator.success_monitor = SimpleNamespace(
+        success_buf=torch.zeros((24, 1)),
+        success_size=torch.zeros(24, dtype=torch.long),
+        get_mean_success_rate=lambda: 0.0,
+    )
+    env = SimpleNamespace(
+        num_envs=8,
+        device="cpu",
+        scene=SimpleNamespace(_articulations={}, _rigid_objects={}),
+        termination_manager=SimpleNamespace(
+            get_term_cfg=lambda _: SimpleNamespace(func=SimpleNamespace(is_success=torch.zeros(8, dtype=torch.bool)))
+        ),
+        extras={},
+    )
 
     torch.manual_seed(7)
-    probabilities, slots = accumulator._sample_marginally_balanced(env_ids)
-    assert torch.equal(slots // 6, env_ids)
-    torch.testing.assert_close(probabilities.reshape(4, 6).sum(dim=1), torch.full((4,), 0.25))
-    torch.testing.assert_close(probabilities[0] / probabilities[1], torch.tensor(20.0))
-    expected = torch.zeros(6)
-    for slot, cell in enumerate(accumulator.state_cell_indices):
-        expected[cell] += probabilities[slot]
-    torch.testing.assert_close(accumulator.cell_probabilities.flatten(), expected)
-    if empty_margin:
-        torch.testing.assert_close(accumulator.cell_probabilities[1], torch.zeros(3))
-        assert accumulator.cell_probabilities[0, 2] == 0
-    else:
-        assert not torch.allclose(accumulator.cell_probabilities, torch.full((2, 3), 1.0 / 6))
+    accumulator(
+        env,
+        torch.arange(8),
+        None,
+        [],
+        {},
+        24,
+        SuccessMonitorCfg(),
+        SamplerCfg(),
+        report=True,
+    )
+
+    expected = torch.zeros(6).scatter_add_(0, accumulator.state_cell_indices, sampled["probabilities"]).view(2, 3)
+    actual = env.extras["heatmap"]["Metrics/ResetProbs"]["values"]
+    torch.testing.assert_close(actual, expected)
+    torch.testing.assert_close(sampled["probabilities"][0] / sampled["probabilities"][1], torch.tensor(20.0))
+    assert not torch.allclose(actual, torch.full_like(actual, 1.0 / 6))
+    expected_rows = torch.tensor([1.0, 0.0]) if empty_margin else torch.full((2,), 1.0 / 2)
+    expected_columns = torch.tensor([0.5, 0.5, 0.0]) if empty_margin else torch.full((3,), 1.0 / 3)
+    torch.testing.assert_close(actual.sum(dim=1), expected_rows, atol=2e-4, rtol=0.0)
+    torch.testing.assert_close(actual.sum(dim=0), expected_columns)
 
 
 def test_accumulator_success_grid_pools_outcomes_by_label_and_asset() -> None:
@@ -1342,94 +1371,3 @@ def test_training_composition_keeps_state_and_backend_independent_of_vision():
         check=False,
     )
     assert result.returncode == 0, result.stdout + result.stderr
-
-
-@pytest.mark.kitless
-def test_grasp_validation_closes_only_selected_grippers() -> None:
-    class Action:
-        def __init__(self, dim):
-            self.action_dim = dim
-            self.commands = []
-
-        def reset(self):
-            pass
-
-        def process_actions(self, commands):
-            self.commands.append(commands.clone())
-
-        def apply_actions(self):
-            pass
-
-    actions = {"arm_action": Action(2), "gripper_action": Action(1)}
-    joints = torch.zeros(2, 3)
-    pose = torch.tensor([[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]]).repeat(2, 1)
-    robot = SimpleNamespace(
-        data=SimpleNamespace(
-            joint_pos=SimpleNamespace(torch=joints),
-            joint_vel=SimpleNamespace(torch=torch.zeros_like(joints)),
-            joint_pos_limits=SimpleNamespace(torch=torch.tensor([-1.0, 1.0]).expand(2, 3, 2)),
-        ),
-        write_joint_state_to_sim=lambda *args, **kwargs: None,
-        write_joint_velocity_to_sim=lambda *args, **kwargs: None,
-    )
-    held = SimpleNamespace(
-        data=SimpleNamespace(
-            root_link_pose_w=SimpleNamespace(torch=pose), root_com_vel_w=SimpleNamespace(torch=torch.zeros(2, 6))
-        ),
-        write_root_link_pose_to_sim=lambda *args, **kwargs: None,
-        write_root_com_velocity_to_sim=lambda *args, **kwargs: None,
-    )
-    env = SimpleNamespace(
-        num_envs=2,
-        device="cpu",
-        step_dt=0.04,
-        action_manager=SimpleNamespace(get_term=actions.__getitem__),
-        sim=SimpleNamespace(
-            physics_manager=SimpleNamespace(handles_decimation=lambda: True), step=lambda **kwargs: None
-        ),
-        scene=SimpleNamespace(write_data_to_sim=lambda: None, update=lambda dt: None),
-    )
-    validator = object.__new__(factory_events.validate_variant_reset)
-    validator.robot, validator.held = robot, held
-    validator.arm_joint_ids = [0, 1]
-    validator.backend = SimpleNamespace(
-        handles_actions=False, solver_ops=SimpleNamespace(reset_required=wp.zeros(2, dtype=wp.bool, device="cpu"))
-    )
-    validator.joint_zeros = torch.zeros_like(joints)
-    validator.held_zeros = torch.zeros(2, 6)
-    validator.action_terms = None
-    params = VARIANT_ACCUMULATOR_RESET.params["reset_validation"].params | {"num_steps": 1, "mode": "prepare_grasp"}
-    for selected in (0, 1):
-        assert validator(env, torch.tensor([selected]), **params).all()
-    torch.testing.assert_close(actions["gripper_action"].commands[0], torch.tensor([[-1.0], [1.0]]))
-    torch.testing.assert_close(actions["gripper_action"].commands[1], torch.tensor([[1.0], [-1.0]]))
-    # Solver failure can precede non-finite pose buffers and must still reject the active trial.
-    validator.solver_reset_required[0] = True
-    assert validator(env, torch.tensor([1]), **params).all()
-    assert not validator(env, torch.tensor([0]), **params).any()
-
-
-@pytest.mark.kitless
-def test_reset_collision_mesh_preserves_polygons_and_board_support() -> None:
-    from pxr import Usd, UsdGeom
-
-    stage = Usd.Stage.CreateInMemory()
-    mesh = UsdGeom.Mesh.Define(stage, "/socket")
-    points = np.array([(0, 0, 0), (1, 0, 0), (0, 1, 0), (2, 0, 0), (3, 0, 0), (3, 1, 0), (2, 1, 0)])
-    mesh.CreatePointsAttr(points.tolist())
-    mesh.CreateFaceVertexCountsAttr([3, 4])
-    mesh.CreateFaceVertexIndicesAttr(list(range(7)))
-    converted = factory_mesh_ops.prim_to_warp_mesh(mesh.GetPrim(), device="cpu")
-    np.testing.assert_array_equal(converted.indices.numpy(), [0, 1, 2, 3, 4, 5, 3, 5, 6])
-    np.testing.assert_array_equal(converted.points.numpy(), points)
-
-    # The board is authored with local +Z downward. Its support must reach into the table
-    # without raising the top surface.
-    board = FactoryVariantSceneCfg().nistboard
-    board_stage = Usd.Stage.Open(board.spawn.usd_path)
-    plate = board_stage.GetPrimAtPath("/nistboard/collisions/plate")
-    support = torch.from_numpy(factory_mesh_ops.prim_to_warp_mesh(plate, device="cpu").points.numpy())
-    world = math_utils.quat_apply(torch.tensor(board.init_state.rot).expand(len(support), -1), support)
-    world += torch.tensor(board.init_state.pos)
-    assert world[:, 2].max().item() == pytest.approx(0.0303, abs=1e-6)
-    assert world[:, 2].min().item() <= -0.01 + 1e-6

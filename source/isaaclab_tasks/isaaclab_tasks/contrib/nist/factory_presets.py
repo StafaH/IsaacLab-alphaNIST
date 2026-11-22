@@ -61,13 +61,6 @@ class EndEffectorBodyCfg(PresetCfg):
 
 
 @configclass
-class GripperBodyNamesCfg(PresetCfg):
-    """Contact-bearing jaw body names per robot variant."""
-
-    default: list[str] | str = MISSING
-
-
-@configclass
 class GripperJointNamesCfg(PresetCfg):
     """Joint name regex for gripper/finger joints per robot variant."""
 

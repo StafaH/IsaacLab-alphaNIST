@@ -1,8 +1,0 @@
-* Keep variant reset states with their source physical randomization, reject unstable physics replays,
-  verify restored grasps, and open pickup candidates for wider resting faces.
-* Collected camera pickup poses on their fixed board support instead of restoring the board over table-level poses.
-* Kept resting-pose samples in their source physical domain and verified that pickup starts remain stationary.
-* Limited grasp-validation commands to selected candidates; inactive worlds keep open jaws.
-* Rejected solver-reported failures during validation even when the sampled pose buffers remain finite.
-* Reset collision queries triangulate mixed polygon meshes, preserving the USB-A socket cavity instead of inventing faces.
-* Extended the holed board support collider below the table while preserving its top surface and visual geometry.
