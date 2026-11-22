@@ -766,7 +766,7 @@ def spawn_from_usd_file(
     for part_path, material_path in cfg.visual_material_bindings.items():
         from pxr import UsdShade  # noqa: PLC0415
 
-        target_path = f"{prim_path}/{part_path}"
+        target_path = f"{prim_path}/{part_path}" if part_path else prim_path
         material_path = (
             material_path if material_path.startswith("/") else f"{prim_path}/{material_path.removeprefix('./')}"
         )

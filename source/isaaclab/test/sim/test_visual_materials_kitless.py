@@ -6,7 +6,6 @@
 import inspect
 
 import pytest
-import torch
 
 from pxr import Sdf, Usd, UsdGeom, UsdShade
 
@@ -26,16 +25,9 @@ def stage():
         yield stage
 
 
-@pytest.mark.parametrize("varied", [False, True])
-def test_spawn_preview_surface_without_kit(stage, varied):
+def test_spawn_preview_surface_without_kit(stage):
     """Preview surfaces should use renderer-agnostic USD shader inputs and outputs."""
-    cfg = PreviewSurfaceCfg(
-        diffuse_color=(0.2, 0.4, 0.6),
-        roughness=0.27,
-        brightness_variation=0.06 if varied else 0.0,
-        roughness_variation=0.025 if varied else 0.0,
-    )
-    rng_state = torch.random.get_rng_state()
+    cfg = PreviewSurfaceCfg(diffuse_color=(0.0, 1.0, 0.0))
 
     prim = visual_materials.spawn_preview_surface("/Looks/PreviewSurface", cfg)
 
@@ -43,29 +35,7 @@ def test_spawn_preview_surface_without_kit(stage, varied):
     material = UsdShade.Material(stage.GetPrimAtPath("/Looks/PreviewSurface"))
     assert prim.GetPrimTypeInfo().GetTypeName() == "Shader"
     assert shader.GetIdAttr().Get() == "UsdPreviewSurface"
-    color = tuple(shader.GetInput("diffuseColor").Get())
-    roughness = shader.GetInput("roughness").Get()
-    assert torch.equal(torch.random.get_rng_state(), rng_state)
-    assert not shader.GetInput("brightnessVariation") and not shader.GetInput("roughnessVariation")
-    if varied:
-        ratios = [value / nominal for value, nominal in zip(color, cfg.diffuse_color, strict=True)]
-        assert ratios == pytest.approx([ratios[0]] * 3)
-        assert 0.94 <= ratios[0] <= 1.06
-        assert 0.245 <= roughness <= 0.295
-        with torch.random.fork_rng(devices=[]):
-            torch.manual_seed(42)
-            first = UsdShade.Shader(visual_materials.spawn_preview_surface("/Looks/Repeat", cfg))
-            sample = (tuple(first.GetInput("diffuseColor").Get()), first.GetInput("roughness").Get())
-            stage.RemovePrim("/Looks/Repeat")
-            second = UsdShade.Shader(visual_materials.spawn_preview_surface("/Looks/Repeat", cfg))
-            assert (tuple(second.GetInput("diffuseColor").Get()), second.GetInput("roughness").Get()) == sample
-            stage.RemovePrim("/Looks/Repeat")
-            torch.manual_seed(43)
-            third = UsdShade.Shader(visual_materials.spawn_preview_surface("/Looks/Repeat", cfg))
-            assert (tuple(third.GetInput("diffuseColor").Get()), third.GetInput("roughness").Get()) != sample
-    else:
-        assert color == pytest.approx(cfg.diffuse_color)
-        assert roughness == pytest.approx(cfg.roughness)
+    assert shader.GetInput("diffuseColor").Get() == cfg.diffuse_color
     assert shader.GetInput("diffuseColor").GetTypeName() == Sdf.ValueTypeNames.Color3f
     assert shader.GetInput("emissiveColor").GetTypeName() == Sdf.ValueTypeNames.Color3f
     assert shader.GetInput("roughness").GetTypeName() == Sdf.ValueTypeNames.Float

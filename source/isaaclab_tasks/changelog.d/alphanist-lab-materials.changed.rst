@@ -1,2 +1,2 @@
 * Calibrated the taskboard, steel hardware, and receptacle finishes through declarative scene materials.
-* Kept seeded per-prototype brightness and roughness variation in the shared Preview Surface authoring path.
+* Randomized each prototype material once at startup through the shared runtime event, synchronizing renderer buffers.

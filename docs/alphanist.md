@@ -171,10 +171,11 @@ lighting presets. OVRTX path-traced RGB shows the reflections. Warp uses the
 materials' base colors under its directional light.
 
 Each existing asset prototype samples up to 6% relative brightness variation
-and 0.025 absolute roughness variation at spawn, using the environment seed.
+and 0.025 absolute roughness variation through a `startup` event, using an
+independent stream initialized from the training seed.
 Environments that share a prototype share its finish. The board uses one
 prototype, so its finish varies across seeds. Resets and rendering reuse the
-spawned materials.
+sampled materials.
 
 ### Minimal lab appearance
 

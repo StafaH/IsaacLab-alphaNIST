@@ -5,6 +5,7 @@
 
 """Tests for Newton's compiled visual-material writers."""
 
+import pytest
 import torch
 import warp as wp
 from isaaclab_newton.physics import NewtonBackendCfg, NewtonBuilderCfg
@@ -26,7 +27,7 @@ def _srgb(colors: torch.Tensor) -> torch.Tensor:
     return torch.where(colors <= 0.0031308, 12.92 * colors, 1.055 * colors.pow(1.0 / 2.4) - 0.055)
 
 
-def _material_backend(material_paths: list[str], monkeypatch):
+def _material_backend(material_paths: list[str], monkeypatch, variants: bool = False):
     stage = Usd.Stage.CreateInMemory()
     sim = object.__new__(SimulationContext)
     sim._backend_registry = []
@@ -40,6 +41,15 @@ def _material_backend(material_paths: list[str], monkeypatch):
             material = UsdShade.Material.Define(stage, material_path)
             UsdShade.MaterialBindingAPI.Apply(shape.GetPrim()).Bind(material)
     import_builder_visual_material_paths(builder, stage)
+    if variants:
+        sources = []
+        for index, material_path in enumerate(material_paths[:2]):
+            source = ModelBuilder()
+            body = source.add_body()
+            source.add_shape_box(body, label=f"/World/shape_{index}")
+            import_builder_visual_material_paths(source, stage)
+            sources.append(source)
+        builder.add_body_variants(builder.add_body(), sources)
     return sim.get_or_create_backend(cfg)
 
 
@@ -73,8 +83,9 @@ def test_import_preserves_binding_to_a_logical_clone_not_yet_on_stage() -> None:
     assert builder.finalize(device="cpu").isaaclab.visual_material_path == ["/World/envs/env_1/Robot/material"]
 
 
-def test_material_writer_scatters_only_dirty_material_rows(monkeypatch) -> None:
-    backend = _material_backend(["/Looks/a", "/Looks/b", "/Looks/a", ""], monkeypatch)
+@pytest.mark.parametrize("variants", [False, True])
+def test_material_writer_scatters_only_dirty_material_rows(monkeypatch, variants) -> None:
+    backend = _material_backend(["/Looks/a", "/Looks/b", "/Looks/a", ""], monkeypatch, variants)
     model = backend.model
     values = torch.tensor([[0.1, 0.2, 0.3], [0.8, 0.6, 0.4]])
     batch = VisualMaterialBatch(
@@ -99,11 +110,18 @@ def test_material_writer_scatters_only_dirty_material_rows(monkeypatch) -> None:
     )
     wp.synchronize()
 
-    assert launches == 1
+    assert launches <= (3 if variants else 1)
     expected = _srgb(values)
     actual = wp.to_torch(model.shape_color)
     torch.testing.assert_close(actual[[0, 2]], before[[0, 2]])
     torch.testing.assert_close(actual[1], expected[1])
+    if variants:
+        model.select_body_variants(wp.array([1], dtype=wp.int32, device="cpu"))
+        torch.testing.assert_close(actual[-1], expected[1])
+        writer({"color": wp.array([0], dtype=wp.int32, device="cpu")})
+        torch.testing.assert_close(actual[-1], expected[1])
+        model.select_body_variants(wp.array([0], dtype=wp.int32, device="cpu"))
+        torch.testing.assert_close(actual[-1], expected[0])
 
 
 def _articulation_model(num_envs: int = 3):

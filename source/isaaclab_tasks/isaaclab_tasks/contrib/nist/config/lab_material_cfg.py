@@ -7,26 +7,10 @@
 
 from isaaclab.sim import PreviewSurfaceCfg
 
-BOARD_SURFACE = PreviewSurfaceCfg(
-    diffuse_color=(0.62, 0.62, 0.59), roughness=0.34, brightness_variation=0.06, roughness_variation=0.025
-)
-SOCKET_SURFACE = PreviewSurfaceCfg(
-    diffuse_color=(0.78, 0.75, 0.68), roughness=0.41, brightness_variation=0.06, roughness_variation=0.025
-)
-STEEL_SURFACE = PreviewSurfaceCfg(
-    diffuse_color=(0.56, 0.58, 0.60),
-    roughness=0.27,
-    metallic=0.90,
-    brightness_variation=0.06,
-    roughness_variation=0.025,
-)
-DARK_STEEL_SURFACE = PreviewSurfaceCfg(
-    diffuse_color=(0.25, 0.25, 0.24),
-    roughness=0.30,
-    metallic=0.85,
-    brightness_variation=0.06,
-    roughness_variation=0.025,
-)
+BOARD_SURFACE = PreviewSurfaceCfg(diffuse_color=(0.62, 0.62, 0.59), roughness=0.34)
+SOCKET_SURFACE = PreviewSurfaceCfg(diffuse_color=(0.78, 0.75, 0.68), roughness=0.41)
+STEEL_SURFACE = PreviewSurfaceCfg(diffuse_color=(0.56, 0.58, 0.60), roughness=0.27, metallic=0.90)
+DARK_STEEL_SURFACE = PreviewSurfaceCfg(diffuse_color=(0.25, 0.25, 0.24), roughness=0.30, metallic=0.85)
 
 # One explicit finish per fixed-asset variant; missing catalog entries fail at composition.
 FIXED_ASSET_MATERIALS = {

@@ -141,6 +141,17 @@ class NewtonBackend:
             else None
         )
         sdf_shapes = _configure_sdf_all_shapes(builder, sdf_cfg) if sdf_cfg is not None else ()
+        # Preserve source bindings in the same order Newton packs its variant shape bank.
+        variant_sets = {
+            id(builder._body_variants[body].variant_set): builder._body_variants[body].variant_set
+            for body in sorted(builder._body_variants)
+        }
+        self._variant_material_paths = tuple(
+            next((value for key, _, value in shape.custom if key == "isaaclab:visual_material_path"), "")
+            for variant_set in variant_sets.values()
+            for variant in variant_set.variants
+            for shape in variant.shapes
+        )
         self.model = builder.finalize(device=cfg.device)
         _validate_sdf_all_shapes(self.model, sdf_shapes)
         """Finalized Newton model; :attr:`model.num_envs` is its world count."""
@@ -251,7 +262,7 @@ class NewtonBackend:
 
     def create_visual_material_writer(self, batches: tuple[VisualMaterialBatch, ...]) -> VisualMaterialWriter:
         """Bind material writes to this resource's native shape-color buffer."""
-        return VisualMaterialWriter(self.model, batches)
+        return VisualMaterialWriter(self.model, batches, self._variant_material_paths)
 
     def close(self) -> None:
         """Drop native handles after consumers release their bindings."""

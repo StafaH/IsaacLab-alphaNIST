@@ -22,7 +22,10 @@ if TYPE_CHECKING:
 class randomize_visual_material(ManagerTermBase):
     """Sample numeric material channels on device and issue one batched runtime renderer write.
 
-    This term requires an initialized renderer and therefore does not support ``prestartup`` mode.
+    This term requires initialized materials and renderers; use ``startup`` for a fixed finish or
+    ``reset`` to resample. ``operation`` selects absolute values, offsets, or multipliers relative to
+    the initial material channels. Scalar samples preserve RGB ratios when scaling color.
+    An independent device generator leaves global RNG state unchanged.
     """
 
     def __init__(self, cfg: EventTermCfg, env: ManagerBasedEnv):
@@ -40,12 +43,27 @@ class randomize_visual_material(ManagerTermBase):
         if len(scopes) != 1:
             raise ValueError("Bucket and per-environment materials require separate event terms.")
         self._per_env = scopes.pop()
+        generator = torch.Generator(device=env.device).manual_seed(torch.initial_seed())
         self._samplers = {
-            channel: _compile_distribution(spec, env.device) for channel, spec in cfg.params["channels"].items()
+            channel: _compile_distribution(spec, env.device, generator)
+            for channel, spec in cfg.params["channels"].items()
         }
+        operation = cfg.params.get("operation", "abs")
+        self._operations = {
+            channel: operation[channel] if isinstance(operation, dict) else operation for channel in self._samplers
+        }
+        if any(value not in ("abs", "add", "scale") for value in self._operations.values()):
+            raise ValueError("Material operations must be abs, add, or scale.")
         for channel in self._samplers:
             if not all(channel in material.channels for material in self._materials):
                 raise ValueError(f"Channel {channel!r} must be declared by every selected material.")
+        self._nominal = {
+            channel: torch.stack([material.data[channel] for material in self._materials])
+            for channel in self._samplers
+            if self._operations[channel] != "abs"
+        }
+        if not self._per_env:
+            self._nominal = {channel: values[:, 0] for channel, values in self._nominal.items()}
 
     def __call__(
         self,
@@ -53,13 +71,19 @@ class randomize_visual_material(ManagerTermBase):
         env_ids: torch.Tensor | slice | None,
         materials: list[SceneEntityCfg] | SceneEntityCfg,
         channels: dict[str, tuple | dict],
+        operation: str | dict[str, str] = "abs",
     ) -> None:
-        del materials, channels
+        del materials, channels, operation
         if env_ids is None:
             env_ids = slice(None)
         count = len(range(env.scene.num_envs)[env_ids]) if isinstance(env_ids, slice) else len(env_ids)
         shape = (len(self._materials), count) if self._per_env else (len(self._materials),)
         sampled = {channel: sampler(shape) for channel, sampler in self._samplers.items()}
+        for channel, nominal in self._nominal.items():
+            reference = nominal[:, env_ids] if self._per_env else nominal
+            values = sampled[channel]
+            values = values.reshape(*values.shape, *((1,) * (reference.ndim - values.ndim)))
+            sampled[channel] = reference + values if self._operations[channel] == "add" else reference * values
         env.sim.render_context.write_visual_materials(self._materials, sampled, env_ids if self._per_env else None)
 
 
@@ -80,13 +104,13 @@ class randomize_visual_shape(FactoryBase, ManagerTermBase):
         )
 
 
-def _compile_distribution(spec: Any, device: str):
+def _compile_distribution(spec: Any, device: str, generator: torch.Generator | None = None):
     """Compile one public distribution spec into a device sampler."""
     if isinstance(spec, dict) and "choices" in spec:
         values = torch.as_tensor(spec["choices"], dtype=torch.float32, device=device)
 
         def sample_choices(shape):
-            return values[torch.randint(len(values), shape, device=device)]
+            return values[torch.randint(len(values), shape, device=device, generator=generator)]
 
         return sample_choices
     if isinstance(spec, dict):
@@ -100,6 +124,6 @@ def _compile_distribution(spec: Any, device: str):
     trailing = () if low.ndim == 0 else tuple(low.shape)
 
     def sample_uniform(shape):
-        return torch.rand((*shape, *trailing), device=device).mul_(span).add_(low)
+        return torch.rand((*shape, *trailing), device=device, generator=generator).mul_(span).add_(low)
 
     return sample_uniform
