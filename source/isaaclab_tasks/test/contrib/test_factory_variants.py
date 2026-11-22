@@ -1417,7 +1417,7 @@ def test_grasp_validation_closes_only_selected_grippers() -> None:
 
 
 @pytest.mark.kitless
-def test_reset_collision_mesh_preserves_mixed_polygon_faces() -> None:
+def test_reset_collision_mesh_preserves_polygons_and_board_support() -> None:
     from pxr import Usd, UsdGeom
 
     stage = Usd.Stage.CreateInMemory()
@@ -1429,3 +1429,14 @@ def test_reset_collision_mesh_preserves_mixed_polygon_faces() -> None:
     converted = factory_mesh_ops.prim_to_warp_mesh(mesh.GetPrim(), device="cpu")
     np.testing.assert_array_equal(converted.indices.numpy(), [0, 1, 2, 3, 4, 5, 3, 5, 6])
     np.testing.assert_array_equal(converted.points.numpy(), points)
+
+    # The board is authored with local +Z downward. Its support must reach into the table
+    # without raising the top surface.
+    board = FactoryVariantSceneCfg().nistboard
+    board_stage = Usd.Stage.Open(board.spawn.usd_path)
+    plate = board_stage.GetPrimAtPath("/nistboard/collisions/plate")
+    support = torch.from_numpy(factory_mesh_ops.prim_to_warp_mesh(plate, device="cpu").points.numpy())
+    world = math_utils.quat_apply(torch.tensor(board.init_state.rot).expand(len(support), -1), support)
+    world += torch.tensor(board.init_state.pos)
+    assert world[:, 2].max().item() == pytest.approx(0.0303, abs=1e-6)
+    assert world[:, 2].min().item() <= -0.01 + 1e-6
