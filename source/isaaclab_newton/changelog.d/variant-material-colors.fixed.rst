@@ -1,1 +1,1 @@
-* Kept runtime visual-material colors in Newton's variant source bank so body selection preserves sampled finishes.
+* Kept sampled material colors through body-variant selections using Newton's public source-attribute and color-update APIs.

@@ -75,20 +75,10 @@ def _scatter_material_colors(
         )
 
 
-@wp.kernel(enable_backward=False)
-def _refresh_variant_colors(
-    selected: wp.array(dtype=wp.int32), sources: wp.array(dtype=wp.vec3f), colors: wp.array(dtype=wp.vec3f)
-):
-    shape = wp.tid()
-    source = selected[shape]
-    if source >= 0:
-        colors[shape] = sources[source]
-
-
 class VisualMaterialWriter:
     """Write scene colors to active Newton shapes and the source bank used by later selections."""
 
-    def __init__(self, model: Model, batches: tuple[VisualMaterialBatch, ...], variant_material_paths: tuple[str, ...]):
+    def __init__(self, model: Model, batches: tuple[VisualMaterialBatch, ...]):
         self._model = model
         self._targets = []
         # Newton exposes shape_color; other channels remain available to the other render consumers.
@@ -102,8 +92,9 @@ class VisualMaterialWriter:
         self._all_env_ids = wp.zeros(1, dtype=wp.int32, device=model.device)
         rows_by_path = dict(zip(batch.material_paths, range(len(batch.material_paths)), strict=True))
         targets = [(model.isaaclab.visual_material_path, model.shape_color)]
-        if variant_material_paths:
-            targets.append((variant_material_paths, model._variant_shape_geometry["shape_color"]))
+        variant_material_paths = model.get_body_variant_shape_attribute("isaaclab:visual_material_path")
+        if variant_material_paths is not None:
+            targets.append((variant_material_paths, model.get_body_variant_shape_attribute("shape_color")))
         for paths, colors in targets:
             shapes_by_material = [[] for _ in batch.material_paths]
             for shape_row, material_path in enumerate(paths):
@@ -139,12 +130,7 @@ class VisualMaterialWriter:
                     device=self._model.device,
                 )
         if len(self._targets) == 2:
-            wp.launch(
-                _refresh_variant_colors,
-                dim=self._model.shape_count,
-                inputs=[self._model._shape_variant_shape, self._targets[1][0], self._model.shape_color],
-                device=self._model.device,
-            )
+            self._model.set_body_variant_shape_colors(self._targets[1][0])
 
     def close(self) -> None:
         """Release model and scene-buffer references."""

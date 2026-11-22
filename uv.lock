@@ -23,7 +23,7 @@ overrides = [
     { name = "mujoco-core", specifier = ">=4.0.0,<4.1", index = "https://py.mujoco.org/" },
     { name = "mujoco-usd-converter", specifier = "==0.7.0" },
     { name = "mujoco-warp", git = "https://github.com/google-deepmind/mujoco_warp.git?rev=18daa9abc88ec2b11c1676e93ab030e2defb9943" },
-    { name = "newton", extras = ["sim"], git = "https://github.com/ooctipus/Newton-alphaNIST.git?rev=eb75a463e50a8cedfe03f14269e2930acfdc5872" },
+    { name = "newton", extras = ["sim"], git = "https://github.com/ooctipus/Newton-alphaNIST.git?rev=0fbb52f5de99150a87da9a312d4c5f7b3834390c" },
     { name = "newton-usd-schemas", specifier = ">=0.5.0" },
     { name = "numpy", specifier = ">=2,<2.5" },
     { name = "packaging", specifier = ">=20,<27" },
@@ -2230,7 +2230,7 @@ requires-dist = [
     { name = "meshio", specifier = ">=5.3.5" },
     { name = "moviepy", marker = "extra == 'video'", specifier = ">=1.0.3,<2.0.0.dev0" },
     { name = "myst-parser", marker = "extra == 'dev'" },
-    { name = "newton", extras = ["sim"], git = "https://github.com/ooctipus/Newton-alphaNIST.git?rev=eb75a463e50a8cedfe03f14269e2930acfdc5872" },
+    { name = "newton", extras = ["sim"], git = "https://github.com/ooctipus/Newton-alphaNIST.git?rev=0fbb52f5de99150a87da9a312d4c5f7b3834390c" },
     { name = "newton-usd-schemas", specifier = ">=0.5.0" },
     { name = "numba", specifier = ">=0.63.1" },
     { name = "numpy", specifier = ">=2,<2.5" },
@@ -3673,7 +3673,7 @@ wheels = [
 [[package]]
 name = "newton"
 version = "1.9.0.dev0"
-source = { git = "https://github.com/ooctipus/Newton-alphaNIST.git?rev=eb75a463e50a8cedfe03f14269e2930acfdc5872#eb75a463e50a8cedfe03f14269e2930acfdc5872" }
+source = { git = "https://github.com/ooctipus/Newton-alphaNIST.git?rev=0fbb52f5de99150a87da9a312d4c5f7b3834390c#0fbb52f5de99150a87da9a312d4c5f7b3834390c" }
 dependencies = [
     { name = "warp-lang", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux') or (platform_machine == 'AMD64' and sys_platform == 'win32')" },
 ]
