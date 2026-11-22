@@ -227,7 +227,7 @@ def test_symmetric_insertion_uses_equivalent_keypoints_and_shared_success() -> N
         else:
             torch.testing.assert_close(observation, reference_observation, atol=1e-6, rtol=0)
 
-    # Keyed connectors have no axial yaw equivalence; a correct tip position alone is insufficient.
+    # Identity-only symmetry requires orientation agreement even when the reference points coincide.
     keyed_ids = [ASSEMBLY_VARIANT_NAMES.index(name) for name in ("usba", "waterproof", "dsub", "rj45")]
     for yaw, expected in ((0.0, True), (np.pi / 2, False), (np.pi, False)):
         local_quat = math_utils.quat_from_euler_xyz(torch.zeros(count), torch.zeros(count), torch.full((count,), yaw))
