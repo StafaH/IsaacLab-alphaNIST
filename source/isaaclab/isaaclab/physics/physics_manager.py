@@ -17,11 +17,15 @@ from enum import Enum
 from types import FunctionType
 from typing import TYPE_CHECKING, Any, ClassVar
 
+import torch
+
 from ..sim.utils.stage import get_current_stage
 
 if TYPE_CHECKING:
+    from ..assets import BaseArticulation
     from ..cloner import ReplicateContext
     from ..managers import ActionManager
+    from ..renderers.base_renderer import VisualMaterialBatch
     from ..scene import InteractiveScene
     from ..scene_data import SceneDataBackend
     from ..sim.simulation_context import SimulationContext
@@ -655,6 +659,42 @@ class PhysicsManager(metaclass=_PhysicsManagerMeta):
     def get_physics_sim_view(self) -> Any:
         """Get the physics simulation view. Override in subclasses."""
         return None
+
+    def create_visual_material_writer(self, batches: tuple[VisualMaterialBatch, ...]) -> Any:
+        """Compile material writes into the physics backend's native visual storage.
+
+        The returned writer accepts a full sync or channel offsets and environment IDs, and
+        provides an idempotent ``close()``. Renderer-owned material writers are independent of
+        this optional physics-backend capability.
+
+        Args:
+            batches: Shared material-channel buffers and their backend addresses.
+
+        Raises:
+            NotImplementedError: If this physics backend has no native visual-material writer.
+        """
+        raise NotImplementedError(
+            f"Physics backend {type(self).__name__!r} does not support native visual-material writes."
+        )
+
+    def create_visual_shape_color_writer(
+        self, asset: BaseArticulation, body_names: tuple[str, ...]
+    ) -> Callable[[torch.Tensor, torch.Tensor], None]:
+        """Compile per-body color writes into the physics backend's native shape storage.
+
+        The returned callable accepts colors shaped ``[selected_envs, bodies, 3]`` and selected
+        environment IDs. Unsupported backends inherit this default, matching mesh selection.
+
+        Args:
+            asset: Articulation whose shapes receive the color writes.
+            body_names: Ordered articulation bodies to color.
+
+        Raises:
+            NotImplementedError: If this physics backend has no native shape-color writer.
+        """
+        raise NotImplementedError(
+            f"Physics backend {type(self).__name__!r} does not support native shape-color writes."
+        )
 
     def play(self) -> None:
         """Start or resume physics simulation. Default is no-op."""
