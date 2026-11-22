@@ -23,6 +23,7 @@ from isaaclab.utils.configclass import configclass
 from isaaclab_tasks.utils import PresetCfg, preset
 
 from ..assembly_keypoints import NIST_BOARD_CFG
+from ..assembly_variants import ASSEMBLY_VARIANT_NAMES
 from ..factory_assets_cfg import DOMELIGHT_CFG, GROUND_CFG, NIST_BOARD_TOP_HEIGHT
 from ..factory_variant_env_cfg import (
     FactoryVariantEnvCfg,
@@ -61,11 +62,39 @@ from .camera_cfg import (
 )
 from .franka_factory_cfg import FrankaActionsCfg
 from .lab_bench_cfg import LAB_GROUND_CFG, LAB_LIGHTING_CFG, LAB_MOUNT_BOARD_CFG, LAB_TABLE_CFG, LAB_TASKBOARD_CENTER
+from .lab_material_cfg import BOARD_SURFACE, FIXED_ASSET_MATERIALS, STEEL_SURFACE
+
+_VARIANT_SCENE = FactoryVariantSceneCfg()
 
 
 @configclass
 class FrankaFactoryTrainingSceneCfg(FactoryVariantSceneCfg):
     eye = None
+    table = _VARIANT_SCENE.table.replace(
+        spawn=_VARIANT_SCENE.table.spawn.replace(
+            visual_material=PreviewSurfaceCfg(diffuse_color=(0.36, 0.32, 0.27), roughness=0.8)
+        )
+    )
+    nistboard = _VARIANT_SCENE.nistboard.replace(
+        spawn=_VARIANT_SCENE.nistboard.spawn.replace(visual_material=BOARD_SURFACE)
+    )
+    fixed_asset = _VARIANT_SCENE.fixed_asset.replace(
+        spawn=_VARIANT_SCENE.fixed_asset.spawn.replace(
+            assets_cfg=[
+                source.replace(visual_material=FIXED_ASSET_MATERIALS[name])
+                for name, source in zip(
+                    ASSEMBLY_VARIANT_NAMES, _VARIANT_SCENE.fixed_asset.spawn.assets_cfg, strict=True
+                )
+            ]
+        )
+    )
+    held_asset = _VARIANT_SCENE.held_asset.replace(
+        spawn=_VARIANT_SCENE.held_asset.spawn.replace(
+            assets_cfg=[
+                source.replace(visual_material=STEEL_SURFACE) for source in _VARIANT_SCENE.held_asset.spawn.assets_cfg
+            ]
+        )
+    )
     left_finger_target_contact = ContactSensorCfg(
         prim_path="{ENV_REGEX_NS}/Robot/.*panda_leftfinger",
         filter_prim_paths_expr=["{ENV_REGEX_NS}/HeldAsset/.*"],
@@ -105,17 +134,6 @@ class FrankaFactoryStateTeacherEnvCfg(FactoryVariantEnvCfg):
         board = self.scene.nistboard
         center_offset = Rotation.from_quat(board.init_state.rot).apply(NIST_BOARD_CFG.nist_board_center.pos)
         board.init_state.pos = tuple(np.asarray((0.65, 0.0, NIST_BOARD_TOP_HEIGHT)) - center_offset)
-        # Keep task appearance in configuration; shared USD spawning owns material binding.
-        appearances = (
-            ("table", (0.36, 0.32, 0.27)),
-            ("fixed_asset", (0.03, 0.42, 0.8)),
-            ("held_asset", (1.0, 0.20, 0.025)),
-        )
-        for name, color in appearances:
-            spawn = getattr(self.scene, name).spawn
-            spawners = spawn.assets_cfg if name in ("fixed_asset", "held_asset") else (spawn,)
-            for source in spawners:
-                source.visual_material = PreviewSurfaceCfg(diffuse_color=color, roughness=0.8)
         reset = self.events.reset_strategies.params
         reset["state_table_size"] = 2000
         terms = reset["reset_term"].params["terms"]

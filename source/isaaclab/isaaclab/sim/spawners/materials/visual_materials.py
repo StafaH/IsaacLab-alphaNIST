@@ -6,6 +6,10 @@
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
+from zlib import crc32
+
+import numpy as np
+import torch
 
 from pxr import Sdf, Usd, UsdShade
 
@@ -123,7 +127,28 @@ def _author_material_inputs(prim: Usd.Prim, cfg: visual_materials_cfg.VisualMate
 
     The caller supplies a shader matching the config; its source and connections remain unchanged.
     """
-    ignored = ("func", "visible", "semantic_tags", "copy_from_source", "spawn_path", "mdl_path")
+    ignored = (
+        "func",
+        "visible",
+        "semantic_tags",
+        "copy_from_source",
+        "spawn_path",
+        "mdl_path",
+        "brightness_variation",
+        "roughness_variation",
+    )
+    if isinstance(cfg, PreviewSurfaceCfg):
+        if not 0.0 <= cfg.brightness_variation <= 1.0 or not 0.0 <= cfg.roughness_variation <= 1.0:
+            raise ValueError("Preview-surface brightness and roughness variation must lie in [0, 1].")
+        if cfg.brightness_variation or cfg.roughness_variation:
+            seed = (torch.initial_seed(), crc32(str(prim.GetParent().GetPath()).encode()))
+            rng = np.random.default_rng(seed)
+            brightness = rng.uniform(1.0 - cfg.brightness_variation, 1.0 + cfg.brightness_variation)
+            roughness = rng.uniform(-cfg.roughness_variation, cfg.roughness_variation)
+            cfg = cfg.replace(
+                diffuse_color=tuple(float(np.clip(channel * brightness, 0.0, 1.0)) for channel in cfg.diffuse_color),
+                roughness=float(np.clip(cfg.roughness + roughness, 0.0, 1.0)),
+            )
     camel_case = isinstance(cfg, PreviewSurfaceCfg)
     for name, value in to_dict(cfg).items():
         if name not in ignored and value is not None:

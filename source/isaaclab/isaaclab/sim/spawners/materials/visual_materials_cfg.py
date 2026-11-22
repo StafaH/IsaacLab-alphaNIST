@@ -33,6 +33,18 @@ class PreviewSurfaceCfg(VisualMaterialCfg):
     """The RGB emission component of the surface. Defaults to black."""
     roughness: float = 0.5
     """The roughness for specular lobe. Ranges from 0 (smooth) to 1 (rough). Defaults to 0.5."""
+    brightness_variation: float = 0.0
+    """Relative uniform brightness half-range applied once when authored. Must lie in [0, 1].
+
+    One multiplier preserves the RGB ratios. The stream uses the Torch initial seed and material
+    path without advancing global RNGs. Clones share their source material's sampled finish.
+    """
+    roughness_variation: float = 0.0
+    """Absolute uniform roughness half-range applied once when authored. Must lie in [0, 1].
+
+    Sampled diffuse color and roughness are clamped to [0, 1]. Zero variation leaves inputs unchanged.
+    """
+
     metallic: float = 0.0
     """The metallic component. Ranges from 0 (dielectric) to 1 (metal). Defaults to 0."""
     opacity: float = 1.0

@@ -163,6 +163,19 @@ uv run --extra alphanist --extra ovrtx --with OpenEXR isaaclab train \
   env.observations.vision.tokens.params.reference="$ALPHANIST_DINO"
 ```
 
+### Board and assembly finishes
+
+The taskboard has a satin off-white finish. Assembly pieces use steel finishes,
+and the plug receptacles use off-white plastic. These materials apply with all
+lighting presets. OVRTX path-traced RGB shows the reflections. Warp uses the
+materials' base colors under its directional light.
+
+Each existing asset prototype samples up to 6% relative brightness variation
+and 0.025 absolute roughness variation at spawn, using the environment seed.
+Environments that share a prototype share its finish. The board uses one
+prototype, so its finish varies across seeds. Resets and rendering reuse the
+spawned materials.
+
 ### Minimal lab appearance
 
 Task renderer extensions live in `contrib/nist/renderers`; MDP modules own
