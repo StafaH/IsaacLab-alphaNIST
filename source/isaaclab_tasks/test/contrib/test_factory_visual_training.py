@@ -1410,11 +1410,11 @@ def test_episode_routes_likelihoods_and_frozen_targets_survive_storage_shuffling
     assert not algorithm.storage.observations[STATE_LATENT_TARGET].requires_grad
 
 
-@pytest.mark.parametrize("terminal_observation", [True, False])
+@pytest.mark.parametrize("terminal_observation,timeout", [(True, True), (True, False), (False, True)])
 @pytest.mark.kitless
-def test_timeout_bootstrap_uses_old_branch_and_terminal_state_when_available(terminal_observation):
+def test_timeout_bootstrap_uses_old_branch_and_terminal_state_when_available(terminal_observation, timeout):
     algorithm, obs = _algorithm_shared_decoder(
-        num_envs=2, state_rollout_prob=1.0, schedule_start=0, schedule_end=1, gamma=0.9, lam=1.0
+        num_envs=3, state_rollout_prob=1.0, schedule_start=0, schedule_end=1, gamma=0.9, lam=1.0
     )
     # Build an analytic critic V_visual = 2 + x; V_state = 5 + 2*x.
     critic = algorithm.critic
@@ -1432,18 +1432,23 @@ def test_timeout_bootstrap_uses_old_branch_and_terminal_state_when_available(ter
         algorithm.schedule_updates = 1
         reset_obs = obs.clone()
         reset_obs["policy"][0, 0] = 100
-        extras = {"time_outs": torch.tensor([True, False])}
+        extras = {"time_outs": torch.tensor([timeout, False, False])}
         if terminal_observation:
             terminal = obs.clone()
-            terminal["policy"][0, 0] = 3
+            terminal["policy"][:, 0] = float("nan")
+            if timeout:
+                terminal["policy"][0, 0] = 3
             extras["final_obs"] = terminal.to_dict()
-        algorithm.process_env_step(reset_obs, torch.ones(2), torch.tensor([True, False]), extras)
+        rewards = torch.ones(3)
+        algorithm.process_env_step(reset_obs, rewards, torch.tensor([True, False, True]), extras)
+        torch.testing.assert_close(rewards, torch.ones(3))
         algorithm.act(reset_obs)
-        algorithm.process_env_step(obs, torch.full((2,), 2.0), torch.ones(2).bool(), {})
+        algorithm.process_env_step(obs, torch.full((3,), 2.0), torch.ones(3).bool(), {})
         algorithm.compute_returns(obs)
-    bootstrap = 11.0 if terminal_observation else 7.0
+    bootstrap = (11.0 if terminal_observation else 7.0) if timeout else 0.0
     torch.testing.assert_close(algorithm.storage.returns[:, 0, 0], torch.tensor([1 + 0.9 * bootstrap, 2.0]))
     torch.testing.assert_close(algorithm.storage.returns[:, 1, 0], torch.tensor([2.8, 2.0]))
+    torch.testing.assert_close(algorithm.storage.returns[:, 2, 0], torch.tensor([1.0, 2.0]))
     torch.testing.assert_close(algorithm.storage.values[:, 0, 0], torch.tensor([7.0, 102.0]))
 
 

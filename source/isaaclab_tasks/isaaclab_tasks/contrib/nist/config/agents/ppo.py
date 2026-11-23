@@ -274,10 +274,13 @@ class SharedDecoderPPO(PPO):
             self._episode_counts[branch, 1] += (selected * successes).sum()
             self._episode_counts[branch, 2] += (self._state_episode_mask == bool(branch)).sum()
         # Prefer terminal observations when available; otherwise retain the base PPO timeout convention.
-        if "final_obs" in extras and "time_outs" in extras and finished.any():
-            terminal_obs = TensorDict(extras["final_obs"], batch_size=obs.batch_size, device=self.device)
-            terminal_values = self.critic(self._with_branch(terminal_obs)).detach().squeeze(-1)
-            rewards = rewards + self.gamma * terminal_values * extras["time_outs"].view(-1).to(self.device)
+        if "final_obs" in extras and "time_outs" in extras:
+            timeouts = extras["time_outs"].view(-1).to(self.device).bool() & finished
+            if timeouts.any():
+                terminal_obs = TensorDict(extras["final_obs"], batch_size=obs.batch_size, device=self.device)
+                terminal_values = self.critic(self._with_branch(terminal_obs)[timeouts]).detach().squeeze(-1)
+                rewards = rewards.clone()
+                rewards[timeouts] += self.gamma * terminal_values
             extras = {key: value for key, value in extras.items() if key != "time_outs"}
         super().process_env_step(obs, rewards, dones, extras)
         sampled = torch.rand(finished.shape, device=self.device) < self.state_rollout_prob
