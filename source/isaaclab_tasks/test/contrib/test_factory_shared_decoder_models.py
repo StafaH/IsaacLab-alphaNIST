@@ -13,6 +13,7 @@ import torch
 from rsl_rl.utils import resolve_callable
 from tensordict import TensorDict
 
+from isaaclab_tasks.contrib.nist.config.agents.models import SimBaModel
 from isaaclab_tasks.contrib.nist.config.agents.shared_decoder_cfg import SharedDecoderActorCfg, SharedDecoderCriticCfg
 from isaaclab_tasks.contrib.nist.config.agents.shared_decoder_models import POLICY_BRANCH
 
@@ -51,6 +52,8 @@ def models():
 
 def test_actor_and_critic_route_each_sample_to_its_generating_branch(models):
     obs, actor, critic = models
+    assert isinstance(actor, SimBaModel)
+    assert not hasattr(actor, "visual_encoder")
     branch = obs[POLICY_BRANCH]
     visual = obs.clone()
     visual[POLICY_BRANCH] = torch.zeros_like(branch)
@@ -73,11 +76,10 @@ def test_each_branch_updates_common_decoder_and_only_its_selected_encoder(models
         return sum(p.grad.abs().sum().item() for p in module.parameters() if p.grad is not None)
 
     assert gradient_size(actor.mlp) > 0
-    selected, unselected = (
-        (actor.state_encoder, actor.visual_encoder) if state_branch else (actor.visual_encoder, actor.state_encoder)
-    )
-    assert gradient_size(selected) > 0
-    assert gradient_size(unselected) == 0
+    visual_gradient = gradient_size(actor.encoders) + gradient_size(actor.visual_projection)
+    state_gradient = gradient_size(actor.state_encoder)
+    assert (state_gradient > 0) == state_branch
+    assert (visual_gradient > 0) != state_branch
 
 
 def test_visual_inference_and_script_need_no_privileged_observations(models):

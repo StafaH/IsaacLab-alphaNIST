@@ -10,9 +10,8 @@ from __future__ import annotations
 import copy
 
 import torch
-from rsl_rl.models import MLPModel
 from rsl_rl.modules import HiddenState
-from rsl_rl.utils import resolve_callable, unpad_trajectories
+from rsl_rl.utils import unpad_trajectories
 from tensordict import TensorDict
 from torch import nn
 
@@ -22,7 +21,7 @@ POLICY_BRANCH = "shared_decoder_branch"
 """Training-only observation of shape ``[N, 1]``: zero selects vision, one selects state."""
 
 
-class SharedDecoderActor(MLPModel):
+class SharedDecoderActor(SimBaModel):
     """Encode each modality into a common latent consumed by one action decoder.
 
     Both branches also receive the visual model's normalized passthrough inputs
@@ -62,57 +61,57 @@ class SharedDecoderActor(MLPModel):
             expansion_factor: Decoder residual expansion factor.
             activation: Decoder activation name.
         """
-        nn.Module.__init__(self)
         if latent_dim < 1:
             raise ValueError("latent_dim must be positive.")
         self.latent_dim = latent_dim
-        visual_cfg, state_cfg = copy.deepcopy(visual_model_cfg), copy.deepcopy(state_model_cfg)
-        for cfg in (visual_cfg, state_cfg):
-            cfg.pop("class_name", None)
-            cfg["distribution_cfg"] = None
-        self.visual_encoder = SimBaModel(obs, obs_groups, obs_set, latent_dim, **visual_cfg)
-        self.state_encoder = SimBaModel(obs, obs_groups, "state_actor", latent_dim, **state_cfg)
-        self.latent_normalizer = nn.LayerNorm(latent_dim, elementwise_affine=False)
-        self.obs_groups = self.visual_encoder.obs_groups
+        visual_cfg, state_cfg = dict(visual_model_cfg), dict(state_model_cfg)
+        visual_cfg.pop("class_name")
+        state_cfg.pop("class_name")
+        state_cfg["distribution_cfg"] = None
+        decoder_cfg = visual_cfg | dict(
+            hidden_dim=hidden_dim,
+            num_blocks=num_blocks,
+            expansion_factor=expansion_factor,
+            activation=activation,
+            norm=True,
+            distribution_cfg=distribution_cfg,
+        )
+        super().__init__(obs, obs_groups, obs_set, output_dim, **decoder_cfg)
         if not self.obs_groups:
             raise ValueError("SharedDecoderActor requires deployment-available proprioception.")
-        self.obs_dim = self.visual_encoder.obs_dim
-        cfg = dict(distribution_cfg)
-        distribution_class = resolve_callable(cfg.pop("class_name"))
-        self.distribution = distribution_class(output_dim, **cfg)
-        self.mlp = SimBaNetwork(
-            self.obs_dim + latent_dim,
-            self.distribution.input_dim,
-            hidden_dim,
-            num_blocks,
-            expansion_factor,
-            activation,
-        )
-        self.distribution.init_mlp_weights(self.mlp)
+        projection_cfg = {
+            key: visual_cfg[key] for key in ("hidden_dim", "num_blocks", "expansion_factor", "activation", "norm")
+        }
+        self.visual_projection = SimBaNetwork(super()._get_latent_dim(), latent_dim, **projection_cfg)
+        self.state_encoder = SimBaModel(obs, obs_groups, "state_actor", latent_dim, **state_cfg)
+        self.latent_normalizer = nn.LayerNorm(latent_dim, elementwise_affine=False)
         self.visual_latent: torch.Tensor | None = None
         self.state_latent: torch.Tensor | None = None
+
+    def _get_latent_dim(self) -> int:
+        return self.obs_dim + self.latent_dim
 
     def get_latent(
         self, obs: TensorDict, masks: torch.Tensor | None = None, hidden_state: HiddenState = None
     ) -> torch.Tensor:
         """Select a modality embedding and append deployment proprioception."""
-        self.visual_latent = self.latent_normalizer(self.visual_encoder(obs))
+        visual_features = super().get_latent(obs)
+        self.visual_latent = self.latent_normalizer(self.visual_projection(visual_features))
         latent = self.visual_latent
         self.state_latent = None
         if POLICY_BRANCH in obs.keys():
             self.state_latent = self.latent_normalizer(self.state_encoder(obs))
             latent = torch.where(obs[POLICY_BRANCH].bool(), self.state_latent, latent)
-        proprio = self.visual_encoder.obs_normalizer(torch.cat([obs[group] for group in self.obs_groups], dim=-1))
-        return torch.cat((proprio, latent), dim=-1)
+        return torch.cat((visual_features[..., : self.obs_dim], latent), dim=-1)
 
     def update_normalization(self, obs: TensorDict) -> None:
         """Update both encoders' input statistics during training."""
-        self.visual_encoder.update_normalization(obs)
+        super().update_normalization(obs)
         self.state_encoder.update_normalization(obs)
 
     def accumulate_normalization(self, obs: TensorDict) -> None:
         """Accumulate input statistics without changing the active rollout frame."""
-        self.visual_encoder.accumulate_normalization(obs)
+        super().accumulate_normalization(obs)
         self.state_encoder.accumulate_normalization(obs)
 
     def as_jit(self) -> nn.Module:
@@ -154,16 +153,15 @@ class _SharedDecoderVisualExport(nn.Module):
 
     def __init__(self, model: SharedDecoderActor) -> None:
         super().__init__()
-        visual = model.visual_encoder
-        if len(visual.encoded_obs_groups) != 2:
+        if len(model.encoded_obs_groups) != 2:
             raise ValueError("Shared-decoder export requires exactly two wrist-image groups.")
-        first, second = visual.encoded_obs_groups
-        self.obs_normalizer = copy.deepcopy(visual.obs_normalizer)
-        self.first_normalizer = copy.deepcopy(visual.encoder_normalizers[first])
-        self.second_normalizer = copy.deepcopy(visual.encoder_normalizers[second])
-        self.first_encoder = copy.deepcopy(visual.encoders[first])
-        self.second_encoder = copy.deepcopy(visual.encoders[second])
-        self.visual_head = copy.deepcopy(visual.mlp)
+        first, second = model.encoded_obs_groups
+        self.obs_normalizer = copy.deepcopy(model.obs_normalizer)
+        self.first_normalizer = copy.deepcopy(model.encoder_normalizers[first])
+        self.second_normalizer = copy.deepcopy(model.encoder_normalizers[second])
+        self.first_encoder = copy.deepcopy(model.encoders[first])
+        self.second_encoder = copy.deepcopy(model.encoders[second])
+        self.visual_head = copy.deepcopy(model.visual_projection)
         self.latent_normalizer = copy.deepcopy(model.latent_normalizer)
         self.decoder = copy.deepcopy(model.mlp)
         self.deterministic_output = model.distribution.as_deterministic_output_module()
@@ -189,8 +187,8 @@ class _SharedDecoderVisualOnnx(_SharedDecoderVisualExport):
         super().__init__(model)
         self.verbose = verbose
         self.state_dim = model.obs_dim
-        self.image_groups = list(model.visual_encoder.encoded_obs_groups)
-        self.image_shapes = [model.visual_encoder.encoder_input_shapes[group] for group in self.image_groups]
+        self.image_groups = list(model.encoded_obs_groups)
+        self.image_shapes = [model.encoder_input_shapes[group] for group in self.image_groups]
 
     def get_dummy_inputs(self) -> tuple[torch.Tensor, ...]:
         """Return representative deployment inputs for ONNX tracing."""
