@@ -5,6 +5,7 @@
 
 """Visual actor temporal behavior, teacher isolation and multi-task fixation."""
 
+import importlib.util
 from types import SimpleNamespace
 
 import numpy as np
@@ -1163,12 +1164,9 @@ def test_registered_depth_actor_uses_both_views_without_privileged_inputs():
     env, runner = resolve_task_config(
         "IsaacContrib-Factory-Variant-Depth-Franka", "rsl_rl_cfg_entry_point", overrides=[]
     )
-    from isaaclab_tasks.contrib.nist import factory_depth_env_cfg
-
     assert type(env).__name__ == "FrankaFactoryDepthEnvCfg"
-    assert not hasattr(factory_depth_env_cfg, "FactoryDepthSceneCfg")
-    assert not hasattr(factory_depth_env_cfg, "_wrist_camera")
-    assert not hasattr(factory_depth_env_cfg, "_HAND_PATH")
+    assert importlib.util.find_spec("isaaclab_tasks.contrib.nist.factory_depth_env_cfg") is None
+    assert not any(cls.__name__ == "FactoryDepthEnvCfg" for cls in type(env).__mro__)
     observations = TensorDict(
         {
             "proprio": torch.randn(2, 85),

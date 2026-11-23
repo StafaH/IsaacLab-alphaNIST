@@ -26,7 +26,6 @@ from isaaclab_tasks.utils import PresetCfg, preset
 from ..assembly_keypoints import NIST_BOARD_CFG
 from ..assembly_variants import ASSEMBLY_VARIANT_NAMES
 from ..factory_assets_cfg import DOMELIGHT_CFG, GROUND_CFG, NIST_BOARD_TOP_HEIGHT
-from ..factory_depth_env_cfg import FactoryDepthEnvCfg
 from ..factory_variant_env_cfg import (
     FactoryVariantEnvCfg,
     FactoryVariantEventCfg,
@@ -35,6 +34,7 @@ from ..factory_variant_env_cfg import (
 )
 from ..factory_variant_scene_cfg import FactoryVariantSceneCfg
 from ..mdp.actions_cfg import NistGazeActionCfg
+from ..mdp.depth import factory_depth_image
 from ..mdp.gaze import (
     LearnedGazeDinoTokens,
     commanded_gaze_angles,
@@ -81,8 +81,39 @@ class FrankaFactoryDepthSceneCfg(FactoryVariantSceneCfg):
 
 
 @configclass
-class FrankaFactoryDepthEnvCfg(FactoryDepthEnvCfg):
+class FactoryDepthObservationsCfg(FactoryVariantObservationsCfg):
+    """Retain privileged policy/geometry groups and add deployment-available inputs."""
+
+    @configclass
+    class ProprioCfg(ObsGroup):
+        joint_pos = FactoryVariantObservationsCfg.PolicyCfg().joint_pos
+        prev_action = FactoryVariantObservationsCfg.PolicyCfg().prev_action
+        enable_corruption = False
+        concatenate_terms = True
+
+    @configclass
+    class WristDepth1Cfg(ObsGroup):
+        image = ObsTerm(func=factory_depth_image, params={"sensor_cfg": SceneEntityCfg("wrist_camera_1")})
+        enable_corruption = False
+        concatenate_terms = True
+
+    @configclass
+    class WristDepth2Cfg(ObsGroup):
+        image = ObsTerm(func=factory_depth_image, params={"sensor_cfg": SceneEntityCfg("wrist_camera_2")})
+        enable_corruption = False
+        concatenate_terms = True
+
+    proprio: ProprioCfg = ProprioCfg()
+    wrist_depth_1: WristDepth1Cfg = WristDepth1Cfg()
+    wrist_depth_2: WristDepth2Cfg = WristDepth2Cfg()
+
+
+@configclass
+class FrankaFactoryDepthEnvCfg(FactoryVariantEnvCfg):
+    """Add wrist depth without changing the full-range variant task's resets or control."""
+
     scene: FrankaFactoryDepthSceneCfg = FrankaFactoryDepthSceneCfg()
+    observations: FactoryDepthObservationsCfg = FactoryDepthObservationsCfg()
 
 
 @configclass
