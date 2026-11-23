@@ -10,18 +10,22 @@ import numpy as np
 from isaaceye.learning.dino import DEFAULT_CHECKPOINT, DEFAULT_MD5
 from scipy.spatial.transform import Rotation
 
+from isaaclab.assets import AssetBaseCfg, VisualMaterialCfg
+from isaaclab.envs.mdp import randomize_visual_material
 from isaaclab.managers import EventTermCfg as EventTerm
 from isaaclab.managers import ObservationGroupCfg as ObsGroup
 from isaaclab.managers import ObservationTermCfg as ObsTerm
 from isaaclab.managers import SceneEntityCfg
 from isaaclab.managers import TerminationTermCfg as DoneTerm
 from isaaclab.sensors import ContactSensorCfg
-from isaaclab.sim import PreviewSurfaceCfg
+from isaaclab.sim import DistantLightCfg, DomeLightCfg, PreviewSurfaceCfg, UsdFileCfg
 from isaaclab.utils.configclass import configclass
 
-from isaaclab_tasks.utils import PresetCfg
+from isaaclab_tasks.utils import PresetCfg, preset
 
 from ..assembly_keypoints import NIST_BOARD_CFG
+from ..assembly_variants import ASSEMBLY_VARIANT_NAMES
+from ..factory_assets_cfg import DOMELIGHT_CFG, GROUND_CFG, NIST_BOARD_TOP_HEIGHT
 from ..factory_variant_env_cfg import (
     FactoryVariantEnvCfg,
     FactoryVariantEventCfg,
@@ -39,22 +43,217 @@ from ..mdp.gaze import (
     motor_last_action,
 )
 from ..mdp.grasp import GraspFixationContext, update_grasp_fixation
-from ..mdp.terminations import SymmetricVariantProgress
+from ..mdp.realistic_lighting import RandomizeRealisticLabLights
 from ..mdp.vision import GraspGatedDinoTokens, UniformDinoTokens, grasp_gated_gaze_angles
+from ..renderers.lab_panorama import (
+    LAB_ASSETS,
+    LAB_PANORAMA,
+)
 from .camera_cfg import (
+    COLOR_CAMERA_DATA_TYPES,
+    COLOR_CAMERA_RENDER_SETTINGS,
     D415_DEPTH_CAMERA_CFG,
+    D415_FOVEATED_CAMERA_CFG,
     D415_SCENE_CAMERA_CFG,
     FOVEATED_CAMERA_CFG,
     UNIFORM_SCENE_CAMERA_CFG,
     WRIST_CAMERA_CFG,
+    FactoryColorRendererCfg,
+    FactoryRendererCfg,
 )
 from .franka_factory_cfg import FrankaActionsCfg
-from .lab_bench_cfg import LAB_GROUND_CFG, LAB_MOUNT_BOARD_CFG, LAB_TABLE_CFG, LAB_TASKBOARD_CENTER
+from .lab_bench_cfg import LAB_GROUND_CFG, LAB_LIGHTING_CFG, LAB_MOUNT_BOARD_CFG, LAB_TABLE_CFG, LAB_TASKBOARD_CENTER
+from .lab_material_cfg import BOARD_SURFACE, FIXED_ASSET_MATERIALS, STEEL_SURFACE
+
+_VARIANT_SCENE = FactoryVariantSceneCfg()
 
 
 @configclass
 class FrankaFactoryTrainingSceneCfg(FactoryVariantSceneCfg):
     eye = None
+    board_material = VisualMaterialCfg(
+        prim_path="/World/AlphaNistBoard", spawn=BOARD_SURFACE, channels=("color", "roughness")
+    )
+    fixed_nut_thread_m4_material = VisualMaterialCfg(
+        prim_path="/World/AlphaNistFixed_nut_thread_m4",
+        spawn=FIXED_ASSET_MATERIALS["nut_thread_m4"],
+        channels=("color", "roughness"),
+    )
+    held_nut_thread_m4_material = VisualMaterialCfg(
+        prim_path="/World/AlphaNistHeld_nut_thread_m4", spawn=STEEL_SURFACE, channels=("color", "roughness")
+    )
+    fixed_nut_thread_m8_material = VisualMaterialCfg(
+        prim_path="/World/AlphaNistFixed_nut_thread_m8",
+        spawn=FIXED_ASSET_MATERIALS["nut_thread_m8"],
+        channels=("color", "roughness"),
+    )
+    held_nut_thread_m8_material = VisualMaterialCfg(
+        prim_path="/World/AlphaNistHeld_nut_thread_m8", spawn=STEEL_SURFACE, channels=("color", "roughness")
+    )
+    fixed_nut_thread_m12_material = VisualMaterialCfg(
+        prim_path="/World/AlphaNistFixed_nut_thread_m12",
+        spawn=FIXED_ASSET_MATERIALS["nut_thread_m12"],
+        channels=("color", "roughness"),
+    )
+    held_nut_thread_m12_material = VisualMaterialCfg(
+        prim_path="/World/AlphaNistHeld_nut_thread_m12", spawn=STEEL_SURFACE, channels=("color", "roughness")
+    )
+    fixed_nut_thread_m16_material = VisualMaterialCfg(
+        prim_path="/World/AlphaNistFixed_nut_thread_m16",
+        spawn=FIXED_ASSET_MATERIALS["nut_thread_m16"],
+        channels=("color", "roughness"),
+    )
+    held_nut_thread_m16_material = VisualMaterialCfg(
+        prim_path="/World/AlphaNistHeld_nut_thread_m16", spawn=STEEL_SURFACE, channels=("color", "roughness")
+    )
+    fixed_gear_mesh_small_material = VisualMaterialCfg(
+        prim_path="/World/AlphaNistFixed_gear_mesh_small",
+        spawn=FIXED_ASSET_MATERIALS["gear_mesh_small"],
+        channels=("color", "roughness"),
+    )
+    held_gear_mesh_small_material = VisualMaterialCfg(
+        prim_path="/World/AlphaNistHeld_gear_mesh_small", spawn=STEEL_SURFACE, channels=("color", "roughness")
+    )
+    fixed_gear_mesh_medium_material = VisualMaterialCfg(
+        prim_path="/World/AlphaNistFixed_gear_mesh_medium",
+        spawn=FIXED_ASSET_MATERIALS["gear_mesh_medium"],
+        channels=("color", "roughness"),
+    )
+    held_gear_mesh_medium_material = VisualMaterialCfg(
+        prim_path="/World/AlphaNistHeld_gear_mesh_medium", spawn=STEEL_SURFACE, channels=("color", "roughness")
+    )
+    fixed_gear_mesh_large_material = VisualMaterialCfg(
+        prim_path="/World/AlphaNistFixed_gear_mesh_large",
+        spawn=FIXED_ASSET_MATERIALS["gear_mesh_large"],
+        channels=("color", "roughness"),
+    )
+    held_gear_mesh_large_material = VisualMaterialCfg(
+        prim_path="/World/AlphaNistHeld_gear_mesh_large", spawn=STEEL_SURFACE, channels=("color", "roughness")
+    )
+    fixed_rod_insert_4mm_material = VisualMaterialCfg(
+        prim_path="/World/AlphaNistFixed_rod_insert_4mm",
+        spawn=FIXED_ASSET_MATERIALS["rod_insert_4mm"],
+        channels=("color", "roughness"),
+    )
+    held_rod_insert_4mm_material = VisualMaterialCfg(
+        prim_path="/World/AlphaNistHeld_rod_insert_4mm", spawn=STEEL_SURFACE, channels=("color", "roughness")
+    )
+    fixed_rod_insert_8mm_material = VisualMaterialCfg(
+        prim_path="/World/AlphaNistFixed_rod_insert_8mm",
+        spawn=FIXED_ASSET_MATERIALS["rod_insert_8mm"],
+        channels=("color", "roughness"),
+    )
+    held_rod_insert_8mm_material = VisualMaterialCfg(
+        prim_path="/World/AlphaNistHeld_rod_insert_8mm", spawn=STEEL_SURFACE, channels=("color", "roughness")
+    )
+    fixed_rod_insert_12mm_material = VisualMaterialCfg(
+        prim_path="/World/AlphaNistFixed_rod_insert_12mm",
+        spawn=FIXED_ASSET_MATERIALS["rod_insert_12mm"],
+        channels=("color", "roughness"),
+    )
+    held_rod_insert_12mm_material = VisualMaterialCfg(
+        prim_path="/World/AlphaNistHeld_rod_insert_12mm", spawn=STEEL_SURFACE, channels=("color", "roughness")
+    )
+    fixed_rod_insert_16mm_material = VisualMaterialCfg(
+        prim_path="/World/AlphaNistFixed_rod_insert_16mm",
+        spawn=FIXED_ASSET_MATERIALS["rod_insert_16mm"],
+        channels=("color", "roughness"),
+    )
+    held_rod_insert_16mm_material = VisualMaterialCfg(
+        prim_path="/World/AlphaNistHeld_rod_insert_16mm", spawn=STEEL_SURFACE, channels=("color", "roughness")
+    )
+    fixed_peg_insert_4mm_material = VisualMaterialCfg(
+        prim_path="/World/AlphaNistFixed_peg_insert_4mm",
+        spawn=FIXED_ASSET_MATERIALS["peg_insert_4mm"],
+        channels=("color", "roughness"),
+    )
+    held_peg_insert_4mm_material = VisualMaterialCfg(
+        prim_path="/World/AlphaNistHeld_peg_insert_4mm", spawn=STEEL_SURFACE, channels=("color", "roughness")
+    )
+    fixed_peg_insert_8mm_material = VisualMaterialCfg(
+        prim_path="/World/AlphaNistFixed_peg_insert_8mm",
+        spawn=FIXED_ASSET_MATERIALS["peg_insert_8mm"],
+        channels=("color", "roughness"),
+    )
+    held_peg_insert_8mm_material = VisualMaterialCfg(
+        prim_path="/World/AlphaNistHeld_peg_insert_8mm", spawn=STEEL_SURFACE, channels=("color", "roughness")
+    )
+    fixed_peg_insert_12mm_material = VisualMaterialCfg(
+        prim_path="/World/AlphaNistFixed_peg_insert_12mm",
+        spawn=FIXED_ASSET_MATERIALS["peg_insert_12mm"],
+        channels=("color", "roughness"),
+    )
+    held_peg_insert_12mm_material = VisualMaterialCfg(
+        prim_path="/World/AlphaNistHeld_peg_insert_12mm", spawn=STEEL_SURFACE, channels=("color", "roughness")
+    )
+    fixed_peg_insert_16mm_material = VisualMaterialCfg(
+        prim_path="/World/AlphaNistFixed_peg_insert_16mm",
+        spawn=FIXED_ASSET_MATERIALS["peg_insert_16mm"],
+        channels=("color", "roughness"),
+    )
+    held_peg_insert_16mm_material = VisualMaterialCfg(
+        prim_path="/World/AlphaNistHeld_peg_insert_16mm", spawn=STEEL_SURFACE, channels=("color", "roughness")
+    )
+    fixed_usba_material = VisualMaterialCfg(
+        prim_path="/World/AlphaNistFixed_usba", spawn=FIXED_ASSET_MATERIALS["usba"], channels=("color", "roughness")
+    )
+    held_usba_material = VisualMaterialCfg(
+        prim_path="/World/AlphaNistHeld_usba", spawn=STEEL_SURFACE, channels=("color", "roughness")
+    )
+    fixed_waterproof_material = VisualMaterialCfg(
+        prim_path="/World/AlphaNistFixed_waterproof",
+        spawn=FIXED_ASSET_MATERIALS["waterproof"],
+        channels=("color", "roughness"),
+    )
+    held_waterproof_material = VisualMaterialCfg(
+        prim_path="/World/AlphaNistHeld_waterproof", spawn=STEEL_SURFACE, channels=("color", "roughness")
+    )
+    fixed_bnc_material = VisualMaterialCfg(
+        prim_path="/World/AlphaNistFixed_bnc", spawn=FIXED_ASSET_MATERIALS["bnc"], channels=("color", "roughness")
+    )
+    held_bnc_material = VisualMaterialCfg(
+        prim_path="/World/AlphaNistHeld_bnc", spawn=STEEL_SURFACE, channels=("color", "roughness")
+    )
+    fixed_dsub_material = VisualMaterialCfg(
+        prim_path="/World/AlphaNistFixed_dsub", spawn=FIXED_ASSET_MATERIALS["dsub"], channels=("color", "roughness")
+    )
+    held_dsub_material = VisualMaterialCfg(
+        prim_path="/World/AlphaNistHeld_dsub", spawn=STEEL_SURFACE, channels=("color", "roughness")
+    )
+    fixed_rj45_material = VisualMaterialCfg(
+        prim_path="/World/AlphaNistFixed_rj45", spawn=FIXED_ASSET_MATERIALS["rj45"], channels=("color", "roughness")
+    )
+    held_rj45_material = VisualMaterialCfg(
+        prim_path="/World/AlphaNistHeld_rj45", spawn=STEEL_SURFACE, channels=("color", "roughness")
+    )
+    table = _VARIANT_SCENE.table.replace(
+        spawn=_VARIANT_SCENE.table.spawn.replace(
+            visual_material=PreviewSurfaceCfg(diffuse_color=(0.36, 0.32, 0.27), roughness=0.8)
+        )
+    )
+    nistboard = _VARIANT_SCENE.nistboard.replace(
+        spawn=_VARIANT_SCENE.nistboard.spawn.replace(
+            visual_material=None, visual_material_bindings={"": "/World/AlphaNistBoard"}
+        )
+    )
+    fixed_asset = _VARIANT_SCENE.fixed_asset.replace(
+        spawn=_VARIANT_SCENE.fixed_asset.spawn.replace(
+            assets_cfg=[
+                source.replace(visual_material=None, visual_material_bindings={"": f"/World/AlphaNistFixed_{name}"})
+                for name, source in zip(
+                    ASSEMBLY_VARIANT_NAMES, _VARIANT_SCENE.fixed_asset.spawn.assets_cfg, strict=True
+                )
+            ]
+        )
+    )
+    held_asset = _VARIANT_SCENE.held_asset.replace(
+        spawn=_VARIANT_SCENE.held_asset.spawn.replace(
+            assets_cfg=[
+                source.replace(visual_material=None, visual_material_bindings={"": f"/World/AlphaNistHeld_{name}"})
+                for name, source in zip(ASSEMBLY_VARIANT_NAMES, _VARIANT_SCENE.held_asset.spawn.assets_cfg, strict=True)
+            ]
+        )
+    )
     left_finger_target_contact = ContactSensorCfg(
         prim_path="{ENV_REGEX_NS}/Robot/.*panda_leftfinger",
         filter_prim_paths_expr=["{ENV_REGEX_NS}/HeldAsset/.*"],
@@ -71,6 +270,20 @@ class FrankaFactoryTrainingSceneCfg(FactoryVariantSceneCfg):
 
 @configclass
 class FrankaFactoryTrainingEventCfg(FactoryVariantEventCfg):
+    randomize_materials = EventTerm(
+        func=randomize_visual_material,
+        mode="startup",
+        params={
+            "materials": [SceneEntityCfg("board_material")]
+            + [
+                SceneEntityCfg(f"{side}_{name}_material")
+                for name in ASSEMBLY_VARIANT_NAMES
+                for side in ("fixed", "held")
+            ],
+            "channels": {"color": (0.94, 1.06), "roughness": (-0.025, 0.025)},
+            "operation": {"color": "scale", "roughness": "add"},
+        },
+    )
     grasp_fixation = EventTerm(
         func=GraspFixationContext, mode="startup", params={"force_threshold": 0.05, "confirmation_steps": 2}
     )
@@ -90,23 +303,10 @@ class FrankaFactoryStateTeacherEnvCfg(FactoryVariantEnvCfg):
 
     def __post_init__(self) -> None:
         super().__post_init__()
-        self.terminations.progress_context.func = SymmetricVariantProgress
         # Place the board's center, accounting for its authored half-turn.
         board = self.scene.nistboard
         center_offset = Rotation.from_quat(board.init_state.rot).apply(NIST_BOARD_CFG.nist_board_center.pos)
-        board.init_state.pos = tuple(np.asarray((0.65, 0.0, 0.0206)) - center_offset)
-        # Keep task appearance in configuration; shared USD spawning owns material binding.
-        appearances = (
-            ("table", (0.36, 0.32, 0.27)),
-            ("nistboard", (0.15, 0.18, 0.22)),
-            ("fixed_asset", (0.03, 0.42, 0.8)),
-            ("held_asset", (1.0, 0.20, 0.025)),
-        )
-        for name, color in appearances:
-            spawn = getattr(self.scene, name).spawn
-            spawners = spawn.assets_cfg if name in ("fixed_asset", "held_asset") else (spawn,)
-            for source in spawners:
-                source.visual_material = PreviewSurfaceCfg(diffuse_color=color, roughness=0.8)
+        board.init_state.pos = tuple(np.asarray((0.65, 0.0, NIST_BOARD_TOP_HEIGHT)) - center_offset)
         reset = self.events.reset_strategies.params
         reset["state_table_size"] = 2000
         terms = reset["reset_term"].params["terms"]
@@ -126,28 +326,94 @@ class FrankaFactoryStateTeacherEnvCfg(FactoryVariantEnvCfg):
         }
 
 
-@configclass
-class FactoryFoveatedSceneCfg(FrankaFactoryTrainingSceneCfg):
-    eye = FOVEATED_CAMERA_CFG
+# Match the direction of Newton Warp's default Z-up light.
+_MINIMAL_DISTANT_LIGHT = AssetBaseCfg(
+    prim_path="/World/AlphaNistMinimalKey",
+    spawn=DistantLightCfg(intensity=1000.0),
+    init_state=AssetBaseCfg.InitialStateCfg(
+        rot=tuple(Rotation.align_vectors([(-1, 1, -1)], [(0, 0, -1)])[0].as_quat())
+    ),
+)
+
+
+_MINIMAL_LAB_DOME = AssetBaseCfg(
+    prim_path="/World/AlphaNistLabDome",
+    spawn=DomeLightCfg(intensity=1500.0, texture_file=str(LAB_PANORAMA), texture_format="latlong"),
+    init_state=AssetBaseCfg.InitialStateCfg(rot=tuple(Rotation.from_euler("z", 9.0, degrees=True).as_quat())),
+)
 
 
 @configclass
-class FactoryUniformSceneCfg(FrankaFactoryTrainingSceneCfg):
-    eye = UNIFORM_SCENE_CAMERA_CFG
+class FactoryGroundSpawnCfg(PresetCfg):
+    default = GROUND_CFG.spawn
+    realistic_lab = UsdFileCfg(
+        usd_path=str(LAB_ASSETS / "lab_floor.usda"),
+        variants={"floor": "panorama"},
+        physics_material_path="physicsMaterial",
+        physics_material=GROUND_CFG.spawn.physics_material,
+    )
+    realistic_lab_minimal = realistic_lab
 
 
 @configclass
-class FactorySceneV2Cfg(FactoryUniformSceneCfg):
-    eye = D415_SCENE_CAMERA_CFG
-    depth_eye = D415_DEPTH_CAMERA_CFG
-    ground = LAB_GROUND_CFG
-    table = LAB_TABLE_CFG
-    mount_board = LAB_MOUNT_BOARD_CFG
+class FactoryCameraSceneCfg(FrankaFactoryTrainingSceneCfg):
+    depth_eye = None
+    mount_board = None
+    ground = preset(
+        default=LAB_GROUND_CFG.replace(spawn=FactoryGroundSpawnCfg()),
+        legacy_scene=GROUND_CFG.replace(spawn=FactoryGroundSpawnCfg()),
+    )
+    dome_light = preset(
+        default=preset(default=DOMELIGHT_CFG, realistic_lab=None),
+        realistic_lab_minimal=preset(default=None, ovrtx=_MINIMAL_LAB_DOME),
+    )
+    minimal_distant_light = preset(
+        default=preset(default=None, ovrtx_minimal=_MINIMAL_DISTANT_LIGHT),
+        realistic_lab_minimal=preset(default=None, ovrtx=_MINIMAL_DISTANT_LIGHT, ovrtx_minimal=_MINIMAL_DISTANT_LIGHT),
+    )
+    lab_lighting = preset(default=None, realistic_lab=LAB_LIGHTING_CFG)
+
+
+@configclass
+class FactoryFoveatedSceneCfg(FactoryCameraSceneCfg):
+    eye = preset(
+        default=D415_FOVEATED_CAMERA_CFG.replace(
+            renderer_cfg=FactoryColorRendererCfg(),
+            data_types=COLOR_CAMERA_DATA_TYPES,
+            render_settings=COLOR_CAMERA_RENDER_SETTINGS,
+        ),
+        legacy_camera=FOVEATED_CAMERA_CFG.replace(
+            renderer_cfg=FactoryColorRendererCfg(),
+            data_types=COLOR_CAMERA_DATA_TYPES,
+            render_settings=COLOR_CAMERA_RENDER_SETTINGS,
+        ),
+    )
+
+
+@configclass
+class FactoryUniformSceneCfg(FactoryCameraSceneCfg):
+    eye = preset(
+        default=D415_SCENE_CAMERA_CFG.replace(
+            renderer_cfg=FactoryColorRendererCfg(),
+            data_types=COLOR_CAMERA_DATA_TYPES,
+            render_settings=COLOR_CAMERA_RENDER_SETTINGS,
+        ),
+        legacy_camera=UNIFORM_SCENE_CAMERA_CFG.replace(
+            renderer_cfg=FactoryColorRendererCfg(),
+            data_types=COLOR_CAMERA_DATA_TYPES,
+            render_settings=COLOR_CAMERA_RENDER_SETTINGS,
+        ),
+    )
+    depth_eye = preset(default=D415_DEPTH_CAMERA_CFG.replace(renderer_cfg=FactoryRendererCfg()), legacy_camera=None)
 
 
 @configclass
 class FactoryUniformWristSceneCfg(FactoryUniformSceneCfg):
-    wrist_eye = WRIST_CAMERA_CFG
+    wrist_eye = WRIST_CAMERA_CFG.replace(
+        renderer_cfg=FactoryColorRendererCfg(),
+        data_types=COLOR_CAMERA_DATA_TYPES,
+        render_settings=COLOR_CAMERA_RENDER_SETTINGS,
+    )
 
 
 @configclass
@@ -231,42 +497,31 @@ class FactoryFoveatedObservationsCfg(FactoryFixedGazeObservationsCfg):
 
 
 @configclass
-class FactoryFoveatedEnvCfg(FrankaFactoryStateTeacherEnvCfg):
-    """Historical grasp-gated fixed-gaze recipe for existing checkpoints."""
-
-    scene: FactoryFoveatedSceneCfg = FactoryFoveatedSceneCfg(num_envs=64)
-    observations: FactoryFixedGazeObservationsCfg = FactoryFixedGazeObservationsCfg()
-    num_rerenders_on_reset: int = 1
+class FactoryCameraEventCfg(FrankaFactoryTrainingEventCfg):
+    randomize_lab_lights = preset(
+        default=None,
+        realistic_lab=EventTerm(
+            func=RandomizeRealisticLabLights,
+            mode="reset",
+            params={"asset_cfg": SceneEntityCfg("lab_lighting"), "camera_cfg": SceneEntityCfg("eye")},
+        ),
+    )
 
 
 @configclass
-class FactoryFoveatedOracleEnvCfg(FrankaFactoryStateTeacherEnvCfg):
-    """Policy-controlled gaze with separate training-only oracle labels."""
+class FactoryVisionEnvCfg(FrankaFactoryStateTeacherEnvCfg):
+    """Shared measured lab composition for every visual recipe and entry point."""
 
-    scene: FactoryFoveatedSceneCfg = FactoryFoveatedSceneCfg(num_envs=64)
-    observations: FactoryFoveatedObservationsCfg = FactoryFoveatedObservationsCfg()
-    actions: FactoryGazeActionsCfg = FactoryGazeActionsCfg()
+    events: FactoryCameraEventCfg = FactoryCameraEventCfg()
     num_rerenders_on_reset: int = 1
 
     def __post_init__(self) -> None:
         super().__post_init__()
-        self.rewards.action_l2.func = motor_action_l2
-        self.rewards.action_rate_l2.func = motor_action_rate_l2
-
-
-@configclass
-class FactoryUniformSceneEnvCfg(FrankaFactoryStateTeacherEnvCfg):
-    scene: FactoryUniformSceneCfg = FactoryUniformSceneCfg(num_envs=64)
-    observations: FactoryCameraObservationsCfg = FactoryCameraObservationsCfg()
-    num_rerenders_on_reset: int = 1
-
-
-@configclass
-class FactorySceneV2EnvCfg(FactoryUniformSceneEnvCfg):
-    scene: FactorySceneV2Cfg = FactorySceneV2Cfg(num_envs=64)
-
-    def __post_init__(self) -> None:
-        super().__post_init__()
+        scene = self.scene
+        legacy_scene = scene.copy()
+        legacy_resets = self.events.reset_strategies.copy()
+        scene.table = LAB_TABLE_CFG.copy()
+        scene.mount_board = LAB_MOUNT_BOARD_CFG.copy()
         board = self.scene.nistboard
         center_offset = Rotation.from_quat(board.init_state.rot).apply(NIST_BOARD_CFG.nist_board_center.pos)
         board_position = np.asarray(LAB_TASKBOARD_CENTER) - center_offset
@@ -287,6 +542,36 @@ class FactorySceneV2EnvCfg(FactoryUniformSceneEnvCfg):
             limits[axis] = tuple(shift + edge for edge in limits[axis])
         for name in ("object_collision_free", "robot_collision_free"):
             conditions[name].obstacle_cfgs.append(SceneEntityCfg("mount_board"))
+        self.scene = preset(default=scene, legacy_scene=legacy_scene)
+        self.events.reset_strategies = preset(default=self.events.reset_strategies, legacy_scene=legacy_resets)
+
+
+@configclass
+class FactoryFoveatedEnvCfg(FactoryVisionEnvCfg):
+    """Historical grasp-gated fixed-gaze recipe for existing checkpoints."""
+
+    scene: FactoryFoveatedSceneCfg = FactoryFoveatedSceneCfg(num_envs=64)
+    observations: FactoryFixedGazeObservationsCfg = FactoryFixedGazeObservationsCfg()
+
+
+@configclass
+class FactoryFoveatedOracleEnvCfg(FactoryVisionEnvCfg):
+    """Policy-controlled gaze with separate training-only oracle labels."""
+
+    scene: FactoryFoveatedSceneCfg = FactoryFoveatedSceneCfg(num_envs=64)
+    observations: FactoryFoveatedObservationsCfg = FactoryFoveatedObservationsCfg()
+    actions: FactoryGazeActionsCfg = FactoryGazeActionsCfg()
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        self.rewards.action_l2.func = motor_action_l2
+        self.rewards.action_rate_l2.func = motor_action_rate_l2
+
+
+@configclass
+class FactoryUniformSceneEnvCfg(FactoryVisionEnvCfg):
+    scene: FactoryUniformSceneCfg = FactoryUniformSceneCfg(num_envs=64)
+    observations: FactoryCameraObservationsCfg = FactoryCameraObservationsCfg()
 
 
 @configclass
@@ -303,5 +588,6 @@ class FactoryCameraEnvCfg(PresetCfg):
     foveated = FactoryFoveatedOracleEnvCfg()
     uniform_scene = FactoryUniformSceneEnvCfg()
     uniform_wrist_scene = FactoryUniformWristSceneEnvCfg()
-    scene_v2 = FactorySceneV2EnvCfg()
+    # Keep the previously released uniform D415 preset spelling.
+    scene_v2 = uniform_scene
     default = foveated

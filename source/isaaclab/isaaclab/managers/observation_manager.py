@@ -304,7 +304,7 @@ class ObservationManager(ManagerBase):
                 for k, v in item.items():
                     # Check if v is a tuple and convert to list
                     if isinstance(v, tuple):
-                        v = list(v)
+                        v = [item.detach().cpu().tolist() if isinstance(item, torch.Tensor) else item for item in v]
                     # Check if v is a tensor and convert to list
                     if isinstance(v, torch.Tensor):
                         v = v.detach().cpu().numpy().tolist()
@@ -452,7 +452,7 @@ class ObservationManager(ManagerBase):
             elif isinstance(term_cfg.noise, noise.NoiseModelCfg) and term_cfg.noise.func is not None:
                 obs = term_cfg.noise.func(obs)
                 owned = False
-            if term_cfg.clip:
+            if term_cfg.clip is not None:
                 obs = (
                     obs.clip_(min=term_cfg.clip[0], max=term_cfg.clip[1])
                     if owned
@@ -673,6 +673,24 @@ class ObservationManager(ManagerBase):
                 self._group_obs_term_cfgs[group_name].append(term_cfg)
                 # call function the first time to fill up dimensions
                 obs_dims = self._prepare_term_output(group_name, term_name, term_cfg)
+
+                if term_cfg.clip is not None:
+                    if len(term_cfg.clip) != 2:
+                        raise ValueError(f"Clipping '{group_name}/{term_name}' requires two bounds.")
+                    if not all(isinstance(bound, (int, float)) for bound in term_cfg.clip):
+                        bounds = [torch.as_tensor(bound, device=self._env.device) for bound in term_cfg.clip]
+                        try:
+                            bounds = torch.stack(torch.broadcast_tensors(*bounds))
+                            if torch.broadcast_shapes(bounds.shape[1:], obs_dims[1:]) != obs_dims[1:]:
+                                raise ValueError("Bounds introduce dimensions outside the observation features.")
+                        except (RuntimeError, ValueError) as error:
+                            raise ValueError(
+                                f"Clip bounds for observation '{group_name}/{term_name}' must broadcast to"
+                                f" its feature shape {obs_dims[1:]} without a batch dimension."
+                            ) from error
+                        if torch.isnan(bounds).any() or (bounds[0] > bounds[1]).any():
+                            raise ValueError(f"Invalid clip bounds for observation '{group_name}/{term_name}'.")
+                        term_cfg.clip = tuple(bound.expand(obs_dims[1:]) for bound in bounds.unbind(0))
 
                 # if scale is set, check if single float or tuple
                 if term_cfg.scale is not None:

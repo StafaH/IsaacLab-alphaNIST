@@ -12,8 +12,10 @@ from types import SimpleNamespace
 import gymnasium as gym
 import numpy as np
 import pytest
+import torch
 
 from isaaclab.envs import ManagerBasedRLEnv
+from isaaclab.managers import ObservationGroupCfg, ObservationManager, ObservationTermCfg
 
 pytestmark = pytest.mark.unit
 
@@ -102,3 +104,33 @@ def test_obs_space_follows_clip_constraint():
             assert term_space.shape == expected_shapes[term_name]
             assert np.all(term_space.low == low)
             assert np.all(term_space.high == high)
+
+
+@pytest.mark.parametrize(("history_length", "flatten"), [(0, False), (3, False), (3, True)])
+def test_per_feature_clip_spaces_follow_observation_history(history_length: int, flatten: bool):
+    """Gym bounds match real manager output for broadcast clips and stacked or flattened history."""
+    env = _make_env_with_policy_obs_terms(num_envs=2, terms=[])
+    env.sim = SimpleNamespace(device="cpu", is_playing=lambda: True)
+
+    def values(env):
+        return torch.tensor([[-5.0, 0.0, 5.0], [-5.0, 0.0, 5.0]]).expand(env.num_envs, -1, -1)
+
+    group = ObservationGroupCfg(concatenate_terms=False)
+    group.values = ObservationTermCfg(
+        func=values,
+        clip=(((-1.0,), (-2.0,)), ((1.0,), (2.0,))),
+        history_length=history_length,
+        flatten_history_dim=flatten,
+    )
+    env.observation_manager = ObservationManager({"policy": group}, env)
+    env._configure_gym_env_spaces()
+    observations = env.observation_manager.compute(update_history=True)
+    space = env.single_observation_space["policy"]["values"]
+    expected_low = np.array([[-1.0, -1.0, -1.0], [-2.0, -2.0, -2.0]], dtype=np.float32)
+    if history_length:
+        expected_low = np.stack([expected_low] * history_length)
+        if flatten:
+            expected_low = expected_low.flatten()
+    np.testing.assert_array_equal(space.low, expected_low)
+    np.testing.assert_array_equal(space.high, -expected_low)
+    assert env.observation_space.contains({"policy": {"values": observations["policy"]["values"].numpy()}})

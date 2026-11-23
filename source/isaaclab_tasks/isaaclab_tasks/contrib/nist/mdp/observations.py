@@ -15,8 +15,14 @@ import warp as wp
 from isaaclab.managers import ManagerTermBase, SceneEntityCfg
 from isaaclab.sim.utils import resolve_matching_prims_from_source
 
+from ..assembly_keypoints import KeyPointCfg
 from ..utils.pose_offset import Offset
-from .assembly_variants import assembly_variant_context
+from .assembly_variants import (
+    _evaluate_insertion,
+    assembly_variant_context,
+    insertion_axis_and_mode,
+    pack_insertion_geometry,
+)
 
 if TYPE_CHECKING:
     from isaaclab.assets import Articulation, RigidObject
@@ -61,34 +67,6 @@ def _scene_point_cloud_in_root_frame(
     root_pos = wp.transform_get_translation(root_pose)
     root_quat = wp.transform_get_rotation(root_pose)
     output[env_id, point_id] = wp.quat_rotate_inv(root_quat, point_w - root_pos)
-
-
-@wp.kernel
-def _relative_asset_pose(
-    target_poses: wp.array2d(dtype=wp.transformf),
-    root_poses: wp.array2d(dtype=wp.transformf),
-    offset_ids: wp.array(dtype=wp.int32),
-    target_offsets: wp.array(dtype=wp.transformf),
-    root_offsets: wp.array(dtype=wp.transformf),
-    body_indices: wp.vec2i,
-    output: wp.array(dtype=wp.transformf),
-):
-    env_id = wp.tid()
-    offset_id = offset_ids[env_id]
-    target_offset = target_offsets[offset_id]
-    root_offset = root_offsets[offset_id]
-    target_pose = target_poses[env_id, body_indices[0]]
-    root_pose = root_poses[env_id, body_indices[1]]
-    target_quat = wp.transform_get_rotation(target_pose)
-    root_quat = wp.transform_get_rotation(root_pose)
-    relative_pos = wp.transform_get_translation(target_pose) - wp.transform_get_translation(root_pose)
-    relative_pos += wp.quat_rotate(target_quat, wp.transform_get_translation(target_offset))
-    relative_pos -= wp.quat_rotate(root_quat, wp.transform_get_translation(root_offset))
-    target_quat = target_quat * wp.transform_get_rotation(target_offset)
-    root_quat = root_quat * wp.transform_get_rotation(root_offset)
-
-    root_quat_inv = wp.quat_inverse(root_quat)
-    output[env_id] = wp.transformf(wp.quat_rotate(root_quat_inv, relative_pos), root_quat_inv * target_quat)
 
 
 @wp.kernel
@@ -264,54 +242,66 @@ class scene_point_cloud_b(ManagerTermBase):
 
 
 class target_asset_pose_in_root_asset_frame(ManagerTermBase):
-    """Pose of one asset frame expressed in another, with static or variant offsets."""
+    """Observe the target frame closest to the reference among its equivalent poses."""
 
     def __init__(self, cfg: ObservationTermCfg, env: ManagerBasedEnv):
         super().__init__(cfg, env)
-        target_asset_cfg: SceneEntityCfg = cfg.params["target_asset_cfg"]
-        root_asset_cfg: SceneEntityCfg = cfg.params.get("root_asset_cfg", SceneEntityCfg("robot"))
-        target_asset: RigidObject | Articulation = env.scene[target_asset_cfg.name]
-        root_asset: RigidObject | Articulation = env.scene[root_asset_cfg.name]
-        offset_specs = (
-            cfg.params.get("target_asset_offset", _IDENTITY_OFFSET),
-            cfg.params.get("root_asset_offset", _IDENTITY_OFFSET),
-        )
-        if any(isinstance(offset, str) for offset in offset_specs):
-            variants = assembly_variant_context(env)
-            offset_ids = variants.variant_ids_warp
-            offset_tables = tuple(variants.offset_warp(offset) for offset in offset_specs)
+        context = cfg.params.get("context")
+        self._variants = assembly_variant_context(env, context) if context is not None else None
+        if self._variants is not None:
+            self._target_asset = self._variants.held_asset
+            self._root_asset = self._variants.fixed_asset
+            self._body_ids = wp.vec2i(0, 0)
+            self._geometry = self._variants.insertion_geometry
         else:
-            offset_ids = wp.zeros(env.num_envs, dtype=wp.int32, device=env.device)
-            offset_tables = tuple(
-                wp.array([offset.pose], dtype=wp.transformf, device=env.device) for offset in offset_specs
-            )
-        target_poses = target_asset.data.body_link_pose_w.warp
-        root_poses = target_poses if target_asset is root_asset else root_asset.data.body_link_pose_w.warp
-        self._kernel_inputs = (
-            target_poses,
-            root_poses,
-            offset_ids,
-            *offset_tables,
-            wp.vec2i(_body_index(target_asset_cfg), _body_index(root_asset_cfg)),
-        )
+            target_cfg: SceneEntityCfg = cfg.params["target_asset_cfg"]
+            root_cfg: SceneEntityCfg = cfg.params["root_asset_cfg"]
+            self._target_asset = env.scene[target_cfg.name]
+            self._root_asset = env.scene[root_cfg.name]
+            self._body_ids = wp.vec2i(_body_index(root_cfg), _body_index(target_cfg))
+            root_offset = cfg.params.get("root_asset_offset", _IDENTITY_OFFSET)
+            insertion = cfg.params.get("insertion")
+            if insertion is None:
+                target_offset = cfg.params.get("target_asset_offset", _IDENTITY_OFFSET)
+                group = torch.tensor([target_offset.pose])
+                goal, axis, mode = root_offset, (0.0, 0.0, 1.0), -1  # Preserve the directed frame's quaternion.
+            else:
+                keypoint, goal = insertion
+                group = keypoint.offsets_group()
+                axis, mode = insertion_axis_and_mode(keypoint, len(group))
+            tip = torch.tensor([root_offset.pose])
+            assembled = torch.tensor([goal.pose])
+            self._geometry = pack_insertion_geometry([group], assembled, tip, [axis], [mode], self.device)
+            self._variant_ids = wp.empty(0, dtype=wp.int32, device=self.device)
 
-        output = wp.empty(env.num_envs, dtype=wp.transformf, device=env.device)
-        self._kernel_outputs = (output,)
+        output = wp.empty(self.num_envs, dtype=wp.transformf, device=self.device)
+        self._kernel_outputs = (output, None)
         self._output_torch = wp.to_torch(output)
 
     def __call__(
         self,
         env: ManagerBasedEnv,
-        target_asset_cfg: SceneEntityCfg,
+        target_asset_cfg: SceneEntityCfg | None = None,
         root_asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
-        target_asset_offset: Offset | str = _IDENTITY_OFFSET,
-        root_asset_offset: Offset | str = _IDENTITY_OFFSET,
+        target_asset_offset: Offset = _IDENTITY_OFFSET,
+        root_asset_offset: Offset = _IDENTITY_OFFSET,
+        insertion: tuple[KeyPointCfg, Offset, bool] | None = None,
+        context: str | None = None,
     ) -> torch.Tensor:
         """Return position [m] and quaternion (x, y, z, w), shape ``(num_envs, 7)``."""
+        target = self._target_asset.data.body_link_pose_w.warp
+        root = target if self._target_asset is self._root_asset else self._root_asset.data.body_link_pose_w.warp
         wp.launch(
-            _relative_asset_pose,
+            _evaluate_insertion,
             dim=self.num_envs,
-            inputs=self._kernel_inputs,
+            inputs=[
+                self._variant_ids if self._variants is None else self._variants.variant_ids_warp,
+                root,
+                target,
+                self._body_ids,
+                *self._geometry,
+                True,
+            ],
             outputs=self._kernel_outputs,
             device=self.device,
         )

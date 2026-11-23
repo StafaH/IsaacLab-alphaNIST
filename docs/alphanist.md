@@ -62,9 +62,10 @@ packaging tools described below retain its verified assets and Fovi wheel.
 
 The standard Isaac Lab CLI discovers all task IDs. The common camera task,
 `IsaacContrib-Factory-Variant-Camera-Franka`, composes matching environment and PPO
-recipes through `presets=foveated` (default), `presets=uniform_scene`,
-`presets=uniform_wrist_scene`, or `presets=scene_v2`. DAgger is available on the
-existing foveated task ID.
+recipes through `presets=foveated` (default), `presets=uniform_scene`, or
+`presets=uniform_wrist_scene`. All three default to the measured lab bench and
+calibrated D415 scene camera. `presets=scene_v2` also selects the uniform D415
+recipe. DAgger is available on the existing foveated task ID.
 
 All state-teacher and camera environment configurations live together in
 `config/franka_factory_camera_env_cfg.py`, including the state version with
@@ -106,9 +107,12 @@ PPO command for matched uniform comparisons. The existing
 `IsaacEye-AlphaNIST-UniformScene-Franka` and `IsaacEye-AlphaNIST-UniformWristScene-Franka`
 IDs remain available. These baselines have motor actions only; BC is not registered.
 The uniform cameras render full frames at their native aspect ratios. The
-Basler views use 128 by 80 rasters and the calibrated D415 RGB uses 256 by 192 so DINO can
-encode each rectangular frame directly as whole patches. The foveated policy
-keeps its square retinal grid.
+Basler views use 128 by 80 rasters and the calibrated D415 RGB uses 256 by 192
+so DINO can encode each rectangular frame directly as whole patches. The
+foveated policy uses the calibrated 1920 by 1080 D415 optics on its 128 by 128
+retinal grid. On all vision task entry points, `legacy_camera` restores the selected
+policy's original scene lens and mount. `legacy_scene` restores its previous
+bench and reset ranges. Combine them to reproduce a historical setup.
 The research playback tool restores saved uniform raster sizes. When resuming
 an older square uniform checkpoint with `isaaclab train`, pass
 `env.scene.eye.height=128` and, for a wrist policy, `env.scene.wrist_eye.height=128`.
@@ -118,7 +122,93 @@ RealSense D415. The RGB camera uses its on-device 640 by 480 optical profile and
 an AprilTag pose refit in the Franka base frame. Simulated axial depth uses the
 nominal D415 optics and 15 mm offset from RGB. PPO consumes the RGB stream.
 
-The preset includes a 60 by 30 inch tabletop with its surface 29 inches above
+### OVRTX post-training with realistic lab lighting
+
+Runtime mesh selection is currently propagated to the native Newton renderer,
+but not to OVRTX's separate USD scene. OVRTX therefore keeps the imported
+geometry when AlphaNIST switches a part variant. Use the Newton Warp renderer
+for variant training until shared OVRTX scene synchronization supports this;
+OVRTX appearance previews do not establish variant-training correctness.
+
+
+Add `realistic_lab` to any camera recipe to enable the lab panoramas, lighting,
+and floor texture. `realistic_lab` selects OVRTX because its lights use native
+render partitions. Select `renderer=ovrtx` alone for OVRTX with the standard
+appearance. Newton/MuJoCo Warp still runs physics.
+
+Install the `alphanist` and `ovrtx` extras and use OpenEXR to write the calibrated
+retinal ray textures. IsaacLab packages all four 8-bit sRGB lab panoramas.
+The lighting rig is an ordinary scene asset declared with `AssetBaseCfg`,
+`MultiAssetSpawnerCfg`, and four `UsdFileCfg` panorama variants. Isaac Lab's
+cloner assigns the variants once; episode resets keep each panorama fixed.
+Custom rigs can replace the USD paths in `env.scene.lab_lighting.spawn.assets_cfg`.
+It uses the reduced near-table rig, with three independent ceiling dimmers and
+randomized sky and sun at episode reset. The closed-shade panorama gets no sky
+or direct sun. Panorama registration and individual light properties are authored in the USD rig.
+
+The panoramas supply the visible floor for a continuous backdrop. The reference
+panorama includes the floor matched to the setup photos. The other three use
+their original floors. The floor collider stays active, and the scene casts
+dynamic shadows on the bench and robot. To receive dynamic shadows on the floor
+itself, use the separate flecked ground texture with
+`env.scene.ground.spawn.variants.floor=textured` and
+`env.scene.lab_lighting.spawn.assets_cfg.0.variants.floor=textured`.
+
+```bash
+uv run --extra alphanist --extra ovrtx --with OpenEXR isaaclab train \
+  --task IsaacContrib-Factory-Variant-Camera-Franka --rl_library rsl_rl \
+  --checkpoint "$WARP_FOVEATED_CHECKPOINT" --no-resume_optimizer_state \
+  --num_envs 16 --logger tensorboard presets=foveated,realistic_lab \
+  agent.algorithm.learning_rate=3e-5 \
+  env.observations.vision.tokens.params.reference="$ALPHANIST_DINO"
+```
+
+### Board and assembly finishes
+
+The taskboard has a satin off-white finish. Assembly pieces use steel finishes,
+and the plug receptacles use off-white plastic. These materials apply with all
+lighting presets. OVRTX path-traced RGB shows the reflections. Warp uses the
+materials' base colors under its directional light.
+
+Each existing asset prototype samples up to 6% relative brightness variation
+and 0.025 absolute roughness variation through a `startup` event, using an
+independent stream initialized from the training seed.
+Environments that share a prototype share its finish. The board uses one
+prototype, so its finish varies across seeds. Resets and rendering reuse the
+sampled materials.
+
+### Minimal lab appearance
+
+Task renderer extensions live in `contrib/nist/renderers`; MDP modules own
+manager terms. Camera presets are composed in `franka_factory_camera_env_cfg.py`.
+
+
+Add `presets=foveated,realistic_lab_minimal` to use the packaged, floor-matched
+lab panorama. Choose the renderer independently. `renderer=newton_optix` requires the `optix`
+extra and an OptiX-compatible driver. Warp and OptiX share the native Newton
+model; OptiX execution still needs validation on a supported machine.
+
+| Renderer selector | Foreground lighting | Background |
+|---|---|---|
+| `renderer=newton_warp` (default) | Newton's fixed white directional light and hemispheric ambient fill | GPU panorama lookup on rays that miss |
+| `renderer=newton_optix` | The same native Newton lighting as Warp, with OptiX ray tracing | GPU panorama lookup on rays that miss |
+| `renderer=ovrtx_minimal` | One white distant light at intensity 1000, pointed in Warp's direction, and constant white ambient fill at 0.2 | GPU panorama lookup on rays that miss |
+| `renderer=ovrtx` | The same white distant light for direct shadows, plus one shared textured dome at intensity 1500 for diffuse fill and reflections | The same dome, sampled by native OVRTX path tracing |
+
+The panorama and lighting stay fixed across environments and resets. The preset
+uses the panorama's floor while keeping the original floor collider. To use a
+separate textured floor that receives shadows, set
+`env.scene.ground.spawn.variants.floor=textured`.
+
+Warp, OptiX and OVRTX Minimal enable shadows by default in this preset.
+Set `env.scene.eye.renderer_cfg.enable_shadows=false` to disable them.
+OVRTX path tracing computes visibility through native light transport.
+The OVRTX Minimal RGB camera output is `simple_shading_full_mdl`, which selects
+native RTX Minimal mode. Training uses it as the three-channel color observation.
+A separate depth-only camera keeps its standard OVRTX distance output.
+Both OVRTX modes use the `ovrtx` extra and OpenEXR for the calibrated lens textures.
+
+The default bench includes a 60 by 30 inch tabletop with its surface 29 inches above
 the floor. The 36 inch mounting board begins 9.5 inches from the camera-side
 edge and is half an inch thick. The Franka base is centered across the board,
 with the board extending under the robot behind the tabletop. The NIST taskboard
@@ -255,6 +345,70 @@ distribution in `config/agents/state_policy.py`. It defaults to seed 42, 50,000
 updates, 32 rollout steps, four minibatches, and five learning epochs. Start a
 fresh checkpoint for this distribution contract. This capability does not
 establish reproduction or performance of the historical reference experiment.
+
+## Processed joint-command limits
+
+The `rate_limited_gripper` action preset bounds processed arm increments to
+`[0.14, 0.14, 0.13, 0.11, 0.21, 0.33, 0.63]` radians, in joint-number order.
+The existing `env.actions.arm_action.clip` configuration applies these bounds
+**after action scaling and before adding the current joint positions**. The
+bounds remain in radians when the action scale changes.
+
+The rate-limited gripper also inherits the standard action term's `clip` option.
+It limits the final finger joint-position targets in meters, after binary
+open/close selection and command holding. For example, limit opening to 30 mm
+per finger:
+
+```bash
+uv run isaaclab train --rl_library rsl_rl \
+  --task IsaacContrib-Factory-Variant-Franka presets=rate_limited_gripper \
+  "env.actions.gripper_action.clip={'panda_finger.*':[0.0,0.03]}"
+```
+
+The gripper has no extra clipping by default; its ordinary open/close targets
+are 0.04/0 meters per finger. The controller-aware and heteroscedastic tasks use
+this rate-limited action preset. Other Factory tasks acquire these arm bounds
+only when selecting the same preset; the default action preset is unchanged.
+
+The standard environment and action manager retain **requested actions** in
+their action buffers and action costs. The controller-aware recipe's five-frame
+`prev_action` observation instead contains **capped arm commands in policy units**
+and the original gripper request. This also applies to the heteroscedastic task,
+which inherits those observations. The observation config divides the preset's
+physical limits by its arm scales to build the policy-unit bounds. Both use the
+same constants. If you override the arm scale or limits at launch, set
+`env.observations.policy.prev_action.clip` to the matching bounds as well.
+The accepted gripper command and cooldown remain separate controller observations.
+Other Factory recipes retain their existing requested-action observations.
+
+PPO and JIT/ONNX exports retain requested policy actions. Exported policies need
+the same action processing and action-history observations during deployment.
+No environment subclass or capped-policy export adapter is used.
+
+## Symmetry-aware insertion
+
+NIST variant tasks use equivalent keypoints for insertion success, policy pose
+observations, and reset generation by default. This changes the pose features
+and success criteria seen by existing variant checkpoints. Nuts and rods allow either end or face,
+and the 4 mm square peg allows quarter turns. Rectangular 8, 12, and 16 mm pegs and
+the BNC connector allow half turns. Gears allow rotation around the shaft axis.
+BNC and gears keep the authored insertion end.
+
+The observation selects the same insertion keypoint as the success reward and
+termination. It removes axial twist for round rods and retains the phase of nut
+threads and gear teeth, where rotation can affect contact dynamics. Point clouds
+and robot state describe the actual scene.
+
+Assembly resets sample equivalent insertion ends or orientations before
+checking collisions. The existing assembly profiles supply depth, thread and
+bayonet motion, and continuous yaw where configured. In-hand resets sample
+equivalent grasp keypoints. Grasp IK for parts already on the board chooses
+the equivalent frame closest to the current gripper. The upright pick approach
+uses the actual part pose and table orientation.
+
+For nuts, the selected collision face must be within 0.5 mm laterally and
+0.025 rad of axial alignment. The signed gap from the legacy-depth target plane
+must be between -0.5 mm and the configured success threshold (1 mm by default).
 
 ## Research development and reproducible runtimes
 

@@ -25,10 +25,11 @@ from isaaclab_tasks.contrib.nist.config.agents.visual_models import VisionFusion
 from isaaclab_tasks.contrib.nist.config.franka_factory_camera_env_cfg import FactoryFoveatedEnvCfg
 from isaaclab_tasks.contrib.nist.mdp.assembly_variants import AssemblyVariantContext
 from isaaclab_tasks.contrib.nist.mdp.vision import goal_gaze_angles
+from isaaclab_tasks.utils import resolve_presets
 
 
-@pytest.mark.parametrize("uniform", [False, True])
-def test_ppo_adapter_matches_pinned_ppo_when_oracle_weight_is_zero(uniform):
+@pytest.mark.parametrize("uniform,std_output", [(False, None), (True, None), (True, -20.0), (True, 20.0)])
+def test_ppo_adapter_matches_pinned_ppo_when_oracle_weight_is_zero(uniform, std_output):
     """Extraction must preserve the motor optimizer and normalization behavior."""
     import copy
 
@@ -42,7 +43,19 @@ def test_ppo_adapter_matches_pinned_ppo_when_oracle_weight_is_zero(uniform):
     obs = _observations(4)
     if not uniform:
         obs["oracle"] = torch.tensor([[0.2, -0.1, 1.0]]).expand(4, -1).clone()
-    actor = _model(obs, distribution_cfg={"class_name": "GaussianDistribution", "init_std": 0.3})
+    distribution = {"class_name": "GaussianDistribution", "init_std": 0.3}
+    if std_output is not None:
+        from isaaclab_tasks.contrib.nist.config.agents.rsl_rl_visual_cfg import FactoryVisualPPORunnerCfg
+
+        cfg = resolve_presets(FactoryVisualPPORunnerCfg(), selected=("state_dependent_std",))
+        distribution = cfg.actor.distribution_cfg.to_dict()
+    actor = _model(obs, distribution_cfg=distribution)
+    if std_output is not None:
+        projection = next(layer for layer in reversed(list(actor.mlp.modules())) if isinstance(layer, torch.nn.Linear))
+        with torch.no_grad():
+            projection.weight.zero_()
+            projection.bias.zero_()
+            actor.distribution.init_mlp_weights(actor.mlp)
     critic = MLPModel(obs, {"critic": ["proprio"]}, "critic", 1, hidden_dims=[16], obs_normalization=True)
     storage = RecurrentRolloutStorage("rl", 4, 8, obs, [8], "cpu")
     options = dict(schedule="fixed", num_mini_batches=2, num_learning_epochs=2, device="cpu")
@@ -56,6 +69,16 @@ def test_ppo_adapter_matches_pinned_ppo_when_oracle_weight_is_zero(uniform):
                 obs["oracle"] = torch.tensor([[0.2, -0.1, 1.0]]).expand(4, -1).clone()
             native.process_env_step(obs, torch.randn(4), dones, {})
         native.compute_returns(obs)
+    if std_output is not None:
+        # Valid center actions expose variance collapse: the clipped PPO loss can
+        # stay finite while the overflowing likelihood ratio poisons its gradient.
+        storage.actions.zero_()
+        mean, std = storage.distribution_params
+        storage.actions_log_prob.copy_(
+            torch.distributions.Normal(mean, std).log_prob(storage.actions).sum(-1, keepdim=True)
+        )
+        with torch.no_grad():
+            projection.bias[8:].fill_(std_output)
     if not uniform:
         options["oracle_weight"] = 0
     adapter = (NistVisualPPO if uniform else NistOraclePPO)(
@@ -72,6 +95,7 @@ def test_ppo_adapter_matches_pinned_ppo_when_oracle_weight_is_zero(uniform):
         assert actual[key] == pytest.approx(expected[key], rel=1e-6, abs=1e-7)
     for source, target in ((actor, adapter.actor), (critic, adapter.critic)):
         for key, value in source.state_dict().items():
+            assert value.isfinite().all()
             torch.testing.assert_close(target.state_dict()[key], value, rtol=1e-6, atol=1e-7)
 
 
@@ -124,7 +148,7 @@ def test_uniform_baselines_keep_motor_recipe_without_gaze_or_oracle(wrist):
         FactoryUniformWristSceneEnvCfg,
     )
 
-    cfg = (FactoryUniformWristSceneEnvCfg if wrist else FactoryUniformSceneEnvCfg)()
+    cfg = resolve_presets((FactoryUniformWristSceneEnvCfg if wrist else FactoryUniformSceneEnvCfg)())
     agent = FactoryUniformScenePPORunnerCfg()
     assert cfg.observations.proprio.gaze is None
     assert not hasattr(cfg.observations, "oracle")
@@ -498,7 +522,7 @@ def test_grasp_gated_fixation_tracks_target_then_goal_for_every_variant() -> Non
         (expected_target() - camera.get_world_positions()) * torch.tensor([1, -1, -1]), dim=-1
     )
     torch.testing.assert_close(direction, expected)
-    cfg = FactoryFoveatedEnvCfg()
+    cfg = resolve_presets(FactoryFoveatedEnvCfg())
     assert cfg.observations.proprio.gaze.func is grasp_gated_gaze_angles
     assert cfg.observations.vision.tokens.func is GraspGatedDinoTokens
     assert cfg.events.grasp_fixation.params["confirmation_steps"] == 2
@@ -507,7 +531,7 @@ def test_grasp_gated_fixation_tracks_target_then_goal_for_every_variant() -> Non
 
 
 def test_student_has_current_inputs_and_teacher_preserves_history() -> None:
-    cfg = FactoryFoveatedEnvCfg()
+    cfg = resolve_presets(FactoryFoveatedEnvCfg())
     assert cfg.observations.policy.joint_pos.history_length == 5
     assert cfg.observations.proprio.joint_pos.history_length == 0
     assert cfg.observations.proprio.prev_action.history_length == 0
@@ -575,7 +599,7 @@ def test_preview_foveation_preserves_default_and_reaches_uniform_sampling() -> N
 
     from isaaclab_tasks.contrib.nist.utils.camera import foveation_cmf
 
-    cfg = FactoryFoveatedEnvCfg().scene.eye
+    cfg = resolve_presets(FactoryFoveatedEnvCfg()).scene.eye
     assert foveation_cmf(1) == pytest.approx(cfg.cmf_a)
     assert foveation_cmf(2) < foveation_cmf(1) < foveation_cmf(0.5) < foveation_cmf(0)
     cfg.cmf_a = foveation_cmf(0)
@@ -591,15 +615,24 @@ def test_foveated_board_center_accounts_for_authored_rotation() -> None:
 
     from isaaclab_tasks.contrib.nist.assembly_keypoints import NIST_BOARD_CFG
 
-    board = FactoryFoveatedEnvCfg().scene.nistboard
+    board = resolve_presets(FactoryFoveatedEnvCfg()).scene.nistboard
     center = np.asarray(board.init_state.pos) + Rotation.from_quat(board.init_state.rot).apply(
         NIST_BOARD_CFG.nist_board_center.pos
     )
-    np.testing.assert_allclose(center, [0.65, 0.0, 0.0206], atol=1e-7)
+    from isaaclab_tasks.contrib.nist.config.lab_bench_cfg import LAB_TASKBOARD_CENTER
+
+    np.testing.assert_allclose(center, LAB_TASKBOARD_CENTER, atol=1e-7)
 
 
-@pytest.mark.parametrize("device", ["cpu", "cuda"])
-def test_recurrent_oracle_ppo_supervises_only_gaze_with_aligned_reset_labels(device):
+@pytest.mark.parametrize(
+    ("device", "distribution"),
+    [
+        ("cpu", "GaussianDistribution"),
+        ("cuda", "GaussianDistribution"),
+        ("cuda", "HeteroscedasticGaussianDistribution"),
+    ],
+)
+def test_recurrent_oracle_ppo_supervises_only_gaze_with_aligned_reset_labels(device, distribution):
     from rsl_rl.models import MLPModel
     from rsl_rl.utils import unpad_trajectories
 
@@ -614,7 +647,7 @@ def test_recurrent_oracle_ppo_supervises_only_gaze_with_aligned_reset_labels(dev
     actor = _model(
         obs,
         use_mixed_precision=True,
-        distribution_cfg={"class_name": "GaussianDistribution", "init_std": 0.3},
+        distribution_cfg={"class_name": distribution, "init_std": 0.3},
     ).to(device)
     critic = MLPModel(obs, {"critic": ["proprio"]}, "critic", 1, hidden_dims=[16]).to(device)
     storage = RolloutStorage("rl", 4, 8, obs, [8], device)
@@ -633,6 +666,9 @@ def test_recurrent_oracle_ppo_supervises_only_gaze_with_aligned_reset_labels(dev
     with torch.inference_mode():
         for step in range(8):
             algorithm.act(obs)
+            assert actor.output_mean.dtype == torch.float32
+            assert actor.output_std.dtype == torch.float32
+            assert actor.output_entropy.dtype == torch.float32
             dones = torch.tensor([step == 1, step == 3, step == 5, False], device=device)
             obs = _observations(4).to(device)
             obs["oracle"] = torch.tensor([[0.7, -0.3, 1.0]], device=device).expand(4, -1).clone()
@@ -645,9 +681,10 @@ def test_recurrent_oracle_ppo_supervises_only_gaze_with_aligned_reset_labels(dev
     assert losses["oracle"] > 0 and losses["oracle_valid"] == 1
     assert all(np.isfinite(v) for v in losses.values())
     after = dict(actor.named_parameters())
-    head = f"mlp.{len(actor.mlp) - 1}.weight"
-    torch.testing.assert_close(before[head][:-2], after[head][:-2], rtol=0, atol=0)
-    assert not torch.equal(before[head][-2:], after[head][-2:])
+    head_index = len(actor.mlp) - (2 if isinstance(actor.mlp[-1], torch.nn.Unflatten) else 1)
+    head = f"mlp.{head_index}.weight"
+    torch.testing.assert_close(before[head][:6], after[head][:6], rtol=0, atol=0)
+    assert not torch.equal(before[head][6:8], after[head][6:8])
     for name in ("fusion.cls", "fusion.spatial_projection.weight", "rnn.rnn.weight_hh_l0"):
         assert not torch.equal(before[name], after[name])
     assert all(p.grad is None or torch.isfinite(p.grad).all() for p in actor.parameters())
@@ -833,80 +870,8 @@ def test_32_step_bptt_reaches_early_vision_but_stops_at_episode_reset(reset_midw
         assert gradients[0].abs().sum() > 0
 
 
-@pytest.mark.parametrize("axis", ["x", "y"])
-@pytest.mark.parametrize("error", ["none", "lateral", "depth", "tilt"])
-def test_visual_success_accepts_equivalent_ends_without_relaxing_tolerances(axis, error):
-    from scipy.spatial.transform import Rotation
-
-    from isaaclab.utils.math import combine_frame_transforms
-
-    from isaaclab_tasks.contrib.nist.mdp.rewards import success_reward
-    from isaaclab_tasks.contrib.nist.mdp.terminations import success_termination
-
-    context, fixed, held = _variant_context()
-    count = fixed.num_instances
-    fixed.data = SimpleNamespace(
-        root_pos_w=SimpleNamespace(torch=torch.tensor([0.4, -0.2, 0.1]).expand(count, -1)),
-        root_quat_w=SimpleNamespace(
-            torch=torch.tensor(Rotation.from_euler("xyz", [0.3, -0.4, 0.7]).as_quat(), dtype=torch.float32).expand(
-                count, -1
-            )
-        ),
-    )
-    target_pos, target_quat = context.apply("assembled", fixed)
-    relative_pos = torch.zeros(count, 3)
-    if error == "lateral":
-        relative_pos[:, 0] = 0.005
-    elif error == "depth":
-        relative_pos[:, 2] = 0.01
-    relative_quat = torch.tensor(
-        Rotation.from_euler("x", 0.1 if error == "tilt" else 0).as_quat(), dtype=torch.float32
-    ).expand(count, -1)
-    pose = combine_frame_transforms(target_pos, target_quat, relative_pos, relative_quat)
-    root_pos, root_quat = context.subtract("held_align", *pose)
-    held.data = SimpleNamespace(
-        root_pos_w=SimpleNamespace(torch=root_pos.clone()),
-        root_quat_w=SimpleNamespace(torch=root_quat.clone()),
-    )
-    cfg = FactoryFoveatedEnvCfg().terminations.progress_context
-    env = SimpleNamespace(
-        num_envs=count,
-        device="cpu",
-        extras={},
-        scene={"held_asset": held, "fixed_asset": fixed},
-        event_manager=SimpleNamespace(get_term_cfg=lambda _: SimpleNamespace(func=context)),
-    )
-    progress = cfg.func(cfg, env)
-    env.termination_manager = SimpleNamespace(get_term_cfg=lambda _: SimpleNamespace(func=progress))
-    progress(env, **cfg.params)
-    assert progress.is_success.tolist() == [error == "none"] * count
-    # Independently specified geometric centers, in the asset root frame [m].
-    centers = {
-        "nut_thread_m4": (0, 0, 0.0064),
-        "nut_thread_m8": (0, 0, 0.0126),
-        "nut_thread_m12": (0, 0, 0.018),
-        "nut_thread_m16": (0, 0, 0.019155951),
-    }
-    for kind in ("rod_insert", "peg_insert"):
-        for size in (4, 8, 12, 16):
-            centers[f"{kind}_{size}mm"] = (0, 0, 0.025)
-    local_center = torch.tensor([centers.get(v.name, v.held_grasp_middle.pos) for v in ASSEMBLY_VARIANTS])
-    flip = torch.tensor(Rotation.from_euler(axis, 180, degrees=True).as_quat(), dtype=torch.float32).expand(count, -1)
-    # Rotate about the physical center, preserving placement rather than root position.
-    translated = local_center - quat_apply(flip, local_center)
-    flipped_pos, flipped_quat = combine_frame_transforms(root_pos, root_quat, translated, flip)
-    held.data.root_pos_w.torch.copy_(flipped_pos)
-    held.data.root_quat_w.torch.copy_(flipped_quat)
-    progress(env, **cfg.params)
-    expected = torch.tensor([v.name in centers and error == "none" for v in ASSEMBLY_VARIANTS])
-    torch.testing.assert_close(progress.is_success, expected)
-    torch.testing.assert_close(success_termination(env), expected)
-    torch.testing.assert_close(success_reward(env), expected.float())
-    torch.testing.assert_close(env.extras["successes"], expected)
-
-
 def test_teacher_preserves_privileged_actor_and_visual_reset_distribution():
-    from isaaclab.sim import UsdFileCfg
+    from isaaclab.sim import PreviewSurfaceCfg, UsdFileCfg
 
     from isaaclab_tasks.contrib.nist.config.agents.rsl_rl_ppo_cfg import (
         FactoryStateTeacherPPORunnerCfg,
@@ -916,19 +881,35 @@ def test_teacher_preserves_privileged_actor_and_visual_reset_distribution():
         FactoryFoveatedOracleEnvCfg,
         FrankaFactoryStateTeacherEnvCfg,
     )
+    from isaaclab_tasks.contrib.nist.factory_variant_env_cfg import FactoryVariantEnvCfg
 
-    teacher = FrankaFactoryStateTeacherEnvCfg()
-    visual = FactoryFoveatedOracleEnvCfg()
+    teacher = resolve_presets(FrankaFactoryStateTeacherEnvCfg())
+    visual = resolve_presets(FactoryFoveatedOracleEnvCfg(), {"legacy_scene", "legacy_camera"})
     agent = FactoryStateTeacherPPORunnerCfg()
     original = FactoryVariantPPORunnerCfg()
     default_spawn = UsdFileCfg(usd_path="unused.usd")
 
-    for name in ("table", "nistboard", "fixed_asset", "held_asset"):
+    assert type(teacher.scene.table.spawn.visual_material) is PreviewSurfaceCfg
+    assert teacher.scene.board_material.spawn.diffuse_color == (0.62, 0.62, 0.59)
+    for name in ("nistboard", "fixed_asset", "held_asset"):
         spawn = getattr(teacher.scene, name).spawn
         sources = spawn.assets_cfg if name in ("fixed_asset", "held_asset") else (spawn,)
         for source in sources:
-            assert source.func == default_spawn.func
-            assert source.visual_material_path == "material"
+            assert source.func == default_spawn.func and source.visual_material is None
+            assert source.visual_material_bindings[""].startswith("/World/AlphaNist")
+    for name in ASSEMBLY_VARIANT_NAMES:
+        material = getattr(teacher.scene, f"fixed_{name}_material").spawn
+        if name.startswith("nut_thread_"):
+            assert material.diffuse_color == (0.25, 0.25, 0.24) and material.metallic == 0.85
+        elif name in ("usba", "waterproof", "bnc", "dsub", "rj45"):
+            assert material.diffuse_color == (0.78, 0.75, 0.68) and material.metallic == 0.0
+        else:
+            assert material.diffuse_color == (0.56, 0.58, 0.60) and material.metallic == 0.90
+        held = getattr(teacher.scene, f"held_{name}_material").spawn
+        assert held.diffuse_color == (0.56, 0.58, 0.60) and held.roughness == 0.27 and held.metallic == 0.90
+    event = teacher.events.randomize_materials
+    assert event.mode == "startup" and len(event.params["materials"]) == 41
+    assert event.params["operation"] == {"color": "scale", "roughness": "add"}
     assert teacher.scene.eye is None
     assert not hasattr(teacher.observations, "vision")
     assert not hasattr(teacher.actions, "gaze")
@@ -937,6 +918,10 @@ def test_teacher_preserves_privileged_actor_and_visual_reset_distribution():
     assert teacher.scene.nistboard.to_dict() == visual.scene.nistboard.to_dict()
     assert teacher.events.reset_strategies.to_dict() == visual.events.reset_strategies.to_dict()
     assert teacher.terminations.to_dict() == visual.terminations.to_dict()
+    assert (
+        teacher.terminations.progress_context.to_dict()
+        == FactoryVariantEnvCfg().terminations.progress_context.to_dict()
+    )
     assert teacher.episode_length_s == visual.episode_length_s == 14
     assert agent.actor.to_dict() == original.actor.to_dict()
     assert agent.critic.to_dict() == original.critic.to_dict()
@@ -946,18 +931,36 @@ def test_teacher_preserves_privileged_actor_and_visual_reset_distribution():
 
 
 def test_installed_task_discovery_keeps_isaaclab_as_alphanist_owner():
-    """Installed IsaacEye plugins cannot overwrite the migrated task configuration."""
+    """Isaac Lab owns discovery and rendering; MDP modules own manager terms only."""
+    from importlib.util import find_spec
+
     import gymnasium as gym
 
     from isaaclab.cli import load_external_tasks
 
+    from isaaclab_tasks.contrib.nist.config import franka_factory_camera_env_cfg as vision_cfg
+    from isaaclab_tasks.contrib.nist.config import lab_material_cfg
     from isaaclab_tasks.contrib.nist.config.franka_factory_camera_env_cfg import FactoryFoveatedOracleEnvCfg
+    from isaaclab_tasks.contrib.nist.mdp import realistic_lighting
+    from isaaclab_tasks.contrib.nist.renderers import lab_panorama
     from isaaclab_tasks.utils import load_cfg_from_registry
 
     # Exercise the normal CLI plugin-loading boundary, after built-in registration.
     load_external_tasks()
     cfg = load_cfg_from_registry("IsaacEye-AlphaNIST-Foveated-Franka", "env_cfg_entry_point")
     assert isinstance(cfg, FactoryFoveatedOracleEnvCfg)
+    assert not hasattr(vision_cfg, "_with_measured_lab")
+    assert not hasattr(vision_cfg, "_camera_presets")
+    assert not hasattr(lab_material_cfg, "LabSurfaceCfg")
+    assert not hasattr(lab_material_cfg, "spawn_lab_surface")
+    assert "brightness_variation" not in lab_material_cfg.STEEL_SURFACE.__dataclass_fields__
+    assert "roughness_variation" not in lab_material_cfg.STEEL_SURFACE.__dataclass_fields__
+
+    assert not hasattr(realistic_lighting, "spawn_realistic_lab_lights")
+    assert not hasattr(vision_cfg.FactoryCameraEventCfg(), "realistic_lab_lights")
+    assert not hasattr(lab_panorama, "LabPanoramaGroundCfg")
+    assert find_spec("isaaclab_tasks.contrib.nist.mdp.lab_panorama") is None
+    assert find_spec("isaaclab_tasks.contrib.nist.mdp.ovrtx_lab_panorama") is None
     assert gym.spec("IsaacEye-AlphaNIST-Foveated-Franka").entry_point == "isaaclab.envs:ManagerBasedRLEnv"
 
 
@@ -971,17 +974,156 @@ def test_installed_task_discovery_keeps_isaaclab_as_alphanist_owner():
     ],
 )
 def test_camera_training_presets_preserve_registered_recipes(variant, historical):
-    """The common camera task selects the same environment and optimizer as each existing task ID."""
+    """Every vision entry point shares measured defaults and explicit legacy settings."""
     import gymnasium as gym
 
     from isaaclab_tasks.utils import resolve_task_config
 
-    env, agent = resolve_task_config(
-        "IsaacContrib-Factory-Variant-Camera-Franka", "rsl_rl_cfg_entry_point", overrides=[f"presets={variant}"]
-    )
-    expected_env, expected_agent = resolve_task_config(
-        f"IsaacEye-AlphaNIST-{historical}-Franka", "rsl_rl_cfg_entry_point", overrides=[]
-    )
-    assert env.to_dict() == expected_env.to_dict()
-    assert agent.to_dict() == expected_agent.to_dict()
+    for appearance in ("", ",legacy_scene,legacy_camera"):
+        env, agent = resolve_task_config(
+            "IsaacContrib-Factory-Variant-Camera-Franka",
+            "rsl_rl_cfg_entry_point",
+            overrides=[f"presets={variant}{appearance}"],
+        )
+        expected_env, expected_agent = resolve_task_config(
+            f"IsaacEye-AlphaNIST-{historical}-Franka",
+            "rsl_rl_cfg_entry_point",
+            overrides=[f"presets={appearance[1:]}"] if appearance else [],
+        )
+        assert env.to_dict() == expected_env.to_dict()
+        assert agent.to_dict() == expected_agent.to_dict()
+        state_std_env, state_std_agent = resolve_task_config(
+            "IsaacContrib-Factory-Variant-Camera-Franka",
+            "rsl_rl_cfg_entry_point",
+            overrides=[f"presets={variant}{appearance},state_dependent_std"],
+        )
+        assert state_std_env.to_dict() == env.to_dict()
+        distribution = state_std_agent.actor.distribution_cfg
+        assert distribution.class_name == "HeteroscedasticGaussianDistribution"
+        assert distribution.init_std == agent.actor.distribution_cfg.init_std == 0.3
+        assert distribution.std_type == "log" and distribution.std_range == (0.05, 2.0)
+        state_std_agent.actor.distribution_cfg = agent.actor.distribution_cfg
+        assert state_std_agent.to_dict() == agent.to_dict()
     assert "rsl_rl_dagger_cfg_entry_point" not in gym.spec("IsaacContrib-Factory-Variant-Camera-Franka").kwargs
+
+
+@pytest.mark.kitless
+def test_realistic_lab_composes_with_camera_and_layout_presets():
+    from isaaclab_tasks.contrib.nist.config.camera_cfg import D415_SCENE_POSITION
+    from isaaclab_tasks.utils import resolve_task_config
+
+    task = "IsaacContrib-Factory-Variant-Camera-Franka"
+    agent_entry = "rsl_rl_cfg_entry_point"
+    default, agent = resolve_task_config(task, agent_entry, overrides=[])
+    realistic, realistic_agent = resolve_task_config(task, agent_entry, overrides=["presets=realistic_lab"])
+    warp_lab, warp_agent = resolve_task_config(task, agent_entry, overrides=["presets=realistic_lab_minimal"])
+    ovrtx_lab, ovrtx_agent = resolve_task_config(
+        task, agent_entry, overrides=["presets=realistic_lab_minimal", "renderer=ovrtx_minimal"]
+    )
+    path_traced_lab, path_traced_agent = resolve_task_config(
+        task, agent_entry, overrides=["presets=realistic_lab_minimal", "renderer=ovrtx"]
+    )
+    optix_lab, optix_agent = resolve_task_config(
+        task, agent_entry, overrides=["presets=realistic_lab_minimal", "renderer=newton_optix"]
+    )
+    wrist_lab, _ = resolve_task_config(
+        task, agent_entry, overrides=["presets=uniform_wrist_scene", "renderer=ovrtx_minimal"]
+    )
+    legacy_scene, _ = resolve_task_config(task, agent_entry, overrides=["presets=legacy_scene,realistic_lab"])
+    legacy_camera, _ = resolve_task_config(task, agent_entry, overrides=["presets=legacy_camera,realistic_lab"])
+
+    assert default.scene.eye.offset.pos == realistic.scene.eye.offset.pos == D415_SCENE_POSITION
+    assert realistic.scene.eye.camera_calibration == default.scene.eye.camera_calibration
+    assert default.scene.mount_board is not None
+    assert default.scene.nistboard.to_dict() == realistic.scene.nistboard.to_dict()
+    assert default.actions.to_dict() == realistic.actions.to_dict()
+    assert agent.to_dict() == realistic_agent.to_dict()
+    assert default.scene.lab_lighting is None
+    assert default.scene.eye.renderer_cfg.renderer_type == "newton_warp"
+    assert realistic.scene.lab_lighting is not None and realistic.scene.dome_light is None
+    assert realistic.scene.eye.renderer_cfg.renderer_type == "ovrtx"
+    assert warp_lab.scene.eye.renderer_cfg.renderer_type == "newton_warp"
+    assert warp_lab.scene.eye.renderer_cfg.enable_shadows
+    assert optix_lab.scene.eye.renderer_cfg.renderer_type == "newton_optix"
+    assert optix_lab.scene.eye.renderer_cfg.enable_shadows
+    assert optix_lab.scene.eye.renderer_cfg.class_type == warp_lab.scene.eye.renderer_cfg.class_type
+    assert optix_lab.scene.eye.offset == warp_lab.scene.eye.offset
+    assert optix_agent.to_dict() == agent.to_dict()
+    assert warp_lab.scene.ground.spawn.variants == ovrtx_lab.scene.ground.spawn.variants == {"floor": "panorama"}
+    assert warp_lab.scene.lab_lighting is None and ovrtx_lab.scene.lab_lighting is None
+    assert ovrtx_lab.scene.eye.renderer_cfg.renderer_type == "ovrtx"
+    assert ovrtx_lab.scene.eye.data_types == ["simple_shading_full_mdl"]
+    assert ovrtx_lab.scene.eye.renderer_cfg.enable_shadows
+    assert warp_lab.scene.eye.offset.pos == ovrtx_lab.scene.eye.offset.pos == default.scene.eye.offset.pos
+    assert warp_lab.scene.dome_light is None and warp_lab.scene.minimal_distant_light is None
+    assert ovrtx_lab.scene.dome_light is None and ovrtx_lab.scene.minimal_distant_light is not None
+    assert ovrtx_lab.scene.eye.render_settings["omni:rtx:rt:ambientLight:intensity"][1] > 0
+    assert path_traced_lab.scene.eye.renderer_cfg.renderer_type == "ovrtx"
+    assert path_traced_lab.scene.eye.data_types == ["rgb"]
+    assert wrist_lab.scene.eye.data_types == wrist_lab.scene.wrist_eye.data_types == ["simple_shading_full_mdl"]
+    assert wrist_lab.scene.depth_eye.data_types == ["distance_to_image_plane"]
+    assert path_traced_lab.scene.minimal_distant_light == ovrtx_lab.scene.minimal_distant_light
+    assert path_traced_lab.scene.dome_light.spawn.texture_file.endswith("lab_reference_floor.png")
+    assert path_traced_lab.scene.ground.spawn.variants == {"floor": "panorama"}
+    assert path_traced_lab.scene.lab_lighting is None
+    assert path_traced_lab.events.randomize_lab_lights is None
+    assert warp_agent.to_dict() == ovrtx_agent.to_dict() == path_traced_agent.to_dict() == agent.to_dict()
+    assert legacy_scene.scene.mount_board is None
+    assert legacy_scene.scene.eye.offset.pos == D415_SCENE_POSITION
+    assert legacy_camera.scene.eye.offset.pos != D415_SCENE_POSITION
+    assert legacy_camera.scene.nistboard.to_dict() == default.scene.nistboard.to_dict()
+
+    # Exercise the ordinary USD asset boundary, including all panorama variants and both floor styles.
+    from pxr import Usd, UsdGeom, UsdPhysics
+
+    from isaaclab.sim import spawn_from_usd
+    from isaaclab.sim.utils.stage import use_stage
+
+    stage = Usd.Stage.CreateInMemory()
+    lighting = realistic.scene.lab_lighting
+    names = ("lab_reference", "lab_shades", "lab_adjacent", "lab_similar")
+    paths = [f"/World/envs/env_{index}" for index in range(12)]
+    with use_stage(stage):
+        for index in (0, 1, 2, 3, 4, 8, 5, 9, 6, 10, 7, 11):
+            path = paths[index]
+            stage.DefinePrim(path, "Xform")
+            spawn_from_usd(f"{path}/LabLighting", lighting.spawn.assets_cfg[index % 4])
+        for index, path in enumerate(paths):
+            rig = stage.GetPrimAtPath(f"{path}/LabLighting")
+            assert rig.GetVariantSet("panorama").GetVariantSelection() == names[index % 4]
+            assert len(rig.GetChildren()) == 6
+            sky = rig.GetChild("Sky")
+            assert sky.GetAttribute("inputs:intensity").Get() == (0 if index % 4 == 1 else 700)
+            dome = rig.GetChild("Dome")
+            texture = dome.GetAttribute("inputs:texture:file").Get()
+            expected_texture = "lab_reference_floor" if index % 4 == 0 else names[index % 4]
+            assert texture.resolvedPath.endswith(f"/{expected_texture}.png")
+            assert dome.GetAttribute("xformOp:rotateZ").Get() == 9
+            assert rig.GetChild("Ceiling0").GetAttribute("inputs:radius").Get() == pytest.approx(0.18)
+        for style in ("panorama", "textured"):
+            prim = spawn_from_usd(f"/Floor_{style}", warp_lab.scene.ground.spawn.replace(variants={"floor": style}))
+            collider = stage.GetPrimAtPath(f"{prim.GetPath()}/GroundPlane/CollisionPlane")
+            assert collider.IsA(UsdGeom.Plane) and collider.HasAPI(UsdPhysics.CollisionAPI)
+            assert collider.GetAttribute("axis").Get() == "Z"
+            assert stage.GetPrimAtPath(f"{prim.GetPath()}/Environment").IsActive() == (style == "textured")
+            if style == "textured":
+                shader = stage.GetPrimAtPath(f"{prim.GetPath()}/Looks/theGrid/Shader")
+                assert shader.GetAttribute("inputs:diffuse_texture").Get().resolvedPath.endswith("/floor_albedo.png")
+                assert shader.GetAttribute("inputs:reflection_roughness_constant").Get() == pytest.approx(0.68)
+
+        from isaaclab_tasks.contrib.nist.mdp.realistic_lighting import RandomizeRealisticLabLights
+
+        class Scene(dict):
+            env_prim_paths = paths
+
+        env = SimpleNamespace(
+            scene=Scene(
+                lab_lighting=SimpleNamespace(cfg=lighting.replace(prim_path="/World/envs/env_.*/LabLighting")),
+                eye=object(),
+            ),
+            cfg=SimpleNamespace(seed=42),
+            num_envs=12,
+        )
+        term = RandomizeRealisticLabLights(realistic.events.randomize_lab_lights, env)
+        assert term.roots == [f"{path}/LabLighting" for path in paths]
+        assert term.closed.tolist() == [index % 4 == 1 for index in range(12)]

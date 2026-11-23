@@ -63,14 +63,19 @@ class FactoryPPORunnerCfg(RslRlOnPolicyRunnerCfg):
 
 @configclass
 class FactoryVariantPPORunnerCfg(FactoryPPORunnerCfg):
-    """PPO runner using SimBa and encoded variant point clouds."""
+    """SimBa/point-cloud PPO; select bounded exploration with ``presets=state_dependent_std``."""
 
     obs_groups = preset(
         default={"actor": ["policy", "perception"], "critic": ["policy", "perception"]},
         actor_critic={"actor": ["policy", "perception"], "critic": ["policy", "perception"]},
     )  # type: ignore
     actor = SimBaModelCfg(
-        distribution_cfg=RslRlMLPModelCfg.GaussianDistributionCfg(init_std=1.0, std_type="scalar"),
+        distribution_cfg=preset(
+            default=RslRlMLPModelCfg.GaussianDistributionCfg(init_std=1.0, std_type="scalar"),
+            state_dependent_std=RslRlMLPModelCfg.HeteroscedasticGaussianDistributionCfg(
+                init_std=1.0, std_type="log", std_range=(0.05, 2.0)
+            ),
+        ),
         obs_normalization=True,
         hidden_dim=256,
         num_blocks=2,

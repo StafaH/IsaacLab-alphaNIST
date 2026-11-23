@@ -16,19 +16,125 @@ import warp as wp
 import isaaclab.utils.math as math_utils
 from isaaclab.managers import EventTermCfg, ManagerTermBase, SceneEntityCfg
 
+from ..assembly_keypoints import KeyPointCfg, SymmetryOffsets
 from ..assembly_profile import AssemblyProfile
+from ..assembly_profile_cfg import DiscreteYawCfg
 from ..assembly_variants import ASSEMBLY_VARIANT_NAMES, ASSEMBLY_VARIANTS
 
 if TYPE_CHECKING:
     from isaaclab.assets import Articulation, RigidObject
     from isaaclab.envs import ManagerBasedRLEnv
 
-    from ..utils.pose_offset import Offset
-
 
 _OFFSET_NAMES = ("board", "fixed_tip", "held_align", "held_grasp_point", "held_grasp_middle", "assembled")
 _RANGE_NAMES = ("grasped", "grasped_centered")
 _AXES = ("x", "y", "z", "roll", "pitch", "yaw")
+
+
+@wp.kernel
+def _evaluate_insertion(
+    variant_ids: wp.array(dtype=wp.int32),
+    fixed: wp.array2d(dtype=wp.transformf),
+    held: wp.array2d(dtype=wp.transformf),
+    body_ids: wp.vec2i,
+    assembled: wp.array(dtype=wp.transformf),
+    assembled_in_tip: wp.array(dtype=wp.transformf),
+    candidates: wp.array2d(dtype=wp.transformf),
+    counts: wp.array(dtype=wp.int32),
+    axes: wp.array(dtype=wp.vec3f),
+    modes: wp.array(dtype=wp.int32),
+    observe: bool,
+    observations: wp.array(dtype=wp.transformf),
+    progress: wp.array(dtype=wp.vec4f),
+):
+    env_id = wp.tid()
+    variant = variant_ids[env_id] if variant_ids.shape[0] else 0
+    mode = modes[variant]
+    fixed_pose = fixed[env_id, body_ids[0]]
+    held_pose = held[env_id, body_ids[1]]
+    goal = assembled[variant]
+    fixed_q = wp.transform_get_rotation(fixed_pose)
+    goal_q = fixed_q * wp.transform_get_rotation(goal)
+    delta = wp.transform_get_translation(held_pose) - wp.transform_get_translation(fixed_pose)
+    delta -= wp.quat_rotate(fixed_q, wp.transform_get_translation(goal))
+    local_p = wp.quat_rotate_inv(goal_q, delta)
+    local_q = wp.quat_inverse(goal_q) * wp.transform_get_rotation(held_pose)
+
+    axis = axes[variant]
+    best = candidates[variant, 0]
+    best_q = local_q * wp.transform_get_rotation(best)
+    if mode > 0:
+        best_score = float(-2.0)
+        for j in range(counts[variant]):
+            candidate = candidates[variant, j]
+            q = local_q * wp.transform_get_rotation(candidate)
+            # Rank equivalent unit rotations without computing inverse trigonometric functions.
+            score = wp.abs(q[3])
+            if mode >= 2:
+                score = wp.dot(wp.quat_rotate(q, axis), axis)
+            if score > best_score:
+                best_score = score
+                best = candidate
+                best_q = q
+    pos = local_p + wp.quat_rotate(local_q, wp.transform_get_translation(best))
+
+    if observe:
+        if mode == 2:
+            # A declared continuous axis removes unobservable twist.
+            axial = axis * wp.dot(wp.vec3f(best_q[0], best_q[1], best_q[2]), axis)
+            twist = wp.normalize(wp.quatf(axial[0], axial[1], axial[2], best_q[3]))
+            best_q = best_q * wp.quat_inverse(twist)
+        pose = assembled_in_tip[variant] * wp.transformf(pos, best_q)
+        q = wp.transform_get_rotation(pose)
+        if mode >= 0 and q[3] < 0.0:
+            q = -q
+        observations[env_id] = wp.transformf(wp.transform_get_translation(pose), q)
+    else:
+        error = float(0.0)
+        x, y, z, w = best_q[0], best_q[1], best_q[2], best_q[3]
+        if mode <= 1:
+            error = 2.0 * wp.atan2(wp.length(wp.vec3f(x, y, z)), wp.abs(w))
+        else:
+            rotated = wp.quat_rotate(best_q, axis)
+            error = wp.atan2(wp.length(wp.cross(rotated, axis)), wp.dot(rotated, axis))
+        progress[env_id] = wp.vec4f(pos[0], pos[1], pos[2], error)
+
+
+def pack_insertion_geometry(
+    groups: list[torch.Tensor],
+    assembled: torch.Tensor,
+    tip: torch.Tensor,
+    axes: list[tuple[float, float, float]],
+    modes: list[int],
+    device: str,
+) -> tuple:
+    tip_pos, tip_quat = math_utils.subtract_frame_transforms(tip[:, :3], tip[:, 3:], assembled[:, :3], assembled[:, 3:])
+    width = max(map(len, groups))
+    poses = torch.stack([torch.cat((group, group[:1].expand(width - len(group), -1))) for group in groups])
+    return (
+        wp.from_torch(assembled.contiguous().to(device), dtype=wp.transformf),
+        wp.from_torch(torch.cat((tip_pos, tip_quat), dim=-1).to(device), dtype=wp.transformf),
+        wp.from_torch(poses.to(device), dtype=wp.transformf),
+        wp.array([len(group) for group in groups], dtype=wp.int32, device=device),
+        wp.array(axes, dtype=wp.vec3f, device=device),
+        wp.array(modes, dtype=wp.int32, device=device),
+    )
+
+
+def insertion_axis_and_mode(keypoint: KeyPointCfg, count: int) -> tuple[tuple[float, float, float], int]:
+    axis = next(
+        (
+            axis
+            for entry in keypoint.offsets
+            if isinstance(entry, SymmetryOffsets)
+            for axis, angles in entry.axis_angles
+            if not angles
+        ),
+        None,
+    )
+    # Fixed frame, discrete equivalents, or a continuous axial equivalence.
+    mode = 2 if axis else int(count > 1)
+    return axis or (0.0, 0.0, 1.0), mode
 
 
 class AssemblyVariantContext(ManagerTermBase):
@@ -61,7 +167,6 @@ class AssemblyVariantContext(ManagerTermBase):
                 ]
             )
         self._offsets = torch.tensor(offsets, device=env.device)
-        self._offsets_warp: wp.array(dtype=wp.transformf, ndim=2) | None = None
         pos, quat = self._offsets[..., :3], self._offsets[..., 3:]
         inv_quat = math_utils.quat_inv(quat.reshape(-1, 4)).view_as(quat)
         inv_pos = -math_utils.quat_apply(inv_quat.reshape(-1, 4), pos.reshape(-1, 3)).view_as(pos)
@@ -81,7 +186,22 @@ class AssemblyVariantContext(ManagerTermBase):
         self._grasp_diameters = torch.tensor(
             [variant.held_grasp_diameter for variant in ASSEMBLY_VARIANTS], device=env.device
         )
-        self._profiles = tuple(AssemblyProfile(variant.profile) for variant in ASSEMBLY_VARIANTS)
+        self._profiles = tuple(
+            AssemblyProfile(
+                variant.profile.replace(
+                    segments=[
+                        segment.replace(start_sampler=None)
+                        if isinstance(segment.start_sampler, DiscreteYawCfg)
+                        else segment
+                        for segment in variant.profile.segments
+                    ]
+                )
+            )
+            for variant in ASSEMBLY_VARIANTS
+        )
+        self._prepare_symmetry(env.device)
+        self.insertion_progress = wp.empty(env.num_envs, dtype=wp.vec4f, device=env.device)
+        self.insertion_progress_torch = wp.to_torch(self.insertion_progress)
         self._next_variant_ids = torch.zeros(env.num_envs, dtype=torch.int32, device=env.device)
 
     @property
@@ -93,16 +213,6 @@ class AssemblyVariantContext(ManagerTermBase):
     def variant_ids_warp(self) -> wp.array(dtype=wp.int32):
         """Current assembly indices in Newton-native storage."""
         return self.fixed_asset.mesh_variant_ids.warp
-
-    def offset_warp(self, offset: Offset | str) -> wp.array(dtype=wp.transformf):
-        """Frame poses, with position [m] and quaternion xyzw, in mesh-variant order."""
-        if not isinstance(offset, str):
-            return wp.full(
-                self.num_variants, wp.transformf(*offset.pose), dtype=wp.transformf, device=self.fixed_asset.device
-            )
-        if self._offsets_warp is None:
-            self._offsets_warp = wp.from_torch(self._offsets, dtype=wp.transformf)
-        return self._offsets_warp[:, _OFFSET_NAMES.index(offset)]
 
     def __call__(
         self,
@@ -153,6 +263,85 @@ class AssemblyVariantContext(ManagerTermBase):
         if env_ids is not None:
             pos, quat = pos[env_ids], quat[env_ids]
         return self.combine(name, pos, quat, env_ids)
+
+    def _prepare_symmetry(self, device: str) -> None:
+        """Derive reset and grasp frames from every complete insertion candidate, never only the first offset."""
+        insertion = []
+        keypoints = {name: [] for name in ("held_align", "held_grasp_point", "held_grasp_middle")}
+        axes, modes = [], []
+        for variant in ASSEMBLY_VARIANTS:
+            poses = variant.insertion_keypoint.offsets_group()
+            insertion.append(poses)
+            reference = variant.held_align
+            if variant.seating_face_height is not None:
+                reference = reference.replace(pos=(*reference.pos[:2], variant.seating_face_height))
+            # Each candidate defines a full rigid transform C_i * inverse(reference).
+            transforms = reference.subtract(poses[:, :3], poses[:, 3:])
+            for name, offset in (
+                ("held_align", variant.held_align),
+                ("held_grasp_point", variant.held_grasp_point),
+                ("held_grasp_middle", variant.held_grasp_middle),
+            ):
+                pos, quat = offset.combine(*transforms)
+                keypoints[name].append(torch.cat((pos, quat), dim=-1))
+            axis, mode = insertion_axis_and_mode(variant.insertion_keypoint, len(poses))
+            axes.append(axis)
+            modes.append(mode)
+
+        tip = self._offsets[:, _OFFSET_NAMES.index("fixed_tip")]
+        assembled = self._offsets[:, _OFFSET_NAMES.index("assembled")]
+        self.insertion_geometry = pack_insertion_geometry(insertion, assembled, tip, axes, modes, device)
+        self._keypoint_tables = {}
+        for name, groups in keypoints.items():
+            width = max(len(group) for group in groups)
+            poses = torch.stack([torch.cat((group, group[:1].expand(width - len(group), -1))) for group in groups])
+            counts = torch.tensor([len(group) for group in groups], device=device)
+            self._keypoint_tables[name] = poses.to(device), counts
+
+    def closest_insertion(self) -> tuple[torch.Tensor, torch.Tensor]:
+        """Return the selected insertion position and angular error in the assembled frame."""
+        wp.launch(
+            _evaluate_insertion,
+            dim=self.num_envs,
+            inputs=[
+                self.variant_ids_warp,
+                self.fixed_asset.data.body_link_pose_w.warp,
+                self.held_asset.data.body_link_pose_w.warp,
+                wp.vec2i(0, 0),
+                *self.insertion_geometry,
+                False,
+            ],
+            outputs=[None, self.insertion_progress],
+            device=self.device,
+        )
+        return self.insertion_progress_torch[:, :3], self.insertion_progress_torch[:, 3]
+
+    def closest_grasp_middle(
+        self, reference_quat: torch.Tensor, env_ids: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """Choose the grasp frame requiring the least rotation from the current gripper."""
+        candidates = self._keypoint_tables["held_grasp_middle"][0][self._rows(env_ids)]
+        pos, quat = self.held_asset.data.root_pos_w.torch[env_ids], self.held_asset.data.root_quat_w.torch[env_ids]
+        pos, quat = math_utils.combine_frame_transforms(
+            pos[:, None].expand_as(candidates[..., :3]),
+            quat[:, None].expand_as(candidates[..., 3:]),
+            candidates[..., :3],
+            candidates[..., 3:],
+        )
+        rows = torch.arange(len(env_ids), device=pos.device)
+        best = (quat * reference_quat[:, None]).sum(dim=-1).abs().argmax(dim=1)
+        return pos[rows, best], quat[rows, best]
+
+    def subtract_sampled_keypoint(
+        self, name: str, pos: torch.Tensor, quat: torch.Tensor, env_ids: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """Solve a root pose using one valid equivalent keypoint per reset environment."""
+        ids = self._rows(env_ids)
+        poses, counts = self._keypoint_tables[name]
+        choices = (torch.rand(len(env_ids), device=pos.device) * counts[ids]).long()
+        selected = poses[ids, choices]
+        inverse = math_utils.quat_inv(selected[:, 3:])
+        return math_utils.combine_frame_transforms(pos, quat, -math_utils.quat_apply(inverse, selected[:, :3]), inverse)
 
     def pose_range(self, name: str, env_ids: torch.Tensor) -> torch.Tensor:
         """Return per-environment pose ranges in xyz/rpy order."""

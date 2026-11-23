@@ -4,16 +4,20 @@ orphan: true
 
 # AlphaNIST state-policy training
 
-Run from the repository root with the training environment installed. Examples
-use one GPU and 4,096 environments; reduce that count for a smoke run.
-For examples using them, integrate the features still in open MRs: sampling #7,
-nut seating #8, endpoint/nut-face augmentation #9/#10, and command limits/history #11.
+These recipes use the task IDs and presets on `main`. Run from the repository
+root after installing the state/vision dependencies and W&B logger:
 
-Define once in your shell:
+```bash
+uv sync --locked --extra alphanist --extra wandb
+```
+
+Define this helper for single-GPU training with 4,096 environments. It selects
+`octi-alpha-nist` explicitly; authenticate W&B before launching.
 
 ```bash
 train_state() {
-  uv run --extra alphanist isaaclab train --rl_library rsl_rl --num_envs 4096 --logger tensorboard "$@"
+  uv run --no-sync isaaclab train --rl_library rsl_rl --num_envs 4096 \
+    --logger wandb --log_project_name octi-alpha-nist "$@"
 }
 ```
 
@@ -21,105 +25,124 @@ train_state() {
 
 `IsaacEye-AlphaNIST-StateTeacher-Franka` is a camera-free state/geometry teacher
 recipe for visual-policy workflows, derived from `IsaacContrib-Factory-Variant-Franka`.
-It retains all 20 assemblies and seven reset phases, with the same observations,
-actions, rewards, physics settings and SimBa/Gaussian policy. Its differences are:
+Both retain all 20 assemblies and seven reset phases, the variant policy
+observations, standard actions and rewards, Newton/MuJoCo Warp physics, and
+SimBa/Gaussian PPO. Both use the shared symmetry definitions for observations,
+reset geometry, and success evaluation. StateTeacher differs in these ways:
 
 - **Reset bank:** 2,000 stored states instead of 32,760.
-- **Layout and appearance:** centers the board at `(0.65, 0, 0.0206)` metres,
-  removes fixed-asset x/y/yaw reset perturbations, and sets display materials.
+- **Layout and appearance:** centers the board at `(0.65, 0, NIST_BOARD_TOP_HEIGHT)`
+  metres, where the current height is `0.0305`, removes fixed-asset x/y/yaw reset
+  perturbations, and configures board/part materials with startup randomization.
 - **Part starts and screening:** changes configured pick/random part-position
   ranges to x `[0.48, 0.8]`, y `[-0.15, 0.15]`, z `[0.035, 0.15]` metres,
-  and uses tighter reset-bank workspace acceptance bounds.
-- **Success:** selects `SymmetricVariantProgress` instead of
-  `variant_progress_context`, including equivalent rod/peg insertion ends and
-  ignored axial yaw. Optional face-independent nut seating still requires #8.
+  and tightens reset-bank workspace acceptance bounds.
 - **Grasp tracking:** adds left/right fingertip contact sensors and grasp-fixation
-  tracking for the visual/gaze workflows; that tracking term does not end episodes.
-- **Launch/logging defaults:** 64 environments instead of 4,096; W&B project
-  `fovi-alpha-nist` and experiment `nist_state_teacher_ppo`; checkpoint interval
-  100 instead of 200 updates. The shell helper above overrides environment count
-  and logger for every example.
+  tracking for visual/gaze workflows. The tracking term does not end episodes.
+- **Launch/logging defaults:** 64 environments instead of 4,096; W&B logging,
+  experiment `nist_state_teacher_ppo`, and checkpoint interval 100 instead of
+  200 updates. The helper above explicitly sets the environment count, logger,
+  and W&B project.
 
-## 1. Full AlphaNIST baseline
+The teacher recipe is declared in
+[`franka_factory_camera_env_cfg.py`](../source/isaaclab_tasks/isaaclab_tasks/contrib/nist/config/franka_factory_camera_env_cfg.py),
+including its camera-free scene. Its layout differs from the measured lab scene
+used by the camera recipes; selecting StateTeacher does not enable a camera.
+
+## 1. Factory-Variant baseline
 
 ```bash
 train_state --task IsaacContrib-Factory-Variant-Franka
 ```
 
-Uses the full Factory-Variant scene/reset distribution: 20 assemblies, seven
-reset phases and a 32,760-state bank. This is the base for the feature recipes below.
-Following are independent feature selections; §7 combines them.
+Uses 20 assemblies, seven reset phases, a 32,760-state bank, and Newton/MuJoCo
+Warp. Symmetry is already enabled through the shared assembly declarations;
+there is no separate success-term override to add.
 
-## 2. Symmetry-aware success
-
-Add `SymmetricVariantProgress` to the full baseline:
+## 2. Rate-limited gripper and arm clipping
 
 ```bash
 train_state --task IsaacContrib-Factory-Variant-Franka \
-  env.terminations.progress_context.func=isaaclab_tasks.contrib.nist.mdp.terminations:SymmetricVariantProgress
+  presets=rate_limited_gripper
 ```
 
-This evaluates equivalent rod/peg insertion ends and ignores their axial yaw.
-Face-independent nut seating is an additional option from #8, enabled in §6/§7.
+The action preset accepts gripper changes at 1 Hz and clips processed arm
+increments to the configured per-joint bounds. It retains the baseline
+observations and rewards.
 
-## 3. Rate-limited gripper + controller awareness
+## 3. Controller-aware observations and rewards
 
 ```bash
 train_state --task IsaacContrib-Factory-ControllerAware-Franka
 ```
 
-Uses a 1 Hz gripper, controller observations and arm/switch costs; #11 adds arm
-command limits and capped arm-history observations. Exploration remains standard Gaussian.
+Includes the actions from §2, normalized joint-velocity and gripper-controller
+observations, clipped arm-command history, arm-only action costs, and an
+accepted-gripper-switch penalty. Exploration remains the default global-std
+Gaussian policy.
 
 ## 4. State-dependent exploration
 
 ```bash
-train_state --task IsaacContrib-Factory-State-Heteroscedastic-Franka
+train_state --task IsaacContrib-Factory-Variant-Franka \
+  presets=state_dependent_std
 ```
 
-Adds state-dependent arm Gaussian standard deviations, bounded to [0.05, 2.0],
-to the controller-aware environment in §3.
+Selects the native heteroscedastic Gaussian distribution in the ordinary
+variant runner. It predicts bounded log standard deviations, giving action
+standard deviations in `[0.05, 2.0]`, and retains the state recipe's initial
+noise of `1.0`. It does not select controller-aware observations, rewards,
+gripper decision masking, or arm clipping.
 
-## 5. Add the sampling mixture
+The same preset works with the existing visual PPO tasks, retaining their
+initial noise of `0.3`. Their camera and environment configurations are unchanged
+by the exploration preset.
+
+## 5. Combine controller awareness and state-dependent exploration
 
 ```bash
 train_state --task IsaacContrib-Factory-ControllerAware-Franka \
-  env.events.reset_strategies.params.uniform_cell_mix=0.2
+  presets=state_dependent_std --max_iterations 50000 --seed 42
 ```
 
-Uses 80% adaptive sampling + 20% uniform coverage over populated assembly/phase cells.
+Combines §3 with the native distribution from §4. It retains the reference PPO
+settings of 32 rollout steps, four minibatches, and five learning epochs.
+The run starts fresh unless resume options are explicitly supplied.
 
-## 6. Enable reset augmentation
+`IsaacContrib-Factory-State-Heteroscedastic-Franka` is a different, specialized
+recipe: it uses `FactoryStateDecisionActor` and a decision-aware distribution.
+Its arm noise is state-dependent; its gripper noise is global, and gripper
+likelihood, entropy, and KL contributions are masked during controller cooldown.
+Use that task only when this decision-aware policy behavior is intended. It is
+not an alias for the generic exploration preset above.
+
+## Sampling and reset defaults
+
+Factory-Variant samples its reset bank using the configured beta success-guided
+strategy (`target=0.66`, `kappa=1.0`) with `eps=1e-4` as a soft probability floor.
+That floor is not a fixed 20% uniform mixture over populated assembly/phase cells.
+The proposed `uniform_cell_mix` option is not on `main`.
+
+Reset geometry uses the shared assembly profiles and symmetry definitions.
+The former `augment_endpoints`, `augment_nut_faces`, `SymmetricVariantProgress`,
+and `nut_seating` overrides are not current configuration options. Do not add
+those overrides to these commands. Assembly-specific equivalences belong in the
+shared symmetry declarations rather than a second success implementation.
+
+## Multiple GPUs
+
+For 16,384 total environments on four GPUs, launch the same task under torchrun
+with 4,096 environments per process:
 
 ```bash
-train_state --task IsaacContrib-Factory-ControllerAware-Franka \
-  env.events.reset_strategies.params.augment_endpoints=true \
-  env.events.reset_strategies.params.augment_nut_faces=true \
-  env.terminations.progress_context.func=isaaclab_tasks.contrib.nist.mdp.terminations:SymmetricVariantProgress \
-  env.terminations.progress_context.params.nut_seating=true
+uv run --no-sync python -m torch.distributed.run \
+  --standalone --nnodes 1 --nproc_per_node 4 --module isaaclab train \
+  --distributed --task IsaacContrib-Factory-ControllerAware-Franka \
+  --rl_library rsl_rl --num_envs 4096 --max_iterations 50000 --seed 42 \
+  --logger wandb --log_project_name octi-alpha-nist \
+  presets=state_dependent_std
 ```
 
-Screens rod/peg endpoint and nut-face copies during initial bank collection, then
-samples them at resets. The last two overrides select compatible face-independent
-nut success from #8 (default lateral/penetration tolerances: 0.5 mm).
-
-## 7. All features (November-like)
-
-```bash
-train_state --task IsaacContrib-Factory-State-Heteroscedastic-Franka \
-  --max_iterations 50000 \
-  agent.seed=42 env.seed=42 agent.save_interval=500 agent.resume=false \
-  env.events.reset_strategies.params.uniform_cell_mix=0.2 \
-  env.events.reset_strategies.params.augment_endpoints=true \
-  env.events.reset_strategies.params.augment_nut_faces=true \
-  env.terminations.progress_context.func=isaaclab_tasks.contrib.nist.mdp.terminations:SymmetricVariantProgress \
-  env.terminations.progress_context.params.nut_seating=true
-```
-
-The state recipe supplies 32 rollout steps, four minibatches, five learning epochs
-and arm standard deviations bounded to [0.05, 2.0].
-
-For multiple GPUs, change `isaaclab train` in the helper to
-`isaaclab train_multigpu --num_gpus N`; environment counts are per GPU. The reference
-used four nodes × four GPUs. These commands retain the default PhysX backend;
-append `presets=newton_mjwarp` to select kitless Newton instead.
+For multiple nodes, use the same process count per node and supply the shared
+rendezvous address and node rank. `--num_envs` is per process: four nodes with
+four GPUs each need `--num_envs 1024` for 16,384 total environments.

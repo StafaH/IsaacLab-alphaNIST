@@ -4,16 +4,67 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 
-"""Calibrated camera rigs for the AlphaNIST visual training variants."""
+"""Calibrated camera rigs and declarative rendering choices for AlphaNIST.
+
+Declare preset alternatives as configuration fields; do not construct preset trees in helper functions.
+"""
 
 import math
 
 from isaaceye.sensors import FoveatedTiledCameraCfg
 from isaaceye.sensors.calibrated_camera import CalibratedTiledCameraCfg
-from isaaclab_newton.renderers import NewtonWarpRendererCfg
+from isaaclab_newton.renderers import NewtonOptixRendererCfg, NewtonWarpRendererCfg
+from isaaclab_ov.renderers import OVRTXRendererCfg
 
 from isaaclab.sensors import CameraCfg
 from isaaclab.sim import PinholeCameraCfg
+from isaaclab.utils import configclass
+
+from isaaclab_tasks.utils import PresetCfg, preset
+
+from ..renderers.lab_panorama import OptixLabPanoramaRendererCfg, WarpLabPanoramaRendererCfg
+
+
+@configclass
+class FactoryRendererCfg(PresetCfg):
+    """Standard renderer selections shared by calibrated color and depth cameras."""
+
+    newton_warp = NewtonWarpRendererCfg(enable_textures=False, max_distance=5.0)
+    newton_optix = NewtonOptixRendererCfg(enable_textures=False, max_distance=5.0)
+    ovrtx = OVRTXRendererCfg()
+    ovrtx_minimal = ovrtx
+    realistic_lab = ovrtx
+    default = newton_warp
+
+
+@configclass
+class FactoryColorRendererCfg(PresetCfg):
+    """Declare appearance first so renderer selectors always choose concrete renderer configs."""
+
+    _lab_warp = WarpLabPanoramaRendererCfg()
+    default = FactoryRendererCfg()
+    realistic_lab_minimal = FactoryRendererCfg(
+        default=_lab_warp,
+        newton_warp=_lab_warp,
+        newton_optix=OptixLabPanoramaRendererCfg(),
+        ovrtx_minimal=OVRTXRendererCfg(
+            class_type="isaaclab_tasks.contrib.nist.renderers.ovrtx_lab_panorama:OVRTXLabPanoramaRenderer",
+            enable_shadows=True,
+        ),
+    )
+
+
+COLOR_CAMERA_DATA_TYPES = preset(default=["rgb"], ovrtx_minimal=["simple_shading_full_mdl"])
+COLOR_CAMERA_RENDER_SETTINGS = preset(
+    default={},
+    realistic_lab_minimal=preset(
+        default={},
+        ovrtx_minimal={
+            "omni:rtx:rt:ambientLight:color": ("Color3f", (1.0, 1.0, 1.0)),
+            "omni:rtx:rt:ambientLight:intensity": ("Float", 0.2),
+        },
+    ),
+)
 
 # Basler daA1920-160uc / CIL926 raw lens, measured 2026-09-22 in Dex.
 # Intrinsics source: robot-control config/basler/rizon_sharpa_basler_center.yaml,
@@ -113,10 +164,7 @@ D415_SCENE_ROTATION = (0.4981544718310786, 0.01978322448030471, -0.0079582910654
 
 FOVEATED_CAMERA_CFG = FoveatedTiledCameraCfg(
     prim_path="{ENV_REGEX_NS}/SceneEye",
-    renderer_cfg=NewtonWarpRendererCfg(
-        enable_textures=False,
-        max_distance=5.0,
-    ),
+    renderer_cfg=FactoryRendererCfg().newton_warp,
     data_types=["rgb"],
     spawn=PinholeCameraCfg(clipping_range=(0.01, 5.0)),
     offset=CameraCfg.OffsetCfg(pos=CAMERA_POSITION, rot=CAMERA_ROTATION, convention="opengl"),
@@ -157,6 +205,14 @@ D415_SCENE_CAMERA_CFG = UNIFORM_SCENE_CAMERA_CFG.replace(
     offset=CameraCfg.OffsetCfg(pos=D415_SCENE_POSITION, rot=D415_SCENE_ROTATION, convention="opengl"),
     width=_D415_TRAINING_WIDTH,
     height=calibrated_raster_height(_D415_TRAINING_WIDTH, D415_COLOR_CALIBRATION),
+)
+
+D415_FOVEATED_CAMERA_CFG = FOVEATED_CAMERA_CFG.replace(
+    offset=D415_SCENE_CAMERA_CFG.offset.copy(),
+    camera_calibration=D415_HD_COLOR_CALIBRATION,
+    software_fov_image_height=1080,
+    software_fov_image_width=1920,
+    projection="pinhole",
 )
 
 # The nominal RealSense ROS model puts the depth origin 15 mm to the right of

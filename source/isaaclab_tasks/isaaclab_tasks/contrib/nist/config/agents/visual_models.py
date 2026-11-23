@@ -7,6 +7,8 @@
 
 from __future__ import annotations
 
+from contextlib import nullcontext
+
 import torch
 from isaaceye.learning.fusion import FusionLayer
 from rsl_rl.models import RNNModel
@@ -119,24 +121,6 @@ class VisualRecurrentModel(RNNModel):
         if self.distribution is not None:
             self.distribution.init_mlp_weights(self.mlp)
 
-    def forward(
-        self,
-        obs: TensorDict,
-        masks: torch.Tensor | None = None,
-        hidden_state: HiddenState = None,
-        stochastic_output: bool = False,
-    ) -> torch.Tensor:
-        """Use CUDA BF16 autocast while keeping actions and the DAgger loss in FP32.
-
-        Parameters and optimizer state remain FP32. CPU execution and callers'
-        existing autocast contexts are preserved when this option is disabled.
-        """
-        if not self.use_mixed_precision or obs["proprio"].device.type != "cuda":
-            return super().forward(obs, masks, hidden_state, stochastic_output)
-        with torch.autocast("cuda", dtype=torch.bfloat16):
-            output = super().forward(obs, masks, hidden_state, stochastic_output)
-        return output.float()
-
     @property
     def output_std(self) -> torch.Tensor:
         """Report zero exploration noise for the deterministic DAgger logger."""
@@ -162,16 +146,20 @@ class VisualRecurrentModel(RNNModel):
             # otherwise multiply the visual activations in a PPO minibatch.
             vision = vision[masks]
             proprio = proprio[masks]
-        visual = self.fusion(vision.reshape(-1, *vision.shape[-2:]))
-        visual = visual.reshape(*vision.shape[:-2], -1)
-        proprio = self.obs_normalizer(proprio)
-        latent = torch.cat((proprio, visual), dim=-1)
-        if masks is not None:
-            padded_latent = latent.new_zeros(*masks.shape, latent.shape[-1])
-            padded_latent[masks] = latent
-            latent = padded_latent
-        result = self.rnn(latent, masks, hidden_state)
-        return result if masks is not None else result.squeeze(0)
+        mixed_precision = self.use_mixed_precision and vision.is_cuda
+        with torch.autocast("cuda", dtype=torch.bfloat16) if mixed_precision else nullcontext():
+            visual = self.fusion(vision.reshape(-1, *vision.shape[-2:]))
+            visual = visual.reshape(*vision.shape[:-2], -1)
+            proprio = self.obs_normalizer(proprio)
+            latent = torch.cat((proprio, visual), dim=-1)
+            if masks is not None:
+                padded_latent = latent.new_zeros(*masks.shape, latent.shape[-1])
+                padded_latent[masks] = latent
+                latent = padded_latent
+            result = self.rnn(latent, masks, hidden_state)
+            result = result if masks is not None else result.squeeze(0)
+        # The parent forward builds the action head and distribution outside autocast.
+        return result.float() if mixed_precision else result
 
     def as_jit(self) -> nn.Module:
         raise NotImplementedError("Use the NIST visual playback script to include fusion and DINO preprocessing.")
