@@ -7,8 +7,8 @@
 
 from isaaclab.utils import configclass
 
-from .rsl_rl_depth_cfg import FactoryDepthPPORunnerCfg
 from .rsl_rl_ppo_cfg import FactoryPpoAlgorithmCfg
+from .rsl_rl_visual_cfg import FactoryDepthPPORunnerCfg
 from .shared_decoder_cfg import SharedDecoderActorCfg, SharedDecoderCriticCfg
 
 
