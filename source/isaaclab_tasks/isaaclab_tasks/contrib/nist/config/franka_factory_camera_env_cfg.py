@@ -34,7 +34,6 @@ from ..factory_variant_env_cfg import (
 )
 from ..factory_variant_scene_cfg import FactoryVariantSceneCfg
 from ..mdp.actions_cfg import NistGazeActionCfg
-from ..mdp.depth import factory_depth_image
 from ..mdp.gaze import (
     LearnedGazeDinoTokens,
     commanded_gaze_angles,
@@ -45,11 +44,11 @@ from ..mdp.gaze import (
 )
 from ..mdp.grasp import GraspFixationContext, update_grasp_fixation
 from ..mdp.realistic_lighting import RandomizeRealisticLabLights
-from ..mdp.vision import GraspGatedDinoTokens, UniformDinoTokens, grasp_gated_gaze_angles
 from ..renderers.lab_panorama import (
     LAB_ASSETS,
     LAB_PANORAMA,
 )
+from ..mdp.vision import GraspGatedDinoTokens, UniformDinoTokens, factory_depth_image, grasp_gated_gaze_angles
 from .camera_cfg import (
     COLOR_CAMERA_DATA_TYPES,
     COLOR_CAMERA_RENDER_SETTINGS,

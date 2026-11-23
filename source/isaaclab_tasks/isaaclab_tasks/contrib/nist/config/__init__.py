@@ -72,7 +72,7 @@ gym.register(
     disable_env_checker=True,
     kwargs={
         "env_cfg_entry_point": f"{__name__}.franka_factory_camera_env_cfg:FrankaFactoryDepthEnvCfg",
-        "rsl_rl_cfg_entry_point": f"{agents.__name__}.rsl_rl_depth_cfg:FactoryDepthPPORunnerCfg",
+        "rsl_rl_cfg_entry_point": f"{agents.__name__}.rsl_rl_visual_cfg:FactoryDepthPPORunnerCfg",
         "default_agent": "rsl_rl",
     },
 )

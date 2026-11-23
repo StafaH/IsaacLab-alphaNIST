@@ -22,14 +22,12 @@ from isaaclab.utils import instantiate
 from isaaclab.utils.math import quat_apply
 
 from isaaclab_tasks.contrib.nist.assembly_variants import ASSEMBLY_VARIANT_NAMES, ASSEMBLY_VARIANTS
-from isaaclab_tasks.contrib.nist.config.agents.depth_models import SpatialSoftmax2d
 from isaaclab_tasks.contrib.nist.config.agents.models import SimBaModel
-from isaaclab_tasks.contrib.nist.config.agents.visual_models import VisionFusion, VisualRecurrentModel
+from isaaclab_tasks.contrib.nist.config.agents.visual_models import SpatialSoftmax2d, VisionFusion, VisualRecurrentModel
 from isaaclab_tasks.contrib.nist.config.franka_factory_camera_env_cfg import FactoryFoveatedEnvCfg
 from isaaclab_tasks.contrib.nist.mdp.assembly_variants import AssemblyVariantContext
-from isaaclab_tasks.contrib.nist.mdp.depth import preprocess_factory_depth
-from isaaclab_tasks.contrib.nist.mdp.vision import goal_gaze_angles
 from isaaclab_tasks.utils import resolve_presets
+from isaaclab_tasks.contrib.nist.mdp.vision import goal_gaze_angles, preprocess_factory_depth
 from isaaclab_tasks.utils import resolve_task_config
 
 
@@ -1165,7 +1163,13 @@ def test_registered_depth_actor_uses_both_views_without_privileged_inputs():
         "IsaacContrib-Factory-Variant-Depth-Franka", "rsl_rl_cfg_entry_point", overrides=[]
     )
     assert type(env).__name__ == "FrankaFactoryDepthEnvCfg"
-    assert importlib.util.find_spec("isaaclab_tasks.contrib.nist.factory_depth_env_cfg") is None
+    for module in (
+        "factory_depth_env_cfg",
+        "mdp.depth",
+        "config.agents.depth_models",
+        "config.agents.rsl_rl_depth_cfg",
+    ):
+        assert importlib.util.find_spec(f"isaaclab_tasks.contrib.nist.{module}") is None
     assert not any(cls.__name__ == "FactoryDepthEnvCfg" for cls in type(env).__mro__)
     observations = TensorDict(
         {
