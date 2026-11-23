@@ -44,11 +44,11 @@ from ..mdp.gaze import (
 )
 from ..mdp.grasp import GraspFixationContext, update_grasp_fixation
 from ..mdp.realistic_lighting import RandomizeRealisticLabLights
+from ..mdp.vision import GraspGatedDinoTokens, UniformDinoTokens, factory_depth_image, grasp_gated_gaze_angles
 from ..renderers.lab_panorama import (
     LAB_ASSETS,
     LAB_PANORAMA,
 )
-from ..mdp.vision import GraspGatedDinoTokens, UniformDinoTokens, factory_depth_image, grasp_gated_gaze_angles
 from .camera_cfg import (
     COLOR_CAMERA_DATA_TYPES,
     COLOR_CAMERA_RENDER_SETTINGS,
@@ -58,10 +58,10 @@ from .camera_cfg import (
     FOVEATED_CAMERA_CFG,
     UNIFORM_SCENE_CAMERA_CFG,
     WRIST_CAMERA_CFG,
-    FactoryColorRendererCfg,
-    FactoryRendererCfg,
     WRIST_DEPTH_CAMERA_1_CFG,
     WRIST_DEPTH_CAMERA_2_CFG,
+    FactoryColorRendererCfg,
+    FactoryRendererCfg,
 )
 from .franka_factory_cfg import FrankaActionsCfg
 from .lab_bench_cfg import LAB_GROUND_CFG, LAB_LIGHTING_CFG, LAB_MOUNT_BOARD_CFG, LAB_TABLE_CFG, LAB_TASKBOARD_CENTER

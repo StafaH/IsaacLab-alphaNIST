@@ -26,9 +26,8 @@ from isaaclab_tasks.contrib.nist.config.agents.models import SimBaModel
 from isaaclab_tasks.contrib.nist.config.agents.visual_models import SpatialSoftmax2d, VisionFusion, VisualRecurrentModel
 from isaaclab_tasks.contrib.nist.config.franka_factory_camera_env_cfg import FactoryFoveatedEnvCfg
 from isaaclab_tasks.contrib.nist.mdp.assembly_variants import AssemblyVariantContext
-from isaaclab_tasks.utils import resolve_presets
 from isaaclab_tasks.contrib.nist.mdp.vision import goal_gaze_angles, preprocess_factory_depth
-from isaaclab_tasks.utils import resolve_task_config
+from isaaclab_tasks.utils import resolve_presets, resolve_task_config
 
 
 @pytest.mark.parametrize("uniform,std_output", [(False, None), (True, None), (True, -20.0), (True, 20.0)])

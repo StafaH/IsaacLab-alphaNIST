@@ -11,9 +11,9 @@ from __future__ import annotations
 import torch
 from isaaceye.learning.dino import FrozenDino
 
-from isaaclab.utils.images import sensor_key_for_gt_type
 from isaaclab.envs import ManagerBasedEnv, ManagerBasedRLEnv
 from isaaclab.managers import ManagerTermBase, ObservationTermCfg, SceneEntityCfg
+from isaaclab.utils.images import sensor_key_for_gt_type
 from isaaclab.utils.math import quat_apply_inverse
 
 from .assembly_variants import assembly_variant_context

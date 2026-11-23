@@ -7,8 +7,8 @@
 
 from __future__ import annotations
 
-from contextlib import nullcontext
 import math
+from contextlib import nullcontext
 
 import torch
 from isaaceye.learning.fusion import FusionLayer
