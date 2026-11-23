@@ -10,7 +10,7 @@ from isaaclab.utils import configclass
 from isaaclab_rl.rsl_rl import RslRlMLPModelCfg
 
 from .models import SimBaModelCfg
-from .rsl_rl_depth_cfg import DepthActorCfg
+from .rsl_rl_visual_cfg import DepthActorCfg
 from .rsl_rl_ppo_cfg import FactoryVariantPPORunnerCfg
 
 
