@@ -17,8 +17,6 @@ from rsl_rl.modules import RNN, HiddenState
 from tensordict import TensorDict
 from torch import nn
 
-from isaaclab_rl.utils.vision import spatial_softmax
-
 from isaaclab_tasks.contrib.nist.config.agents.models import SimBaNetwork
 
 
@@ -187,7 +185,10 @@ class SpatialSoftmax2d(nn.Module):
 
     def forward(self, features: torch.Tensor) -> torch.Tensor:
         """Return ``[N, 2*C]`` coordinates from feature maps shaped ``[N, C, H, W]``."""
-        return spatial_softmax(features, self.pos_x, self.pos_y, self.log_temperature)
+        temperature = self.log_temperature.exp().clamp_min(1.0e-3).reshape(1, -1, 1)
+        weights = (features.flatten(start_dim=2) / temperature).softmax(dim=-1)
+        positions = torch.cat((self.pos_x.reshape(1, -1), self.pos_y.reshape(1, -1))).T
+        return (weights @ positions).transpose(1, 2).reshape(features.shape[0], -1)
 
 
 class DepthEncoder(nn.Module):
