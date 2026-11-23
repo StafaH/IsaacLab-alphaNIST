@@ -16,6 +16,7 @@ from . import mdp
 from .assembly_profile_cfg import UniformPoseNoiseCfg
 from .factory_presets import (
     EndEffectorBodyCfg,
+    GripperBodyNamesCfg,
     GripperGraspOffsetCfg,
     GripperJointNamesCfg,
     GripperKinematicsCfg,
@@ -345,6 +346,13 @@ VARIANT_ACCUMULATOR_RESET = EventTerm(
                     SceneEntityCfg("nistboard"),
                     SceneEntityCfg("fixed_asset"),
                 ],
+            ),
+            "fingers_collision_free": mdp.CollisionAnalyzerCfg(
+                num_points=4096,
+                max_dist=0.5,
+                min_dist=0.0,
+                asset_cfg=SceneEntityCfg("robot", body_names=GripperBodyNamesCfg()),
+                obstacle_cfgs=[SceneEntityCfg("held_asset")],
             ),
             "object_in_bound": ManagerTermBaseCfg(
                 func=mdp.in_bound,

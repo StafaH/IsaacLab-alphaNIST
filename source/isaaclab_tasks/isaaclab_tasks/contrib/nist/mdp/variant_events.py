@@ -404,12 +404,17 @@ class reset_variant_end_effector_around_asset(ManagerTermBase):
             # plane. Reading the frame's own yaw instead only agrees with that while the part
             # stands upright: once it is lying down the euler split puts the tilt in roll or pitch
             # depending on which way it fell, the yaw comes out zero either way, and the gripper
-            # ends up closing along the part as often as across it. A part still standing on end
-            # projects to nothing, leaving the yaw free, which is what it should be.
+            # ends up closing along the part as often as across it.
             long_axis_b = math_utils.quat_apply(
                 grasp_reference_quat_b, torch.tensor([0.0, 0.0, 1.0], device=env.device).expand(len(env_ids), 3)
             )
-            yaw = torch.atan2(long_axis_b[:, 1], long_axis_b[:, 0])
+            # Near upright, the projected long axis is numerical tilt noise. Preserve the
+            # authored grasp's x heading so keyed/wide parts still present their narrow side.
+            grasp_x_b = math_utils.quat_apply(
+                grasp_reference_quat_b, torch.tensor([1.0, 0.0, 0.0], device=env.device).expand(len(env_ids), 3)
+            )
+            heading = torch.where((long_axis_b[:, 2].abs() > 0.99)[:, None], grasp_x_b, long_axis_b)
+            yaw = torch.atan2(heading[:, 1], heading[:, 0])
             zero = torch.zeros_like(yaw)
             grasp_reference_quat_w = math_utils.quat_mul(
                 robot_root_quat_w, math_utils.quat_from_euler_xyz(zero, zero, yaw)
