@@ -164,7 +164,7 @@ def test_alignment_uses_rollout_targets_and_updates_only_visual_encoder():
     after = algorithm.actor.state_dict()
     visual_changed = False
     for name, parameter in algorithm.actor.named_parameters():
-        if name.startswith("visual_encoder."):
+        if name.startswith(("encoders.", "visual_projection.")):
             visual_changed |= not torch.equal(before[name], parameter)
         else:
             torch.testing.assert_close(after[name], before[name], rtol=0, atol=0)
