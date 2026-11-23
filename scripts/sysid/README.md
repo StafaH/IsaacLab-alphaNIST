@@ -1,4 +1,6 @@
-# Calibrated Franka model
+# Robot system identification replay
+
+## Franka s002
 
 The robot modules under
 `source/isaaclab_tasks/isaaclab_tasks/contrib/nist/robots/` own the Franka models.
@@ -58,3 +60,39 @@ the profile video tool use their existing actuator settings.
 Across the s002 holdout, arm position RMSE fell from 0.1670° to 0.0885°
 (47.0%) over seven arm recordings. Gripper width RMSE fell from 4.1387 mm to
 1.1986 mm (71.0%) on the held-out gripper recording.
+
+## Flexiv Rizon4s / GN01
+
+Flexiv follows the same ownership as Franka under `contrib/nist/robots/`:
+
+- `flexiv_nominal_cfg.py`: local Rizon4s-063867/GN01 articulation, implicit-control
+  configuration, and nominal externally controlled SRL plant.
+- `flexiv_nov19_calibrated_cfg.py`: directly declared `FLEXIV_CALIBRATED_ACTUATORS_CFG`
+  and `FLEXIV_RIZON4S_CALIBRATED_CFG`. All identified dynamics live here in SI units.
+- `flexiv_srl_actuator.py`: standard actuator fields and the Warp residual torque
+  law. Native damping and armature are applied once when replay builds the model;
+  the kernel subtracts bias, spring load and smooth Coulomb friction each step.
+
+`replay_flexiv_calibrated.py` consumes these ordinary `ArticulationCfg` objects;
+it does not read fitted parameters from USD or a second replay-specific schema.
+The packaged geometry is under `contrib/nist/assets/Flexiv/`. Its small USD layer
+only composes the GN01 mimic relationships for the Newton importer.
+
+```bash
+uv run python scripts/sysid/replay_flexiv_calibrated.py --model calibrated --headless --steps 100
+uv run python scripts/sysid/replay_flexiv_calibrated.py --model nominal --headless --steps 100
+```
+
+Omit `--headless` to open Newton GL. Both commands use the same illustrative
+80/8 joint hold controller at a 1 ms physics step with zero gravity and contacts
+disabled, matching the original example. These gains are not the captured SRL
+Cartesian gains. The native SRL option, its external build requirements and
+the fit's provenance are documented in the asset's
+[README](../../source/isaaclab_tasks/isaaclab_tasks/contrib/nist/assets/Flexiv/README.md).
+
+The dynamics were identified on **063459** and transferred to **063867**;
+transfer accuracy remains unvalidated. No new Flexiv task is registered and
+existing training recipes keep their robot and controller. As with Franka's
+explicit replay model, `FlexivSrlActuatorCfg.class_type` is intentionally unset:
+training integration must supply the real controller lifecycle instead of
+silently substituting a PD actuator for SRL.

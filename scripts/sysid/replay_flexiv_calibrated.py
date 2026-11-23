@@ -3,11 +3,11 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Run the calibrated Rizon and GN01 asset with the USD-authored physics residual.
+"""Run the Rizon4s/GN01 with nominal or calibrated actuator parameters.
 
 Usage:
-    uv run python examples/assets/flexiv_sysid.py --steps 100 --headless
-    uv run python examples/assets/flexiv_sysid.py
+    uv run python scripts/sysid/replay_flexiv_calibrated.py --steps 100 --headless
+    uv run python scripts/sysid/replay_flexiv_calibrated.py --model nominal
 """
 
 import argparse
@@ -22,7 +22,85 @@ import warp as wp
 
 from pxr import Usd
 
-from isaaclab_assets.robots.flexiv_sysid import FLEXIV_SYSID_USD_PATH, FlexivSysidResidual
+from isaaclab.assets import ArticulationCfg
+from isaaclab.utils.string import resolve_matching_names, resolve_matching_names_values
+
+from isaaclab_tasks.contrib.nist.robots.flexiv_nominal_cfg import FLEXIV_ARM_JOINT_NAMES, FLEXIV_RIZON4S_SRL_CFG
+from isaaclab_tasks.contrib.nist.robots.flexiv_nov19_calibrated_cfg import FLEXIV_RIZON4S_CALIBRATED_CFG
+from isaaclab_tasks.contrib.nist.robots.flexiv_srl_actuator import flexiv_srl_residual_torque
+
+
+class Replay:
+    """Build one native Newton plant from an articulation config and cache its residual buffers.
+
+    Native damping supplies viscous losses; native armature supplies reflected
+    inertia. The per-step kernel adds bias, spring load and smooth friction.
+    The external controller owns commanded effort and firmware compensation.
+    """
+
+    def __init__(self, cfg: ArticulationCfg, device: str):
+        self.stage = Usd.Stage.Open(cfg.spawn.usd_path)
+        # Match the source capture's approximation of firmware gravity compensation.
+        builder = newton.ModelBuilder(gravity=wp.vec3(0.0, 0.0, 0.0))
+        builder.add_usd(self.stage, floating=False, enable_self_collisions=False)
+        arm = cfg.actuators["arm"]
+        joint_ids, joint_names = resolve_matching_names(
+            arm.joint_names_expr, [path.rsplit("/", 1)[-1] for path in builder.joint_label], preserve_order=True
+        )
+        if joint_names != list(FLEXIV_ARM_JOINT_NAMES):
+            raise ValueError("SRL replay requires joint1 through joint7 in controller order")
+        self.position_indices = np.asarray(builder.joint_q_start)[joint_ids]
+        self.velocity_indices = np.asarray(builder.joint_qd_start)[joint_ids]
+        # Resolve once, in SI units, using the same joint-name rules as Franka replay.
+        parameters = np.zeros((7, 7), dtype=np.float64)
+        for row, value in zip(
+            parameters,
+            (
+                arm.torque_bias,
+                arm.coulomb_friction,
+                arm.load_stiffness,
+                arm.load_reference,
+                arm.coulomb_smoothing,
+                arm.viscous_friction,
+                arm.armature,
+            ),
+            strict=True,
+        ):
+            if isinstance(value, dict):
+                indices, _, values = resolve_matching_names_values(value, joint_names)
+                row[indices] = values
+            else:
+                row.fill(value)
+        if not np.isfinite(parameters).all() or np.any(parameters[4] <= 0):
+            raise ValueError("SRL plant parameters must be finite with positive Coulomb smoothing")
+        for index, dof in enumerate(self.velocity_indices):
+            builder.joint_damping[dof] = parameters[5, index]
+            builder.joint_armature[dof] = parameters[6, index]
+            # The external SRL effort replaces arm drives; leave all gripper drives intact.
+            builder.joint_target_ke[dof] = builder.joint_target_kd[dof] = 0.0
+        self.model = builder.finalize(device=device)
+        self.reference_positions = parameters[3].astype(np.float32)
+        self._q_indices = wp.array(self.position_indices, dtype=wp.int32, device=device)
+        self._qd_indices = wp.array(self.velocity_indices, dtype=wp.int32, device=device)
+        self._parameters = [wp.array(row, dtype=wp.float32, device=device) for row in parameters[:5]]
+
+    def apply(self, state: newton.State, control: newton.Control, command: wp.array) -> None:
+        """Write command minus residual to arm DOFs, preserving input and gripper effort."""
+        if (
+            command.shape != (self.model.joint_dof_count,)
+            or command.device != self.model.device
+            or command.dtype != wp.float32
+        ):
+            raise ValueError("Command must be a float32 array in model DOF order on the model device")
+        if command.ptr == control.joint_f.ptr:
+            raise ValueError("Command must not alias control.joint_f; residuals would accumulate")
+        wp.launch(
+            flexiv_srl_residual_torque,
+            dim=7,
+            inputs=[self._q_indices, self._qd_indices, *self._parameters, state.joint_q, state.joint_qd, command],
+            outputs=[control.joint_f],
+            device=self.model.device,
+        )
 
 
 def simulated_tcp_pose(state: newton.State, flange_index: int, tcp_offset_m: float) -> np.ndarray:
@@ -34,11 +112,12 @@ def simulated_tcp_pose(state: newton.State, flange_index: int, tcp_offset_m: flo
 
 
 def main():
-    """Hold the arm near the fit's reference posture while evaluating all residuals."""
+    """Select a standard robot config and run joint hold or native SRL control."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--headless", action="store_true")
     parser.add_argument("--steps", type=int, default=-1)
     parser.add_argument("--device", default="cuda:0")
+    parser.add_argument("--model", choices=("nominal", "calibrated"), default="calibrated")
     parser.add_argument("--srl-library", type=Path, help="Native SRL replay shared library")
     parser.add_argument("--srl-profile", type=Path, help="Source Rizon4s-063867 profile.json")
     parser.add_argument("--srl-urdf", type=Path, help="Source Rizon4s-063867 payload URDF")
@@ -58,7 +137,7 @@ def main():
         profile = json.loads(args.srl_profile.read_text())
         if (
             profile["robot_serial"] != "Rizon4s-063867"
-            or profile["sim_joint_names"] != [f"joint{i}" for i in range(1, 8)]
+            or profile["sim_joint_names"] != list(FLEXIV_ARM_JOINT_NAMES)
             or profile["joint_names"] != [f"Rizon4s-063867_joint{i}" for i in range(1, 8)]
         ):
             parser.error("SRL requires the Rizon4s-063867 profile in joint1 through joint7 order")
@@ -69,14 +148,11 @@ def main():
 
 
 def run(args, controller=None, profile=None):
-    """Step Newton with the selected controller and the USD residual."""
+    """Step Newton with the selected controller and config-owned residual."""
     wp.init()
-    stage = Usd.Stage.Open(FLEXIV_SYSID_USD_PATH)
-    # Zero gravity approximates the source capture's firmware gravity compensation.
-    builder = newton.ModelBuilder(gravity=wp.vec3(0.0, 0.0, 0.0))
-    builder.add_usd(stage, floating=False, enable_self_collisions=False)
-    model = builder.finalize(device=args.device)
-    consumer = FlexivSysidResidual(stage, model)
+    cfg = FLEXIV_RIZON4S_CALIBRATED_CFG if args.model == "calibrated" else FLEXIV_RIZON4S_SRL_CFG
+    consumer = Replay(cfg, args.device)
+    model = consumer.model
     q0 = model.joint_q.numpy()
     initial_positions = consumer.reference_positions if profile is None else profile["initial_q_rad"]
     q0[consumer.position_indices] = initial_positions
@@ -87,7 +163,7 @@ def run(args, controller=None, profile=None):
     newton.eval_fk(model, model.joint_q, model.joint_qd, state)
     squared_tcp_error = peak_tcp_error = 0.0
     if controller is not None:
-        flange_index = model.body_label.index(f"{stage.GetDefaultPrim().GetPath()}/flange")
+        flange_index = model.body_label.index(f"{consumer.stage.GetDefaultPrim().GetPath()}/flange")
         tcp_offset_m = profile["tcp_offset_m"]
         reference_pose = simulated_tcp_pose(state, flange_index, tcp_offset_m)
         controller_pose = controller.model_pose(initial_positions)
@@ -115,7 +191,7 @@ def run(args, controller=None, profile=None):
         from newton.viewer import ViewerGL
 
         viewer = ViewerGL(width=1280, height=960, vsync=True)
-        viewer.renderer.window.set_caption("Newton — calibrated Rizon + GN01 — physics SysID consumer")
+        viewer.renderer.window.set_caption(f"Newton — {args.model} Rizon + GN01 — SysID replay")
         viewer.set_model(model)
         viewer.set_camera(wp.vec3(1.45, 1.45, 1.25), pitch=-19.0, yaw=-135.0)
     dt = 0.001
@@ -155,7 +231,7 @@ def run(args, controller=None, profile=None):
             viewer.log_state(state)
             viewer.end_frame()
             if step == 0:
-                print("Newton viewer ready: calibrated Rizon + GN01 with active physics SysID residual")
+                print(f"Newton viewer ready: {args.model} Rizon + GN01 with config-owned SysID residual")
             time.sleep(0.016)
         step += 1
     if viewer is not None:
@@ -168,7 +244,7 @@ def run(args, controller=None, profile=None):
         if limit is not None and peak_mm > limit:
             raise RuntimeError(f"Simulated TCP peak error {peak_mm:.3f} mm exceeds {limit:g} mm")
     mode = "native SRL Cartesian control" if controller is not None else "joint position hold"
-    print(f"Completed {step} steps with {mode} and the USD SysID residual")
+    print(f"Completed {step} steps with {mode} and the {args.model} SysID config")
 
 
 if __name__ == "__main__":

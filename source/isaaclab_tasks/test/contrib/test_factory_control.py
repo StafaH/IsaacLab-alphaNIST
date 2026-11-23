@@ -7,6 +7,7 @@
 
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 import torch
 import warp as wp
@@ -17,6 +18,55 @@ from isaaclab.utils.warp import ProxyArray
 from isaaclab_tasks.contrib.nist.mdp.actions_cfg import RateLimitedBinaryJointPositionActionCfg
 
 pytestmark = [pytest.mark.unit, pytest.mark.kitless]
+
+
+def test_flexiv_calibrated_plant_preserves_source_torques_and_gn01_coupling():
+    """The standard robot config reproduces fitted effort once and preserves gripper effort."""
+    from isaaclab_tasks.contrib.nist.robots.flexiv_nov19_calibrated_cfg import FLEXIV_RIZON4S_CALIBRATED_CFG
+
+    from scripts.sysid.replay_flexiv_calibrated import Replay
+
+    replay = Replay(FLEXIV_RIZON4S_CALIBRATED_CFG, "cpu")
+    model = replay.model
+    gripper = "/Rizon4s/Grav_gripper"
+    leader = model.joint_label.index(f"{gripper}/finger_joint")
+    followers = [
+        model.joint_label.index(f"{gripper}/right_outer_knuckle/right_outer_finger_joint"),
+        model.joint_label.index(f"{gripper}/gripper_base/right_inner_knuckle_joint"),
+    ]
+    np.testing.assert_array_equal(model.joint_mimic_joint.numpy()[followers], leader)
+    np.testing.assert_array_equal(model.joint_mimic_coeffs.numpy()[followers], [[0.0, -1.0], [0.0, 1.0]])
+
+    state, control = model.state(), model.control()
+    positions = state.joint_q.numpy()
+    positions[replay.position_indices] = replay.reference_positions + [-0.03, 0.02, -0.01, 0, 0.01, -0.02, 0.03]
+    velocities = np.zeros(model.joint_dof_count, dtype=np.float32)
+    velocities[replay.velocity_indices] = [-0.07, -0.02, -0.005, 0, 0.005, 0.02, 0.07]
+    state.joint_q.assign(positions)
+    state.joint_qd.assign(velocities)
+    commanded = np.zeros(model.joint_dof_count, dtype=np.float32)
+    commanded[replay.velocity_indices] = np.arange(1, 8)
+    command = wp.array(commanded, dtype=wp.float32, device=model.device)
+    control.joint_f.fill_(17.0)
+    # Independent oracle recorded from the original capture's RobotEffects.apply().
+    expected = [1.3885037485, 1.9630668405, 2.7549617874, 6.3361567449, 4.4218274081, 6.0565768402, 5.8526189560]
+    for _ in range(2):
+        replay.apply(state, control, command)
+        total = control.joint_f.numpy() - model.joint_damping.numpy() * velocities
+        np.testing.assert_allclose(total[replay.velocity_indices], expected, rtol=1e-6, atol=2e-6)
+        gripper_dofs = np.ones(model.joint_dof_count, dtype=bool)
+        gripper_dofs[replay.velocity_indices] = False
+        np.testing.assert_array_equal(control.joint_f.numpy()[gripper_dofs], 17.0)
+        np.testing.assert_array_equal(command.numpy(), commanded)
+    with pytest.raises(ValueError, match="must not alias"):
+        replay.apply(state, control, control.joint_f)
+    # A config edit reaches the plant instead of being shadowed by USD coefficients.
+    cfg = FLEXIV_RIZON4S_CALIBRATED_CFG.copy()
+    cfg.actuators["arm"].viscous_friction = 0.0
+    cfg.actuators["arm"].armature = 0.0
+    nominal_losses = Replay(cfg, "cpu").model
+    np.testing.assert_array_equal(nominal_losses.joint_damping.numpy()[replay.velocity_indices], 0.0)
+    np.testing.assert_array_equal(nominal_losses.joint_armature.numpy()[replay.velocity_indices], 0.0)
 
 
 def _make_action(control_hz: float):
