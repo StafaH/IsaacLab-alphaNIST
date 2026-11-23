@@ -142,10 +142,9 @@ not a bitwise continuation of the same episodes. Evaluation omits branch metadat
 uses only the visual actor, even though the simulator can still compute privileged
 observations. Exported TorchScript/ONNX actors require no privileged inputs.
 
-The registered task enables terminal observations so time-limit bootstrapping uses the
-terminal state and the branch that generated the transition. For other environments
-that omit terminal observations, the algorithm preserves the pinned PPO fallback of
-bootstrapping from the stored pre-step value.
+All AlphaNIST training recipes leave final-observation computation disabled. Timeout
+bootstrapping follows shipped RSL-RL PPO and uses the value cached before the step,
+from the branch that generated the action. No extra terminal-observation evaluation is performed.
 
 This minimal recipe uses ordinary Gaussian exploration and vanilla task controls,
 rewards, resets and success. It is not an exact replay of the November run. Controller-

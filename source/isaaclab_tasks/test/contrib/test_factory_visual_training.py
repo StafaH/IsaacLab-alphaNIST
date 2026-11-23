@@ -1010,6 +1010,7 @@ def test_camera_training_presets_preserve_registered_recipes(variant, historical
             "rsl_rl_cfg_entry_point",
             overrides=[f"presets={appearance[1:]}"] if appearance else [],
         )
+        assert not env.compute_final_obs
         assert env.to_dict() == expected_env.to_dict()
         assert agent.to_dict() == expected_agent.to_dict()
         state_std_env, state_std_agent = resolve_task_config(
@@ -1180,6 +1181,7 @@ def test_registered_depth_actor_uses_both_views_without_privileged_inputs():
         "IsaacContrib-Factory-Variant-Depth-Franka", "rsl_rl_cfg_entry_point", overrides=[]
     )
     assert type(env).__name__ == "FrankaFactoryDepthEnvCfg"
+    assert not env.compute_final_obs
     for module in (
         "factory_depth_env_cfg",
         "mdp.depth",
@@ -1410,9 +1412,9 @@ def test_episode_routes_likelihoods_and_frozen_targets_survive_storage_shuffling
     assert not algorithm.storage.observations[STATE_LATENT_TARGET].requires_grad
 
 
-@pytest.mark.parametrize("terminal_observation,timeout", [(True, True), (True, False), (False, True)])
+@pytest.mark.parametrize("timeout", [True, False])
 @pytest.mark.kitless
-def test_timeout_bootstrap_uses_old_branch_and_terminal_state_when_available(terminal_observation, timeout):
+def test_timeout_bootstrap_uses_shipped_ppo_value_from_the_generating_branch(timeout):
     algorithm, obs = _algorithm_shared_decoder(
         num_envs=3, state_rollout_prob=1.0, schedule_start=0, schedule_end=1, gamma=0.9, lam=1.0
     )
@@ -1433,19 +1435,13 @@ def test_timeout_bootstrap_uses_old_branch_and_terminal_state_when_available(ter
         reset_obs = obs.clone()
         reset_obs["policy"][0, 0] = 100
         extras = {"time_outs": torch.tensor([timeout, False, False])}
-        if terminal_observation:
-            terminal = obs.clone()
-            terminal["policy"][:, 0] = float("nan")
-            if timeout:
-                terminal["policy"][0, 0] = 3
-            extras["final_obs"] = terminal.to_dict()
         rewards = torch.ones(3)
         algorithm.process_env_step(reset_obs, rewards, torch.tensor([True, False, True]), extras)
         torch.testing.assert_close(rewards, torch.ones(3))
         algorithm.act(reset_obs)
         algorithm.process_env_step(obs, torch.full((3,), 2.0), torch.ones(3).bool(), {})
         algorithm.compute_returns(obs)
-    bootstrap = (11.0 if terminal_observation else 7.0) if timeout else 0.0
+    bootstrap = 7.0 if timeout else 0.0
     torch.testing.assert_close(algorithm.storage.returns[:, 0, 0], torch.tensor([1 + 0.9 * bootstrap, 2.0]))
     torch.testing.assert_close(algorithm.storage.returns[:, 1, 0], torch.tensor([2.8, 2.0]))
     torch.testing.assert_close(algorithm.storage.returns[:, 2, 0], torch.tensor([1.0, 2.0]))
@@ -1518,11 +1514,11 @@ def test_single_sample_branch_advantage_normalization_stays_finite():
 
 
 @pytest.mark.kitless
-def test_registered_shared_recipe_exposes_terminal_observations():
+def test_registered_shared_recipe_disables_final_observations():
     env, runner = resolve_task_config(
         "IsaacContrib-Factory-SharedDecoder-Franka", "rsl_rl_cfg_entry_point", overrides=[]
     )
-    assert env.compute_final_obs
+    assert not env.compute_final_obs
     # Exercise construction using the resolved launch configuration, not a duplicate runner fixture.
     runner.num_steps_per_env = 1
     cfg = runner.to_dict()
