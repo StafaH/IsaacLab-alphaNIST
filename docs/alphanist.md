@@ -62,9 +62,10 @@ packaging tools described below retain its verified assets and Fovi wheel.
 
 The standard Isaac Lab CLI discovers all task IDs. The common camera task,
 `IsaacContrib-Factory-Variant-Camera-Franka`, composes matching environment and PPO
-recipes through `presets=foveated` (default), `presets=uniform_scene`,
-`presets=uniform_wrist_scene`, or `presets=scene_v2`. DAgger is available on the
-existing foveated task ID.
+recipes through `presets=foveated` (default), `presets=uniform_scene`, or
+`presets=uniform_wrist_scene`. All three default to the measured lab bench and
+calibrated D415 scene camera. `presets=scene_v2` also selects the uniform D415
+recipe. DAgger is available on the existing foveated task ID.
 
 All state-teacher and camera environment configurations live together in
 `config/franka_factory_camera_env_cfg.py`, including the state version with
@@ -106,9 +107,12 @@ PPO command for matched uniform comparisons. The existing
 `IsaacEye-AlphaNIST-UniformScene-Franka` and `IsaacEye-AlphaNIST-UniformWristScene-Franka`
 IDs remain available. These baselines have motor actions only; BC is not registered.
 The uniform cameras render full frames at their native aspect ratios. The
-Basler views use 128 by 80 rasters and the calibrated D415 RGB uses 256 by 192 so DINO can
-encode each rectangular frame directly as whole patches. The foveated policy
-keeps its square retinal grid.
+Basler views use 128 by 80 rasters and the calibrated D415 RGB uses 256 by 192
+so DINO can encode each rectangular frame directly as whole patches. The
+foveated policy uses the calibrated 1920 by 1080 D415 optics on its 128 by 128
+retinal grid. On all vision task entry points, `legacy_camera` restores the selected
+policy's original scene lens and mount. `legacy_scene` restores its previous
+bench and reset ranges. Combine them to reproduce a historical setup.
 The research playback tool restores saved uniform raster sizes. When resuming
 an older square uniform checkpoint with `isaaclab train`, pass
 `env.scene.eye.height=128` and, for a wrist policy, `env.scene.wrist_eye.height=128`.
@@ -118,7 +122,93 @@ RealSense D415. The RGB camera uses its on-device 640 by 480 optical profile and
 an AprilTag pose refit in the Franka base frame. Simulated axial depth uses the
 nominal D415 optics and 15 mm offset from RGB. PPO consumes the RGB stream.
 
-The preset includes a 60 by 30 inch tabletop with its surface 29 inches above
+### OVRTX post-training with realistic lab lighting
+
+Runtime mesh selection is currently propagated to the native Newton renderer,
+but not to OVRTX's separate USD scene. OVRTX therefore keeps the imported
+geometry when AlphaNIST switches a part variant. Use the Newton Warp renderer
+for variant training until shared OVRTX scene synchronization supports this;
+OVRTX appearance previews do not establish variant-training correctness.
+
+
+Add `realistic_lab` to any camera recipe to enable the lab panoramas, lighting,
+and floor texture. `realistic_lab` selects OVRTX because its lights use native
+render partitions. Select `renderer=ovrtx` alone for OVRTX with the standard
+appearance. Newton/MuJoCo Warp still runs physics.
+
+Install the `alphanist` and `ovrtx` extras and use OpenEXR to write the calibrated
+retinal ray textures. IsaacLab packages all four 8-bit sRGB lab panoramas.
+The lighting rig is an ordinary scene asset declared with `AssetBaseCfg`,
+`MultiAssetSpawnerCfg`, and four `UsdFileCfg` panorama variants. Isaac Lab's
+cloner assigns the variants once; episode resets keep each panorama fixed.
+Custom rigs can replace the USD paths in `env.scene.lab_lighting.spawn.assets_cfg`.
+It uses the reduced near-table rig, with three independent ceiling dimmers and
+randomized sky and sun at episode reset. The closed-shade panorama gets no sky
+or direct sun. Panorama registration and individual light properties are authored in the USD rig.
+
+The panoramas supply the visible floor for a continuous backdrop. The reference
+panorama includes the floor matched to the setup photos. The other three use
+their original floors. The floor collider stays active, and the scene casts
+dynamic shadows on the bench and robot. To receive dynamic shadows on the floor
+itself, use the separate flecked ground texture with
+`env.scene.ground.spawn.variants.floor=textured` and
+`env.scene.lab_lighting.spawn.assets_cfg.0.variants.floor=textured`.
+
+```bash
+uv run --extra alphanist --extra ovrtx --with OpenEXR isaaclab train \
+  --task IsaacContrib-Factory-Variant-Camera-Franka --rl_library rsl_rl \
+  --checkpoint "$WARP_FOVEATED_CHECKPOINT" --no-resume_optimizer_state \
+  --num_envs 16 --logger tensorboard presets=foveated,realistic_lab \
+  agent.algorithm.learning_rate=3e-5 \
+  env.observations.vision.tokens.params.reference="$ALPHANIST_DINO"
+```
+
+### Board and assembly finishes
+
+The taskboard has a satin off-white finish. Assembly pieces use steel finishes,
+and the plug receptacles use off-white plastic. These materials apply with all
+lighting presets. OVRTX path-traced RGB shows the reflections. Warp uses the
+materials' base colors under its directional light.
+
+Each existing asset prototype samples up to 6% relative brightness variation
+and 0.025 absolute roughness variation through a `startup` event, using an
+independent stream initialized from the training seed.
+Environments that share a prototype share its finish. The board uses one
+prototype, so its finish varies across seeds. Resets and rendering reuse the
+sampled materials.
+
+### Minimal lab appearance
+
+Task renderer extensions live in `contrib/nist/renderers`; MDP modules own
+manager terms. Camera presets are composed in `franka_factory_camera_env_cfg.py`.
+
+
+Add `presets=foveated,realistic_lab_minimal` to use the packaged, floor-matched
+lab panorama. Choose the renderer independently. `renderer=newton_optix` requires the `optix`
+extra and an OptiX-compatible driver. Warp and OptiX share the native Newton
+model; OptiX execution still needs validation on a supported machine.
+
+| Renderer selector | Foreground lighting | Background |
+|---|---|---|
+| `renderer=newton_warp` (default) | Newton's fixed white directional light and hemispheric ambient fill | GPU panorama lookup on rays that miss |
+| `renderer=newton_optix` | The same native Newton lighting as Warp, with OptiX ray tracing | GPU panorama lookup on rays that miss |
+| `renderer=ovrtx_minimal` | One white distant light at intensity 1000, pointed in Warp's direction, and constant white ambient fill at 0.2 | GPU panorama lookup on rays that miss |
+| `renderer=ovrtx` | The same white distant light for direct shadows, plus one shared textured dome at intensity 1500 for diffuse fill and reflections | The same dome, sampled by native OVRTX path tracing |
+
+The panorama and lighting stay fixed across environments and resets. The preset
+uses the panorama's floor while keeping the original floor collider. To use a
+separate textured floor that receives shadows, set
+`env.scene.ground.spawn.variants.floor=textured`.
+
+Warp, OptiX and OVRTX Minimal enable shadows by default in this preset.
+Set `env.scene.eye.renderer_cfg.enable_shadows=false` to disable them.
+OVRTX path tracing computes visibility through native light transport.
+The OVRTX Minimal RGB camera output is `simple_shading_full_mdl`, which selects
+native RTX Minimal mode. Training uses it as the three-channel color observation.
+A separate depth-only camera keeps its standard OVRTX distance output.
+Both OVRTX modes use the `ovrtx` extra and OpenEXR for the calibrated lens textures.
+
+The default bench includes a 60 by 30 inch tabletop with its surface 29 inches above
 the floor. The 36 inch mounting board begins 9.5 inches from the camera-side
 edge and is half an inch thick. The Franka base is centered across the board,
 with the board extending under the robot behind the tabletop. The NIST taskboard

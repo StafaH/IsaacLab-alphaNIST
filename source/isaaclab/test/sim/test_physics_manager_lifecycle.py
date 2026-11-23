@@ -139,6 +139,15 @@ class _TestManager(PhysicsManager):
         pass
 
 
+def test_optional_visual_writers_reject_unsupported_backends():
+    """Reject native visual writes explicitly when a physics backend does not implement them."""
+    manager = _TestManager(None)
+    with pytest.raises(NotImplementedError, match="_TestManager.*native visual-material writes"):
+        manager.create_visual_material_writer(())
+    with pytest.raises(NotImplementedError, match="_TestManager.*native shape-color writes"):
+        manager.create_visual_shape_color_writer(None, ())
+
+
 def test_physics_manager_close_only_clears_its_own_state():
     """Closing one physics manager does not clear another manager's state."""
 

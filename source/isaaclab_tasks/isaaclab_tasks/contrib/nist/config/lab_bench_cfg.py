@@ -5,8 +5,17 @@
 
 """Physical bench geometry for the calibrated AlphaNIST scene."""
 
-from isaaclab.assets import RigidObjectCfg
-from isaaclab.sim import CollisionPropertiesCfg, CuboidCfg, PreviewSurfaceCfg, RigidBodyPropertiesCfg
+from pathlib import Path
+
+from isaaclab.assets import AssetBaseCfg, RigidObjectCfg
+from isaaclab.sim import (
+    CollisionPropertiesCfg,
+    CuboidCfg,
+    MultiAssetSpawnerCfg,
+    PreviewSurfaceCfg,
+    RigidBodyPropertiesCfg,
+    UsdFileCfg,
+)
 
 from ..factory_assets_cfg import GROUND_CFG, NIST_BOARD_TOP_HEIGHT
 
@@ -65,4 +74,19 @@ LAB_TASKBOARD_CENTER = (*LAB_MOUNT_BOARD_CFG.init_state.pos[:2], NIST_BOARD_TOP_
 
 LAB_GROUND_CFG = GROUND_CFG.replace(
     init_state=GROUND_CFG.init_state.replace(pos=(0.0, 0.0, _TABLE_TOP_Z - _TABLE_HEIGHT))
+)
+
+
+LAB_LIGHTING_CFG = AssetBaseCfg(
+    prim_path="{ENV_REGEX_NS}/LabLighting",
+    cloning_contexts=("isaaclab.cloner:UsdReplicateContext",),
+    spawn=MultiAssetSpawnerCfg(
+        assets_cfg=[
+            UsdFileCfg(
+                usd_path=str(Path(__file__).parents[1] / "assets/realistic_lab/lab_lighting.usda"),
+                variants={"panorama": panorama, "floor": "panorama"},
+            )
+            for panorama in ("lab_reference", "lab_shades", "lab_adjacent", "lab_similar")
+        ],
+    ),
 )
