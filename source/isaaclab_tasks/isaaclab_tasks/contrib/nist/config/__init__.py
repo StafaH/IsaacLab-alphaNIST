@@ -57,6 +57,16 @@ gym.register(
 )
 
 gym.register(
+    id="IsaacContrib-Factory-Variant-Flexiv",
+    entry_point="isaaclab.envs:ManagerBasedRLEnv",
+    disable_env_checker=True,
+    kwargs={
+        "env_cfg_entry_point": f"{__name__}.flexiv_factory_cfg:FlexivFactoryVariantEnvCfg",
+        "rsl_rl_cfg_entry_point": f"{agents.__name__}.rsl_rl_ppo_cfg:FactoryVariantPPORunnerCfg",
+        "default_agent": "rsl_rl",
+    },
+)
+gym.register(
     id="IsaacContrib-Factory-Variant-Video-Franka",
     entry_point="isaaclab.envs:ManagerBasedRLEnv",
     disable_env_checker=True,

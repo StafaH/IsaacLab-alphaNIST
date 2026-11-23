@@ -5,7 +5,7 @@
 
 """Franka Panda defaults and action presets for Factory tasks.
 
-The task ships one robot, so its defaults need no ``presets=franka`` selector.
+The Franka task binds these defaults without a ``presets=franka`` selector.
 Action choices are declared together in :class:`RobotActionsCfg`.
 """
 

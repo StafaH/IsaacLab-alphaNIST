@@ -531,7 +531,9 @@ def test_pose_observation_uses_static_assembly_symmetry_and_directed_body_frames
 
 def test_policy_observes_scene_geometry_and_symmetric_mating_pose() -> None:
     """Combine scene geometry with one symmetry-aware mating-frame observation."""
-    observations = FactoryVariantObservationsCfg()
+    from isaaclab_tasks.utils import resolve_presets
+
+    observations = resolve_presets(FactoryVariantObservationsCfg())
     policy = observations.policy
     perception = observations.perception
 
@@ -1252,6 +1254,12 @@ def test_training_composition_keeps_state_and_backend_independent_of_vision():
     assert isinstance(franka_s002_calibrated_cfg.FRANKA_CALIBRATED_ACTUATORS_CFG["panda_arm"], ActuatorBaseCfg)
     task_root = Path(nist.__file__).parent
     robot_root = task_root / "robots"
+    assert (task_root / "config/flexiv_factory_cfg.py").is_file()
+    # Shared MDP owns reset/observation/reward behavior; embodiment imports stay at the composition root.
+    for filename in ("events.py", "variant_events.py", "observations.py", "rewards.py", "terminations.py"):
+        for node in ast.walk(ast.parse((task_root / "mdp" / filename).read_text())):
+            if isinstance(node, ast.ImportFrom):
+                assert "flexiv" not in (node.module or "").lower()
     assert isinstance(flexiv_nominal_cfg.FLEXIV_RIZON4S_GN01_CFG, ArticulationCfg)
     assert isinstance(flexiv_nov19_calibrated_cfg.FLEXIV_RIZON4S_CALIBRATED_CFG, ArticulationCfg)
     assert isinstance(flexiv_nov19_calibrated_cfg.FLEXIV_CALIBRATED_ACTUATORS_CFG["arm"], ActuatorBaseCfg)

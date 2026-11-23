@@ -11,8 +11,12 @@ refers to joint dynamics; the identified 063459 dynamics live in the dated fit.
 
 from pathlib import Path
 
+from isaaclab_newton.sim.spawners.materials import NewtonMaterialCfg
+
+import isaaclab.sim as sim_utils
 from isaaclab.actuators import ImplicitActuatorCfg
 from isaaclab.assets import ArticulationCfg
+from isaaclab.sim.spawners.materials import UsdPhysicsRigidBodyMaterialCfg
 
 from isaaclab_assets.robots.flexiv import FLEXIV_RIZON4S_GRAV_GRIPPER_CFG
 
@@ -37,6 +41,62 @@ FLEXIV_RIZON4S_GN01_CFG = FLEXIV_RIZON4S_GRAV_GRIPPER_CFG.replace(
         usd_path=str(Path(__file__).parents[1] / "assets/Flexiv/rizon4s_gn01.usda"),
     ),
     init_state=FLEXIV_DEFAULT_STATE_CFG,
+)
+
+FLEXIV_RIZON4S_NEWTON_CFG = FLEXIV_RIZON4S_GN01_CFG.replace(
+    spawn=FLEXIV_RIZON4S_GN01_CFG.spawn.replace(
+        activate_contact_sensors=True,
+        rigid_props=sim_utils.MujocoRigidBodyPropertiesCfg(gravcomp=1.0),
+        collision_props=sim_utils.CollisionPropertiesCfg(
+            contact_offset=0.005,
+            rest_offset=0.0,
+            mesh_collision_property=sim_utils.NewtonMeshCollisionPropertiesCfg(mesh_approximation_name="convexHull"),
+        ),
+        physics_material=[
+            UsdPhysicsRigidBodyMaterialCfg(static_friction=1.0, dynamic_friction=1.0),
+            NewtonMaterialCfg(contact_stiffness=1.0e6, contact_damping=2000.0),
+        ],
+    ),
+    init_state=ArticulationCfg.InitialStateCfg(
+        joint_pos={
+            "joint1": 0.0,
+            "joint2": -0.698,
+            "joint3": 0.0,
+            "joint4": 1.571,
+            "joint5": 0.0,
+            "joint6": 0.698,
+            "joint7": 0.0,
+            "finger_joint": 0.7854,
+            "left_outer_finger_joint": -0.7854,
+            "left_inner_knuckle_joint": 0.7854,
+            "right_inner_knuckle_joint": 0.7854,
+            "right_outer_knuckle_joint": 0.7854,
+            "right_outer_finger_joint": -0.7854,
+        }
+    ),
+    actuators={
+        **FLEXIV_RIZON4S_GRAV_GRIPPER_CFG.actuators,
+        # Nominal rotary-drive tuning, not the 200 N*m generic template. With
+        # the 58 mm jaw linkage, 5 N*m corresponds to roughly 43-61 N per jaw.
+        # The GN01 drive/rotor parameters have not been identified from hardware.
+        "gripper_drive": ImplicitActuatorCfg(
+            joint_names_expr=["finger_joint"],
+            joint_effort_limit=5.0,
+            joint_velocity_limit=0.6,
+            stiffness=20.0,
+            damping=0.2,
+            friction=0.0,
+            armature=0.001,
+        ),
+        "gripper_passive": ImplicitActuatorCfg(
+            joint_names_expr=[".*_knuckle_joint", ".*_outer_finger_joint"],
+            joint_effort_limit=1.0,
+            stiffness=0.0,
+            damping=0.0,
+            friction=0.0,
+            armature=0.001,
+        ),
+    },
 )
 
 # External SRL supplies the arm effort. Preserve the USD's gripper drives rather

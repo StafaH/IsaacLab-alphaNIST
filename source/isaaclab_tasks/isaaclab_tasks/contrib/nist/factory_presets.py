@@ -88,6 +88,34 @@ class JointEffortNamesCfg(PresetCfg):
     default: str | None = None
 
 
+@configclass
+class RobotCollisionBodyNamesCfg(PresetCfg):
+    """Moving robot bodies checked against the workcell during reset."""
+
+    default: str = "panda_link[2-7]|panda_hand|panda_(left|right)finger"
+
+
+@configclass
+class GripperBodyNamesCfg(PresetCfg):
+    """Contact pads receiving the task's fingertip material."""
+
+    default: str = "panda_(left|right)finger"
+
+
+@configclass
+class RobotPointCloudBodyNamesCfg(PresetCfg):
+    """Robot bodies with collision surfaces for the shared perception observation."""
+
+    default: str | None = None
+
+
+@configclass
+class GripperKinematicsCfg(PresetCfg):
+    """Jaw-width and mimic geometry for reset; None retains the original Panda slider path."""
+
+    default: kpts.ParallelGripperKinematicsCfg | None = None
+
+
 # ---------------------------------------------------------------------------
 # Task-specific presets
 # ---------------------------------------------------------------------------
