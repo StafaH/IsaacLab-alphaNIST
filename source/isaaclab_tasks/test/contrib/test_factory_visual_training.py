@@ -28,8 +28,8 @@ from isaaclab_tasks.contrib.nist.mdp.vision import goal_gaze_angles
 from isaaclab_tasks.utils import resolve_presets
 
 
-@pytest.mark.parametrize("uniform", [False, True])
-def test_ppo_adapter_matches_pinned_ppo_when_oracle_weight_is_zero(uniform):
+@pytest.mark.parametrize("uniform,std_output", [(False, None), (True, None), (True, -20.0), (True, 20.0)])
+def test_ppo_adapter_matches_pinned_ppo_when_oracle_weight_is_zero(uniform, std_output):
     """Extraction must preserve the motor optimizer and normalization behavior."""
     import copy
 
@@ -43,7 +43,19 @@ def test_ppo_adapter_matches_pinned_ppo_when_oracle_weight_is_zero(uniform):
     obs = _observations(4)
     if not uniform:
         obs["oracle"] = torch.tensor([[0.2, -0.1, 1.0]]).expand(4, -1).clone()
-    actor = _model(obs, distribution_cfg={"class_name": "GaussianDistribution", "init_std": 0.3})
+    distribution = {"class_name": "GaussianDistribution", "init_std": 0.3}
+    if std_output is not None:
+        from isaaclab_tasks.contrib.nist.config.agents.rsl_rl_visual_cfg import FactoryVisualPPORunnerCfg
+
+        cfg = resolve_presets(FactoryVisualPPORunnerCfg(), selected=("state_dependent_std",))
+        distribution = cfg.actor.distribution_cfg.to_dict()
+    actor = _model(obs, distribution_cfg=distribution)
+    if std_output is not None:
+        projection = next(layer for layer in reversed(list(actor.mlp.modules())) if isinstance(layer, torch.nn.Linear))
+        with torch.no_grad():
+            projection.weight.zero_()
+            projection.bias.zero_()
+            actor.distribution.init_mlp_weights(actor.mlp)
     critic = MLPModel(obs, {"critic": ["proprio"]}, "critic", 1, hidden_dims=[16], obs_normalization=True)
     storage = RecurrentRolloutStorage("rl", 4, 8, obs, [8], "cpu")
     options = dict(schedule="fixed", num_mini_batches=2, num_learning_epochs=2, device="cpu")
@@ -57,6 +69,16 @@ def test_ppo_adapter_matches_pinned_ppo_when_oracle_weight_is_zero(uniform):
                 obs["oracle"] = torch.tensor([[0.2, -0.1, 1.0]]).expand(4, -1).clone()
             native.process_env_step(obs, torch.randn(4), dones, {})
         native.compute_returns(obs)
+    if std_output is not None:
+        # Valid center actions expose variance collapse: the clipped PPO loss can
+        # stay finite while the overflowing likelihood ratio poisons its gradient.
+        storage.actions.zero_()
+        mean, std = storage.distribution_params
+        storage.actions_log_prob.copy_(
+            torch.distributions.Normal(mean, std).log_prob(storage.actions).sum(-1, keepdim=True)
+        )
+        with torch.no_grad():
+            projection.bias[8:].fill_(std_output)
     if not uniform:
         options["oracle_weight"] = 0
     adapter = (NistVisualPPO if uniform else NistOraclePPO)(
@@ -73,6 +95,7 @@ def test_ppo_adapter_matches_pinned_ppo_when_oracle_weight_is_zero(uniform):
         assert actual[key] == pytest.approx(expected[key], rel=1e-6, abs=1e-7)
     for source, target in ((actor, adapter.actor), (critic, adapter.critic)):
         for key, value in source.state_dict().items():
+            assert value.isfinite().all()
             torch.testing.assert_close(target.state_dict()[key], value, rtol=1e-6, atol=1e-7)
 
 
@@ -601,8 +624,15 @@ def test_foveated_board_center_accounts_for_authored_rotation() -> None:
     np.testing.assert_allclose(center, LAB_TASKBOARD_CENTER, atol=1e-7)
 
 
-@pytest.mark.parametrize("device", ["cpu", "cuda"])
-def test_recurrent_oracle_ppo_supervises_only_gaze_with_aligned_reset_labels(device):
+@pytest.mark.parametrize(
+    ("device", "distribution"),
+    [
+        ("cpu", "GaussianDistribution"),
+        ("cuda", "GaussianDistribution"),
+        ("cuda", "HeteroscedasticGaussianDistribution"),
+    ],
+)
+def test_recurrent_oracle_ppo_supervises_only_gaze_with_aligned_reset_labels(device, distribution):
     from rsl_rl.models import MLPModel
     from rsl_rl.utils import unpad_trajectories
 
@@ -617,7 +647,7 @@ def test_recurrent_oracle_ppo_supervises_only_gaze_with_aligned_reset_labels(dev
     actor = _model(
         obs,
         use_mixed_precision=True,
-        distribution_cfg={"class_name": "GaussianDistribution", "init_std": 0.3},
+        distribution_cfg={"class_name": distribution, "init_std": 0.3},
     ).to(device)
     critic = MLPModel(obs, {"critic": ["proprio"]}, "critic", 1, hidden_dims=[16]).to(device)
     storage = RolloutStorage("rl", 4, 8, obs, [8], device)
@@ -636,6 +666,9 @@ def test_recurrent_oracle_ppo_supervises_only_gaze_with_aligned_reset_labels(dev
     with torch.inference_mode():
         for step in range(8):
             algorithm.act(obs)
+            assert actor.output_mean.dtype == torch.float32
+            assert actor.output_std.dtype == torch.float32
+            assert actor.output_entropy.dtype == torch.float32
             dones = torch.tensor([step == 1, step == 3, step == 5, False], device=device)
             obs = _observations(4).to(device)
             obs["oracle"] = torch.tensor([[0.7, -0.3, 1.0]], device=device).expand(4, -1).clone()
@@ -648,9 +681,10 @@ def test_recurrent_oracle_ppo_supervises_only_gaze_with_aligned_reset_labels(dev
     assert losses["oracle"] > 0 and losses["oracle_valid"] == 1
     assert all(np.isfinite(v) for v in losses.values())
     after = dict(actor.named_parameters())
-    head = f"mlp.{len(actor.mlp) - 1}.weight"
-    torch.testing.assert_close(before[head][:-2], after[head][:-2], rtol=0, atol=0)
-    assert not torch.equal(before[head][-2:], after[head][-2:])
+    head_index = len(actor.mlp) - (2 if isinstance(actor.mlp[-1], torch.nn.Unflatten) else 1)
+    head = f"mlp.{head_index}.weight"
+    torch.testing.assert_close(before[head][:6], after[head][:6], rtol=0, atol=0)
+    assert not torch.equal(before[head][6:8], after[head][6:8])
     for name in ("fusion.cls", "fusion.spatial_projection.weight", "rnn.rnn.weight_hh_l0"):
         assert not torch.equal(before[name], after[name])
     assert all(p.grad is None or torch.isfinite(p.grad).all() for p in actor.parameters())
@@ -958,6 +992,18 @@ def test_camera_training_presets_preserve_registered_recipes(variant, historical
         )
         assert env.to_dict() == expected_env.to_dict()
         assert agent.to_dict() == expected_agent.to_dict()
+        state_std_env, state_std_agent = resolve_task_config(
+            "IsaacContrib-Factory-Variant-Camera-Franka",
+            "rsl_rl_cfg_entry_point",
+            overrides=[f"presets={variant}{appearance},state_dependent_std"],
+        )
+        assert state_std_env.to_dict() == env.to_dict()
+        distribution = state_std_agent.actor.distribution_cfg
+        assert distribution.class_name == "HeteroscedasticGaussianDistribution"
+        assert distribution.init_std == agent.actor.distribution_cfg.init_std == 0.3
+        assert distribution.std_type == "log" and distribution.std_range == (0.05, 2.0)
+        state_std_agent.actor.distribution_cfg = agent.actor.distribution_cfg
+        assert state_std_agent.to_dict() == agent.to_dict()
     assert "rsl_rl_dagger_cfg_entry_point" not in gym.spec("IsaacContrib-Factory-Variant-Camera-Franka").kwargs
 
 
