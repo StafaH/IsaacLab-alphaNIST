@@ -26,6 +26,7 @@ from isaaclab_tasks.utils import PresetCfg, preset
 from ..assembly_keypoints import NIST_BOARD_CFG
 from ..assembly_variants import ASSEMBLY_VARIANT_NAMES
 from ..factory_assets_cfg import DOMELIGHT_CFG, GROUND_CFG, NIST_BOARD_TOP_HEIGHT
+from ..factory_depth_env_cfg import FactoryDepthEnvCfg
 from ..factory_variant_env_cfg import (
     FactoryVariantEnvCfg,
     FactoryVariantEventCfg,
@@ -60,12 +61,28 @@ from .camera_cfg import (
     WRIST_CAMERA_CFG,
     FactoryColorRendererCfg,
     FactoryRendererCfg,
+    WRIST_DEPTH_CAMERA_1_CFG,
+    WRIST_DEPTH_CAMERA_2_CFG,
 )
 from .franka_factory_cfg import FrankaActionsCfg
 from .lab_bench_cfg import LAB_GROUND_CFG, LAB_LIGHTING_CFG, LAB_MOUNT_BOARD_CFG, LAB_TABLE_CFG, LAB_TASKBOARD_CENTER
 from .lab_material_cfg import BOARD_SURFACE, FIXED_ASSET_MATERIALS, STEEL_SURFACE
 
 _VARIANT_SCENE = FactoryVariantSceneCfg()
+
+
+@configclass
+class FrankaFactoryDepthSceneCfg(FactoryVariantSceneCfg):
+    """Full-range Factory scene with two hand-mounted depth cameras."""
+
+    num_envs: int = 16
+    wrist_camera_1 = WRIST_DEPTH_CAMERA_1_CFG
+    wrist_camera_2 = WRIST_DEPTH_CAMERA_2_CFG
+
+
+@configclass
+class FrankaFactoryDepthEnvCfg(FactoryDepthEnvCfg):
+    scene: FrankaFactoryDepthSceneCfg = FrankaFactoryDepthSceneCfg()
 
 
 @configclass

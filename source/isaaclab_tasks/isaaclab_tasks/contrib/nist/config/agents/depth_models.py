@@ -10,9 +10,11 @@ import math
 import torch
 from torch import nn
 
+from isaaclab_rl.utils.vision import spatial_softmax
+
 
 class SpatialSoftmax2d(nn.Module):
-    """Reduce each feature map to its expected normalized image coordinates."""
+    """Spatial pooling retaining the depth checkpoint's parameter and buffer layout."""
 
     def __init__(self, num_channels: int, height: int, width: int) -> None:
         super().__init__()
@@ -27,8 +29,7 @@ class SpatialSoftmax2d(nn.Module):
 
     def forward(self, features: torch.Tensor) -> torch.Tensor:
         """Return ``[N, 2*C]`` coordinates from feature maps shaped ``[N, C, H, W]``."""
-        weights = (features.flatten(start_dim=2) / self.log_temperature.exp().clamp_min(1.0e-3)).softmax(dim=-1)
-        return torch.cat(((weights * self.pos_x).sum(dim=-1), (weights * self.pos_y).sum(dim=-1)), dim=-1)
+        return spatial_softmax(features, self.pos_x, self.pos_y, self.log_temperature)
 
 
 class DepthEncoder(nn.Module):

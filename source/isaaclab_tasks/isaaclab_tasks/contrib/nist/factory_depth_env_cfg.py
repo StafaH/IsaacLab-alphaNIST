@@ -3,54 +3,16 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Opt-in full-range Factory task with two wrist-depth views."""
+"""Robot-agnostic observations for the full-range Factory depth task.
 
-import isaaclab.sim as sim_utils
+Declare camera rigs in ``config/camera_cfg.py`` and bind their scenes in robot-specific configurations.
+"""
+
 from isaaclab.managers import ObservationGroupCfg, ObservationTermCfg, SceneEntityCfg
-from isaaclab.sensors import CameraCfg
 from isaaclab.utils import configclass
 
-from isaaclab_tasks.utils.presets import MultiBackendRendererCfg
-
 from .factory_variant_env_cfg import FactoryVariantEnvCfg, FactoryVariantObservationsCfg
-from .factory_variant_scene_cfg import FactoryVariantSceneCfg
 from .mdp.depth import factory_depth_image
-
-_HAND_PATH = (
-    "{ENV_REGEX_NS}/Robot/Geometry/panda_link0/panda_link1/panda_link2/panda_link3/"
-    "panda_link4/panda_link5/panda_link6/panda_link7/panda_hand"
-)
-
-
-def _wrist_camera(
-    name: str, position: tuple[float, float, float], rotation: tuple[float, float, float, float]
-) -> CameraCfg:
-    return CameraCfg(
-        prim_path=f"{_HAND_PATH}/{name}",
-        offset=CameraCfg.OffsetCfg(pos=position, rot=rotation, convention="world"),
-        data_types=["depth"],
-        spawn=sim_utils.PinholeCameraCfg(
-            focal_length=24.0, focus_distance=400.0, horizontal_aperture=20.955, clipping_range=(0.001, 20.0)
-        ),
-        width=128,
-        height=128,
-        update_period=0.0,
-        update_latest_camera_pose=True,
-        renderer_cfg=MultiBackendRendererCfg(),
-    )
-
-
-@configclass
-class FactoryDepthSceneCfg(FactoryVariantSceneCfg):
-    """Two calibrated hand-mounted cameras rendering 128×128 depth images."""
-
-    num_envs: int = 16
-    wrist_camera_1: CameraCfg = _wrist_camera(
-        "wrist_cam1", (0.07931555, -0.07018667, 0.03010173), (0.34026571, 0.82176648, 0.17996088, -0.42015851)
-    )
-    wrist_camera_2: CameraCfg = _wrist_camera(
-        "wrist_cam2", (-0.07872713, 0.06727530, 0.02592102), (0.81873977, -0.34948727, 0.41952352, 0.17754960)
-    )
 
 
 @configclass
@@ -85,5 +47,4 @@ class FactoryDepthObservationsCfg(FactoryVariantObservationsCfg):
 class FactoryDepthEnvCfg(FactoryVariantEnvCfg):
     """Add wrist depth to the vanilla variant task without changing resets or control."""
 
-    scene: FactoryDepthSceneCfg = FactoryDepthSceneCfg()
     observations: FactoryDepthObservationsCfg = FactoryDepthObservationsCfg()

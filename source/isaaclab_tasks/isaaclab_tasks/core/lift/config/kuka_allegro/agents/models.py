@@ -16,6 +16,8 @@ from rsl_rl.models.mlp_model import MLPModel
 from rsl_rl.modules import CNN, HiddenState
 from tensordict import TensorDict
 
+from isaaclab_rl.utils.vision import spatial_softmax
+
 
 class SpatialSoftmax(nn.Module):
     """Spatial soft-argmax over a convolutional feature map.
@@ -59,13 +61,7 @@ class SpatialSoftmax(nn.Module):
 
     def forward(self, features: torch.Tensor) -> torch.Tensor:
         """Reduce a ``[batch, C, H, W]`` feature map to ``[batch, 2 * C]`` keypoint coordinates."""
-        batch = features.shape[0]
-        temperature = self.log_temperature.exp().clamp(min=1e-3).view(1, self.num_channels, 1)
-        logits = features.reshape(batch, self.num_channels, -1) / temperature
-        weights = torch.softmax(logits, dim=-1)
-        # one matmul yields both expectations without [batch, C, H * W] product temporaries
-        expected = weights @ torch.cat([self.pos_x, self.pos_y]).T
-        return expected.transpose(1, 2).reshape(batch, -1)
+        return spatial_softmax(features, self.pos_x, self.pos_y, self.log_temperature)
 
 
 class CameraImageNormalizer(nn.Module):

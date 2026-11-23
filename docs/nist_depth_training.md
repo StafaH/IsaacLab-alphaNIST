@@ -4,10 +4,11 @@ orphan: true
 
 # Two-wrist AlphaNIST depth PPO
 
-Train a visual actor from scratch with the full Factory variant task:
+Train a visual actor from scratch with the full Factory variant task. The `alphanist`
+extra supplies the existing shared camera-configuration dependencies:
 
 ```bash
-uv run isaaclab train --task IsaacContrib-Factory-Variant-Depth-Franka \
+uv run --extra alphanist isaaclab train --task IsaacContrib-Factory-Variant-Depth-Franka \
     --rl_library rsl_rl --num_envs 16 --max_iterations 1000 --logger tensorboard
 ```
 
@@ -23,5 +24,6 @@ The 16-environment default is a starting point for checking camera memory use, n
 training-capacity recommendation. Larger runs should be sized after a smoke run.
 
 Shared-decoder PPO and controller-aware experiment settings are separate additions.
-The standard SimBa exporter currently supports one encoded observation group; exporting
-this two-view direct actor is not included here.
+The direct actor supports playback from its checkpoint. SimBa export currently supports
+one encoded observation group, so playback reports that export is unavailable and continues.
+Standalone two-view export is not included here.

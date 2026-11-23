@@ -66,6 +66,8 @@ COLOR_CAMERA_RENDER_SETTINGS = preset(
     ),
 )
 
+from isaaclab_tasks.utils.presets import MultiBackendRendererCfg
+
 # Basler daA1920-160uc / CIL926 raw lens, measured 2026-09-22 in Dex.
 # Intrinsics source: robot-control config/basler/rizon_sharpa_basler_center.yaml,
 # SHA256 1d879865b245b03992dd8064182165001fa4e2d93bac06819c9fb071988d7d49.
@@ -240,4 +242,36 @@ WRIST_CAMERA_CFG = CalibratedTiledCameraCfg(
     width=_UNIFORM_CAMERA_WIDTH,
     height=calibrated_raster_height(_UNIFORM_CAMERA_WIDTH, BASLER_WRIST_CALIBRATION),
     update_period=0.0,
+)
+
+
+_FRANKA_HAND_PATH = (
+    "{ENV_REGEX_NS}/Robot/Geometry/panda_link0/panda_link1/panda_link2/panda_link3/"
+    "panda_link4/panda_link5/panda_link6/panda_link7/panda_hand"
+)
+
+WRIST_DEPTH_CAMERA_1_CFG = CameraCfg(
+    prim_path=f"{_FRANKA_HAND_PATH}/wrist_cam1",
+    offset=CameraCfg.OffsetCfg(
+        pos=(0.07931555, -0.07018667, 0.03010173),
+        rot=(0.34026571, 0.82176648, 0.17996088, -0.42015851),
+        convention="world",
+    ),
+    data_types=["depth"],
+    spawn=PinholeCameraCfg(
+        focal_length=24.0, focus_distance=400.0, horizontal_aperture=20.955, clipping_range=(0.001, 20.0)
+    ),
+    width=128,
+    height=128,
+    update_period=0.0,
+    update_latest_camera_pose=True,
+    renderer_cfg=MultiBackendRendererCfg(),
+)
+WRIST_DEPTH_CAMERA_2_CFG = WRIST_DEPTH_CAMERA_1_CFG.replace(
+    prim_path=f"{_FRANKA_HAND_PATH}/wrist_cam2",
+    offset=CameraCfg.OffsetCfg(
+        pos=(-0.07872713, 0.06727530, 0.02592102),
+        rot=(0.81873977, -0.34948727, 0.41952352, 0.17754960),
+        convention="world",
+    ),
 )
