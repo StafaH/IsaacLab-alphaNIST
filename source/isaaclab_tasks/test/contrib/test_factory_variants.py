@@ -1229,6 +1229,8 @@ def test_training_composition_keeps_state_and_backend_independent_of_vision():
 
     import isaaclab_newton
 
+    from pxr import Usd
+
     from isaaclab.actuators import ActuatorBaseCfg
     from isaaclab.assets import ArticulationCfg
 
@@ -1236,6 +1238,8 @@ def test_training_composition_keeps_state_and_backend_independent_of_vision():
     from isaaclab_tasks.contrib.nist import factory_assets_cfg, factory_presets
     from isaaclab_tasks.contrib.nist.config import franka_factory_cfg
     from isaaclab_tasks.contrib.nist.robots import (
+        flexiv_nominal_cfg,
+        flexiv_nov19_calibrated_cfg,
         franka_libfranka_actuator,
         franka_nominal_cfg,
         franka_s002_calibrated_cfg,
@@ -1248,25 +1252,46 @@ def test_training_composition_keeps_state_and_backend_independent_of_vision():
     assert isinstance(franka_s002_calibrated_cfg.FRANKA_CALIBRATED_ACTUATORS_CFG["panda_arm"], ActuatorBaseCfg)
     task_root = Path(nist.__file__).parent
     robot_root = task_root / "robots"
-    for filename in ("franka_nominal_cfg.py", "franka_s002_calibrated_cfg.py", "franka_libfranka_actuator.py"):
+    assert isinstance(flexiv_nominal_cfg.FLEXIV_RIZON4S_GN01_CFG, ArticulationCfg)
+    assert isinstance(flexiv_nov19_calibrated_cfg.FLEXIV_RIZON4S_CALIBRATED_CFG, ArticulationCfg)
+    assert isinstance(flexiv_nov19_calibrated_cfg.FLEXIV_CALIBRATED_ACTUATORS_CFG["arm"], ActuatorBaseCfg)
+    for filename in (
+        "franka_nominal_cfg.py",
+        "franka_s002_calibrated_cfg.py",
+        "franka_libfranka_actuator.py",
+        "flexiv_nominal_cfg.py",
+        "flexiv_nov19_calibrated_cfg.py",
+        "flexiv_srl_actuator.py",
+    ):
         module = robot_root / filename
         assert module.is_file()
         for node in ast.walk(ast.parse(module.read_text())):
             if isinstance(node, ast.ImportFrom):
                 assert "scripts" not in (node.module or "").split(".")
                 assert "factory_assets_cfg" not in (node.module or "").split(".")
-    calibrated_tree = ast.parse((robot_root / "franka_s002_calibrated_cfg.py").read_text())
-    actuators = next(
-        node.value
-        for node in calibrated_tree.body
-        if isinstance(node, ast.Assign)
-        and any(
-            isinstance(target, ast.Name) and target.id == "FRANKA_CALIBRATED_ACTUATORS_CFG" for target in node.targets
-        )
+    # Fitted dynamics have one Python owner beside Franka, without an assets-package consumer.
+    assets_package = task_root.parents[4] / "source/isaaclab_assets"
+    assert not (assets_package / "isaaclab_assets/robots/flexiv_sysid.py").exists()
+    assert not (assets_package / "isaaclab_assets/robots/data/flexiv").exists()
+    assert not (assets_package / "test/test_flexiv_sysid.py").exists()
+    flexiv_stage = Usd.Stage.Open(flexiv_nominal_cfg.FLEXIV_RIZON4S_GN01_CFG.spawn.usd_path)
+    assert not any(
+        attr.GetName().startswith("sysid:") for prim in flexiv_stage.Traverse() for attr in prim.GetAttributes()
     )
-    # Calibrated actuator settings are declared directly, without spreads or replacement chains.
-    assert isinstance(actuators, ast.Dict) and all(key is not None for key in actuators.keys)
-    assert all(isinstance(value, ast.Call) and isinstance(value.func, ast.Name) for value in actuators.values)
+    for filename, symbol in (
+        ("franka_s002_calibrated_cfg.py", "FRANKA_CALIBRATED_ACTUATORS_CFG"),
+        ("flexiv_nov19_calibrated_cfg.py", "FLEXIV_CALIBRATED_ACTUATORS_CFG"),
+    ):
+        calibrated_tree = ast.parse((robot_root / filename).read_text())
+        actuators = next(
+            node.value
+            for node in calibrated_tree.body
+            if isinstance(node, ast.Assign)
+            and any(isinstance(target, ast.Name) and target.id == symbol for target in node.targets)
+        )
+        # Calibrated settings are declared directly, without spreads or replacement chains.
+        assert isinstance(actuators, ast.Dict) and all(key is not None for key in actuators.keys)
+        assert all(isinstance(value, ast.Call) and isinstance(value.func, ast.Name) for value in actuators.values)
     for name in (
         "FRANKA_ACTUATORS_CFG",
         "FRANKA_DEFAULT_STATE_CFG",
