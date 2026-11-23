@@ -173,3 +173,62 @@ class FactoryDepthPPORunnerCfg(FactoryVariantPPORunnerCfg):
     experiment_name = "factory_depth_ppo"
     obs_groups = {"actor": ["proprio", "wrist_depth_1", "wrist_depth_2"], "critic": ["policy", "perception"]}
     actor: DepthActorCfg = DepthActorCfg()
+
+
+@configclass
+class SharedDecoderActorCfg:
+    """Two wrist-depth encoders and a privileged encoder sharing one action decoder."""
+
+    class_name: str = "isaaclab_tasks.contrib.nist.config.agents.visual_models:SharedDecoderActor"
+    visual_model_cfg: SimBaModelCfg = DepthActorCfg()
+    state_model_cfg: SimBaModelCfg = FactoryVariantPPORunnerCfg().actor
+    distribution_cfg = RslRlMLPModelCfg.GaussianDistributionCfg(init_std=1.0, std_type="scalar")
+    latent_dim: int = 64
+    hidden_dim: int = 256
+    num_blocks: int = 2
+    expansion_factor: int = 4
+    activation: str = "swish"
+
+
+@configclass
+class SharedDecoderCriticCfg(SimBaModelCfg):
+    """Privileged SimBa critic with one value head per behavior branch."""
+
+    class_name: str = "isaaclab_tasks.contrib.nist.config.agents.visual_models:SharedDecoderCritic"
+    hidden_dim: int = 256
+    activation: str = "swish"
+    obs_normalization: bool = True
+    encoder_cfg = FactoryVariantPPORunnerCfg().critic.encoder_cfg
+
+
+@configclass
+class SharedDecoderPpoAlgorithmCfg(FactoryPpoAlgorithmCfg):
+    """On-policy episode mixing with a cosine state-guidance schedule."""
+
+    class_name: str = "isaaclab_tasks.contrib.nist.config.agents.ppo:SharedDecoderPPO"
+    state_rollout_prob: float = 0.5
+    state_rollout_prob_final: float = 0.0
+    schedule_start: int = 5000
+    schedule_end: int = 35000
+    alignment_coef: float = 0.1
+    alignment_decay: bool = False
+    state_rollout_prob_floor: float | None = None
+    normalize_advantage_per_mini_batch: bool = False
+
+
+@configclass
+class FactorySharedDecoderPPORunnerCfg(FactoryDepthPPORunnerCfg):
+    """Train both branches from scratch while preserving the vanilla task behavior."""
+
+    experiment_name = "factory_shared_decoder_ppo"
+    max_iterations = 50000
+    save_interval = 500
+    seed = 42
+    obs_groups = {
+        "actor": ["proprio", "wrist_depth_1", "wrist_depth_2"],
+        "state_actor": ["policy", "perception"],
+        "critic": ["policy", "perception", "proprio"],
+    }
+    actor: SharedDecoderActorCfg = SharedDecoderActorCfg()
+    critic: SharedDecoderCriticCfg = SharedDecoderCriticCfg()
+    algorithm: SharedDecoderPpoAlgorithmCfg = SharedDecoderPpoAlgorithmCfg()

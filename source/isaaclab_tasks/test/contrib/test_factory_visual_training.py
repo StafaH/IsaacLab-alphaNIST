@@ -5,12 +5,19 @@
 
 """Visual actor temporal behavior, teacher isolation and multi-task fixation."""
 
+import copy
+import datetime
 import importlib.util
+import io
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
 import torch
+import torch.distributed as dist
+import torch.multiprocessing as mp
+from rsl_rl.utils import resolve_callable
 from tensordict import TensorDict
 
 pytest.importorskip("isaaceye", reason="Foveated AlphaNIST tests require the alphanist extra")
@@ -23,7 +30,18 @@ from isaaclab.utils.math import quat_apply
 
 from isaaclab_tasks.contrib.nist.assembly_variants import ASSEMBLY_VARIANT_NAMES, ASSEMBLY_VARIANTS
 from isaaclab_tasks.contrib.nist.config.agents.models import SimBaModel
-from isaaclab_tasks.contrib.nist.config.agents.visual_models import SpatialSoftmax2d, VisionFusion, VisualRecurrentModel
+from isaaclab_tasks.contrib.nist.config.agents.ppo import STATE_LATENT_TARGET, SharedDecoderPPO
+from isaaclab_tasks.contrib.nist.config.agents.rsl_rl_visual_cfg import (
+    FactorySharedDecoderPPORunnerCfg,
+    SharedDecoderActorCfg,
+    SharedDecoderCriticCfg,
+)
+from isaaclab_tasks.contrib.nist.config.agents.visual_models import (
+    POLICY_BRANCH,
+    SpatialSoftmax2d,
+    VisionFusion,
+    VisualRecurrentModel,
+)
 from isaaclab_tasks.contrib.nist.config.franka_factory_camera_env_cfg import FactoryFoveatedEnvCfg
 from isaaclab_tasks.contrib.nist.mdp.assembly_variants import AssemblyVariantContext
 from isaaclab_tasks.contrib.nist.mdp.vision import goal_gaze_angles, preprocess_factory_depth
@@ -1167,6 +1185,10 @@ def test_registered_depth_actor_uses_both_views_without_privileged_inputs():
         "mdp.depth",
         "config.agents.depth_models",
         "config.agents.rsl_rl_depth_cfg",
+        "config.agents.shared_decoder_models",
+        "config.agents.shared_decoder_cfg",
+        "config.agents.shared_decoder_ppo",
+        "config.agents.rsl_rl_shared_decoder_cfg",
     ):
         assert importlib.util.find_spec(f"isaaclab_tasks.contrib.nist.{module}") is None
     assert not any(cls.__name__ == "FactoryDepthEnvCfg" for cls in type(env).__mro__)
@@ -1188,3 +1210,416 @@ def test_registered_depth_actor_uses_both_views_without_privileged_inputs():
     for name in ("wrist_depth_1", "wrist_depth_2"):
         assert observations[name].grad.abs().sum() > 0
     assert "policy" not in observations and "perception" not in observations
+
+
+@pytest.fixture
+def shared_decoder_models():
+    torch.manual_seed(17)
+    obs = TensorDict(
+        {
+            "proprio": torch.randn(4, 10) + 2,
+            "wrist_depth_1": torch.rand(4, 24, 32, 1),
+            "wrist_depth_2": torch.rand(4, 24, 32, 1),
+            "policy": torch.randn(4, 12),
+            "perception": torch.randn(4, 18),
+            POLICY_BRANCH: torch.tensor([[False], [True], [True], [False]]),
+        },
+        batch_size=[4],
+    )
+    groups = {
+        "actor": ["proprio", "wrist_depth_1", "wrist_depth_2"],
+        "state_actor": ["policy", "perception"],
+        "critic": ["policy", "perception", "proprio"],
+    }
+
+    def build(cfg, obs_set, output_dim):
+        kwargs = cfg.to_dict()
+        cls = resolve_callable(kwargs.pop("class_name"))
+        return cls(obs, groups, obs_set, output_dim, **kwargs)
+
+    actor = build(SharedDecoderActorCfg(), "actor", 8)
+    critic = build(SharedDecoderCriticCfg(), "critic", 1)
+    return obs, actor, critic
+
+
+@pytest.mark.kitless
+def test_actor_and_critic_route_each_sample_to_its_generating_branch(shared_decoder_models):
+    obs, actor, critic = shared_decoder_models
+    assert isinstance(actor, SimBaModel)
+    assert not hasattr(actor, "visual_encoder")
+    branch = obs[POLICY_BRANCH]
+    visual = obs.clone()
+    visual[POLICY_BRANCH] = torch.zeros_like(branch)
+    state = obs.clone()
+    state[POLICY_BRANCH] = torch.ones_like(branch)
+    for model in (actor, critic):
+        visual_outputs, state_outputs = model(visual), model(state)
+        assert not torch.allclose(visual_outputs, state_outputs)
+        torch.testing.assert_close(model(obs), torch.where(branch, state_outputs, visual_outputs))
+    assert critic(obs).shape == (4, 1)
+
+
+@pytest.mark.parametrize("state_branch", [False, True])
+@pytest.mark.kitless
+def test_each_branch_updates_common_decoder_and_only_its_selected_encoder(shared_decoder_models, state_branch):
+    obs, actor, _ = shared_decoder_models
+    obs[POLICY_BRANCH].fill_(state_branch)
+    actor(obs).square().sum().backward()
+
+    def gradient_size(module):
+        return sum(p.grad.abs().sum().item() for p in module.parameters() if p.grad is not None)
+
+    assert gradient_size(actor.mlp) > 0
+    visual_gradient = gradient_size(actor.encoders) + gradient_size(actor.visual_projection)
+    state_gradient = gradient_size(actor.state_encoder)
+    assert (state_gradient > 0) == state_branch
+    assert (visual_gradient > 0) != state_branch
+
+
+@pytest.mark.kitless
+def test_visual_inference_and_script_need_no_privileged_observations(shared_decoder_models):
+    obs, actor, _ = shared_decoder_models
+    actor.update_normalization(obs)
+    actor.eval()
+    visual = obs.select("proprio", "wrist_depth_1", "wrist_depth_2")
+    expected = actor(visual)
+    changed_state = obs.clone()
+    changed_state.pop(POLICY_BRANCH)
+    changed_state["policy"].fill_(1000)
+    changed_state["perception"].fill_(-1000)
+    torch.testing.assert_close(actor(changed_state), expected)
+    scripted = torch.jit.script(actor.as_jit())
+    buffer = io.BytesIO()
+    torch.jit.save(scripted, buffer)
+    buffer.seek(0)
+    reloaded = torch.jit.load(buffer)
+    inputs = tuple(visual[name] for name in ("proprio", "wrist_depth_1", "wrist_depth_2"))
+    torch.testing.assert_close(reloaded(*inputs), expected)
+    assert not any("state_encoder" in name for name in reloaded.state_dict())
+
+
+@pytest.mark.kitless
+def test_onnx_export_matches_visual_actions_for_dynamic_batch(shared_decoder_models, tmp_path):
+    ort = pytest.importorskip("onnxruntime")
+    obs, actor, _ = shared_decoder_models
+    actor.update_normalization(obs)
+    actor.eval()
+    exported = actor.as_onnx()
+    path = tmp_path / "visual.onnx"
+    torch.onnx.export(
+        exported,
+        exported.get_dummy_inputs(),
+        path,
+        input_names=exported.input_names,
+        output_names=exported.output_names,
+        dynamic_axes={name: {0: "batch"} for name in (*exported.input_names, *exported.output_names)},
+        opset_version=18,
+        dynamo=False,
+    )
+    inputs = {name: obs[name].numpy() for name in exported.input_names}
+    session = ort.InferenceSession(str(path), providers=["CPUExecutionProvider"])
+    actual = session.run(None, inputs)[0]
+    visual = obs.select(*exported.input_names)
+    np.testing.assert_allclose(actual, actor(visual).detach().numpy(), rtol=1e-5, atol=1e-6)
+
+
+def _observations_shared_decoder(num_envs=6, step=0):
+    generator = torch.Generator().manual_seed(100 + step)
+    return TensorDict(
+        {
+            "proprio": torch.randn(num_envs, 4, generator=generator),
+            "wrist_depth_1": torch.rand(num_envs, 16, 16, 1, generator=generator),
+            "wrist_depth_2": torch.rand(num_envs, 16, 16, 1, generator=generator),
+            "policy": torch.randn(num_envs, 4, generator=generator),
+            "perception": torch.randn(num_envs, 6, generator=generator),
+        },
+        batch_size=[num_envs],
+    )
+
+
+def _algorithm_shared_decoder(num_envs=6, steps=2, initial=None, multi_gpu=None, **options):
+    """Use the actual runner's construction path, with small networks for CPU checks."""
+    torch.manual_seed(42)
+    runner = FactorySharedDecoderPPORunnerCfg()
+    runner.num_steps_per_env = steps
+    runner.actor.latent_dim = 8
+    runner.actor.hidden_dim = 16
+    runner.actor.num_blocks = 1
+    for cfg in (runner.actor.visual_model_cfg, runner.actor.state_model_cfg, runner.critic):
+        cfg.hidden_dim = 16
+        cfg.num_blocks = 0
+        cfg.norm = False
+    cfg = runner.to_dict()
+    cfg["algorithm"].update(num_learning_epochs=1, num_mini_batches=1, schedule="fixed", **options)
+    cfg["multi_gpu"] = multi_gpu
+    obs = _observations_shared_decoder(num_envs) if initial is None else initial
+    env = SimpleNamespace(num_envs=num_envs, num_actions=8)
+    return SharedDecoderPPO.construct_algorithm(obs, env, cfg, "cpu"), obs
+
+
+def _collect_shared_decoder(algorithm, obs):
+    with torch.inference_mode():
+        for step in range(algorithm.storage.num_transitions_per_env):
+            algorithm.act(obs)
+            obs = _observations_shared_decoder(obs.batch_size[0], step + 1)
+            algorithm.process_env_step(
+                obs, torch.arange(obs.batch_size[0]).float() + step, torch.zeros(obs.batch_size), {}
+            )
+        algorithm.compute_returns(obs)
+    return obs
+
+
+@pytest.mark.kitless
+def test_episode_routes_likelihoods_and_frozen_targets_survive_storage_shuffling():
+    algorithm, obs = _algorithm_shared_decoder(state_rollout_prob=1.0, schedule_start=0, schedule_end=1)
+    expected = []
+    with torch.inference_mode():
+        for step in range(2):
+            actions = algorithm.act(obs)
+            transition = algorithm.transition
+            branch = transition.observations[POLICY_BRANCH]
+            expected_branch = torch.ones(6, 1, dtype=torch.bool)
+            if step:
+                expected_branch[:2] = False
+            torch.testing.assert_close(branch, expected_branch)
+            mean, std = transition.distribution_params
+            likelihood = torch.distributions.Normal(mean, std).log_prob(actions).sum(-1)
+            torch.testing.assert_close(transition.actions_log_prob, likelihood)
+            assert POLICY_BRANCH not in obs and STATE_LATENT_TARGET not in obs
+            target = transition.observations[STATE_LATENT_TARGET].clone()
+            expected.append((branch.clone(), target, obs["policy"].clone()))
+            # Shift guidance to vision, but only completed episodes may change branch.
+            algorithm.schedule_updates = 1
+            dones = torch.tensor([True, True, False, False, False, False]) if step == 0 else torch.zeros(6).bool()
+            obs = _observations_shared_decoder(6, step + 1)
+            algorithm.process_env_step(obs, torch.zeros(6), dones, {})
+    branch, targets, policies = zip(*expected, strict=True)
+    torch.testing.assert_close(algorithm.storage.observations[POLICY_BRANCH], torch.stack(branch))
+    torch.testing.assert_close(algorithm.storage.observations[STATE_LATENT_TARGET], torch.stack(targets))
+    with torch.no_grad():
+        for parameter in algorithm.actor.state_encoder.parameters():
+            parameter.add_(1)
+    for batch in algorithm.storage.mini_batch_generator(2, 1):
+        for policy, sample_branch, target in zip(
+            batch.observations["policy"], batch.observations[POLICY_BRANCH], batch.observations[STATE_LATENT_TARGET]
+        ):
+            matches = (torch.stack(policies).flatten(0, 1) == policy).all(-1)
+            assert matches.sum() == 1
+            torch.testing.assert_close(torch.stack(branch).flatten(0, 1)[matches][0], sample_branch)
+            torch.testing.assert_close(torch.stack(targets).flatten(0, 1)[matches][0], target)
+    assert not algorithm.storage.observations[STATE_LATENT_TARGET].requires_grad
+
+
+@pytest.mark.parametrize("terminal_observation", [True, False])
+@pytest.mark.kitless
+def test_timeout_bootstrap_uses_old_branch_and_terminal_state_when_available(terminal_observation):
+    algorithm, obs = _algorithm_shared_decoder(
+        num_envs=2, state_rollout_prob=1.0, schedule_start=0, schedule_end=1, gamma=0.9, lam=1.0
+    )
+    # Build an analytic critic V_visual = 2 + x; V_state = 5 + 2*x.
+    critic = algorithm.critic
+    critic.obs_normalizer = torch.nn.Identity()
+    critic.obs_normalization = False
+    with torch.no_grad():
+        for parameter in critic.parameters():
+            parameter.zero_()
+        critic.mlp[0].weight[0, 0] = 1
+        critic.mlp[-1].weight[:, 0] = torch.tensor([1, 2])
+        critic.mlp[-1].bias.copy_(torch.tensor([2, 5]))
+    obs["policy"][:, 0] = 1
+    with torch.inference_mode():
+        algorithm.act(obs)
+        algorithm.schedule_updates = 1
+        reset_obs = obs.clone()
+        reset_obs["policy"][0, 0] = 100
+        extras = {"time_outs": torch.tensor([True, False])}
+        if terminal_observation:
+            terminal = obs.clone()
+            terminal["policy"][0, 0] = 3
+            extras["final_obs"] = terminal.to_dict()
+        algorithm.process_env_step(reset_obs, torch.ones(2), torch.tensor([True, False]), extras)
+        algorithm.act(reset_obs)
+        algorithm.process_env_step(obs, torch.full((2,), 2.0), torch.ones(2).bool(), {})
+        algorithm.compute_returns(obs)
+    bootstrap = 11.0 if terminal_observation else 7.0
+    torch.testing.assert_close(algorithm.storage.returns[:, 0, 0], torch.tensor([1 + 0.9 * bootstrap, 2.0]))
+    torch.testing.assert_close(algorithm.storage.returns[:, 1, 0], torch.tensor([2.8, 2.0]))
+    torch.testing.assert_close(algorithm.storage.values[:, 0, 0], torch.tensor([7.0, 102.0]))
+
+
+@pytest.mark.kitless
+def test_alignment_uses_rollout_targets_and_updates_only_visual_encoder():
+    algorithm, obs = _algorithm_shared_decoder(
+        state_rollout_prob=0.0, value_loss_coef=0.0, entropy_coef=0.0, alignment_coef=0.1
+    )
+    _collect_shared_decoder(algorithm, obs)
+    algorithm.storage.advantages = torch.zeros_like(algorithm.storage.advantages)
+    targets = algorithm.storage.observations[STATE_LATENT_TARGET].clone()
+    # A moving state encoder must not change the targets for these PPO epochs.
+    with torch.no_grad():
+        algorithm.actor.state_encoder.mlp[-1].bias.add_(torch.arange(8).float())
+    before = copy.deepcopy(algorithm.actor.state_dict())
+    routed = algorithm.storage.observations.flatten(0, 1)
+    algorithm.actor(routed)
+    expected = (algorithm.actor.visual_latent - targets.flatten(0, 1)).square().mean().item()
+    losses = algorithm.update()
+    assert losses["latent_alignment"] == pytest.approx(expected, rel=1e-6)
+    torch.testing.assert_close(algorithm.storage.observations[STATE_LATENT_TARGET], targets)
+    after = algorithm.actor.state_dict()
+    visual_changed = False
+    for name, parameter in algorithm.actor.named_parameters():
+        if name.startswith(("encoders.", "visual_projection.")):
+            visual_changed |= not torch.equal(before[name], parameter)
+        else:
+            torch.testing.assert_close(after[name], before[name], rtol=0, atol=0)
+    assert visual_changed
+
+
+@pytest.mark.parametrize("floor,decay", [(None, False), (0.1, True)])
+@pytest.mark.kitless
+def test_schedule_checkpoint_resume_preserves_progress_and_optional_floor(floor, decay, tmp_path):
+    options = dict(schedule_start=1, schedule_end=3, state_rollout_prob_floor=floor, alignment_decay=decay)
+    algorithm, obs = _algorithm_shared_decoder(**options)
+    for _ in range(2):
+        obs = _collect_shared_decoder(algorithm, obs)
+        algorithm.update()
+    assert algorithm.state_rollout_prob == pytest.approx(0.25)
+    path = tmp_path / "algorithm.pt"
+    torch.save(algorithm.save(), path)
+    saved = torch.load(path, weights_only=False)
+    restored, obs = _algorithm_shared_decoder(**options)
+    assert restored.load(saved)
+    assert restored.schedule_updates == 2
+    assert restored.state_rollout_prob == pytest.approx(0.25)
+    assert restored.optimizer.state_dict()["state"]
+    _collect_shared_decoder(restored, obs)
+    metrics = restored.update()
+    assert metrics["alignment_weight"] == pytest.approx(0.05 if decay else 0.1)
+    assert restored.state_rollout_prob == pytest.approx(0.0 if floor is None else floor)
+    fresh, _ = _algorithm_shared_decoder(**options)
+    assert not fresh.load(saved, load_cfg={"actor": True, "iteration": False})
+    assert fresh.schedule_updates == 0
+
+
+@pytest.mark.kitless
+def test_single_sample_branch_advantage_normalization_stays_finite():
+    algorithm, obs = _algorithm_shared_decoder(
+        num_envs=1, steps=1, state_rollout_prob=1.0, normalize_advantage_per_mini_batch=True
+    )
+    _collect_shared_decoder(algorithm, obs)
+    metrics = algorithm.update()
+    assert all(torch.isfinite(torch.tensor(value)) for value in metrics.values())
+    assert metrics["state_rollout_fraction"] == 1.0
+
+
+@pytest.mark.kitless
+def test_registered_shared_recipe_exposes_terminal_observations():
+    env, runner = resolve_task_config(
+        "IsaacContrib-Factory-SharedDecoder-Franka", "rsl_rl_cfg_entry_point", overrides=[]
+    )
+    assert env.compute_final_obs
+    # Exercise construction using the resolved launch configuration, not a duplicate runner fixture.
+    runner.num_steps_per_env = 1
+    cfg = runner.to_dict()
+    cfg["multi_gpu"] = None
+    algorithm = SharedDecoderPPO.construct_algorithm(
+        _observations_shared_decoder(2), SimpleNamespace(num_envs=2, num_actions=8), cfg, "cpu"
+    )
+    with torch.inference_mode():
+        assert algorithm.act(_observations_shared_decoder(2)).shape == (2, 8)
+
+
+def _distributed_worker_shared_decoder(rank, directory, init_uri):
+    torch.set_num_threads(1)
+    dist.init_process_group(
+        "gloo", init_method=init_uri, rank=rank, world_size=2, timeout=datetime.timedelta(seconds=60)
+    )
+    try:
+        for name, seeds, per_batch in (("skewed", (6, 1), False), ("visual", (6, 8), True)):
+            initial = _observations_shared_decoder(6)[rank * 3 : (rank + 1) * 3]
+            algorithm, obs = _algorithm_shared_decoder(
+                num_envs=3,
+                initial=initial,
+                multi_gpu={"global_rank": rank, "world_size": 2},
+                optimizer="sgd",
+                learning_rate=1e-3,
+                max_grad_norm=1e6,
+                normalize_advantage_per_mini_batch=per_batch,
+            )
+            initial_state = copy.deepcopy(algorithm.save())
+            torch.manual_seed(seeds[rank])
+            with torch.inference_mode():
+                for step in range(2):
+                    algorithm.act(obs)
+                    obs = _observations_shared_decoder(6, step + 1)[rank * 3 : (rank + 1) * 3]
+                    reward = torch.arange(rank * 3, (rank + 1) * 3).float() + step
+                    algorithm.process_env_step(obs, reward, torch.zeros(3).bool(), {})
+                algorithm.compute_returns(obs)
+            st = algorithm.storage
+            data = {
+                key: getattr(st, key).clone()
+                for key in (
+                    "observations",
+                    "rewards",
+                    "actions",
+                    "dones",
+                    "values",
+                    "returns",
+                    "advantages",
+                    "actions_log_prob",
+                )
+            }
+            data["distribution_params"] = tuple(value.clone() for value in st.distribution_params)
+            metrics = algorithm.update()
+            torch.save(
+                {"initial": initial_state, "data": data, "final": algorithm.save(), "metrics": metrics},
+                Path(directory) / f"{name}-{rank}.pt",
+            )
+    finally:
+        dist.destroy_process_group()
+
+
+@pytest.mark.skipif(not dist.is_gloo_available(), reason="Requires CPU distributed collectives")
+@pytest.mark.kitless
+def test_two_rank_update_matches_joint_batch_with_missing_local_and_global_branches(tmp_path):
+    mp.spawn(
+        _distributed_worker_shared_decoder, args=(str(tmp_path), (tmp_path / "gloo").as_uri()), nprocs=2, join=True
+    )
+    for name, per_batch in (("skewed", False), ("visual", True)):
+        ranks = [torch.load(tmp_path / f"{name}-{rank}.pt", weights_only=False) for rank in range(2)]
+        reference, _ = _algorithm_shared_decoder(
+            optimizer="sgd", learning_rate=1e-3, max_grad_norm=1e6, normalize_advantage_per_mini_batch=per_batch
+        )
+        reference.load(ranks[0]["initial"])
+        st = reference.storage
+        for key in ranks[0]["data"]:
+            if key == "distribution_params":
+                st.distribution_params = tuple(
+                    torch.cat(values, dim=1)
+                    for values in zip(ranks[0]["data"][key], ranks[1]["data"][key], strict=True)
+                )
+            else:
+                getattr(st, key).copy_(torch.cat([rank["data"][key] for rank in ranks], dim=1))
+        branch = st.observations[POLICY_BRANCH]
+        if name == "skewed":
+            assert not branch[:, :3].any()  # Rank zero has no state samples.
+            assert branch.sum() == 4  # Globally 4 state and 8 visual transitions.
+            raw_advantages = st.returns - st.values
+            for selected in (False, True):
+                values = raw_advantages[branch == selected]
+                expected = (values - values.mean()) / (values.std() + 1e-8)
+                torch.testing.assert_close(st.advantages[branch == selected], expected, rtol=1e-5, atol=1e-6)
+        else:
+            assert not branch.any()  # No rank has state samples.
+        for step in range(2):
+            obs = _observations_shared_decoder(6, step + 1)
+            reference.actor.accumulate_normalization(obs)
+            reference.critic.accumulate_normalization(obs)
+        st.step = 2
+        expected = reference.update()
+        for rank in ranks:
+            for key in ("actor_state_dict", "critic_state_dict"):
+                for field, value in reference.save()[key].items():
+                    torch.testing.assert_close(rank["final"][key][field], value, rtol=2e-4, atol=2e-6)
+            for key in ("value", "surrogate", "entropy", "latent_alignment", "visual_kl", "state_kl"):
+                assert rank["metrics"][key] == pytest.approx(expected[key], rel=1e-4, abs=2e-6)

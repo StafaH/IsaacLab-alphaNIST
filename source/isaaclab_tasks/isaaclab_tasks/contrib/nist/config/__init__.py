@@ -94,7 +94,7 @@ gym.register(
     disable_env_checker=True,
     kwargs={
         "env_cfg_entry_point": f"{__name__}.franka_factory_camera_env_cfg:FrankaFactoryStateGuidedDepthEnvCfg",
-        "rsl_rl_cfg_entry_point": f"{agents.__name__}.rsl_rl_shared_decoder_cfg:FactorySharedDecoderPPORunnerCfg",
+        "rsl_rl_cfg_entry_point": f"{agents.__name__}.rsl_rl_visual_cfg:FactorySharedDecoderPPORunnerCfg",
         "default_agent": "rsl_rl",
     },
 )
