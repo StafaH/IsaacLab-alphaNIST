@@ -44,7 +44,7 @@ from ..mdp.gaze import (
 )
 from ..mdp.grasp import GraspFixationContext, update_grasp_fixation
 from ..mdp.realistic_lighting import RandomizeRealisticLabLights
-from ..mdp.vision import GraspGatedDinoTokens, UniformDinoTokens, grasp_gated_gaze_angles
+from ..mdp.vision import GraspGatedDinoTokens, UniformDinoTokens, factory_depth_image, grasp_gated_gaze_angles
 from ..renderers.lab_panorama import (
     LAB_ASSETS,
     LAB_PANORAMA,
@@ -58,6 +58,8 @@ from .camera_cfg import (
     FOVEATED_CAMERA_CFG,
     UNIFORM_SCENE_CAMERA_CFG,
     WRIST_CAMERA_CFG,
+    WRIST_DEPTH_CAMERA_1_CFG,
+    WRIST_DEPTH_CAMERA_2_CFG,
     FactoryColorRendererCfg,
     FactoryRendererCfg,
 )
@@ -66,6 +68,51 @@ from .lab_bench_cfg import LAB_GROUND_CFG, LAB_LIGHTING_CFG, LAB_MOUNT_BOARD_CFG
 from .lab_material_cfg import BOARD_SURFACE, FIXED_ASSET_MATERIALS, STEEL_SURFACE
 
 _VARIANT_SCENE = FactoryVariantSceneCfg()
+
+
+@configclass
+class FrankaFactoryDepthSceneCfg(FactoryVariantSceneCfg):
+    """Full-range Factory scene with two hand-mounted depth cameras."""
+
+    num_envs: int = 16
+    wrist_camera_1 = WRIST_DEPTH_CAMERA_1_CFG
+    wrist_camera_2 = WRIST_DEPTH_CAMERA_2_CFG
+
+
+@configclass
+class FactoryDepthObservationsCfg(FactoryVariantObservationsCfg):
+    """Retain privileged policy/geometry groups and add deployment-available inputs."""
+
+    @configclass
+    class ProprioCfg(ObsGroup):
+        joint_pos = FactoryVariantObservationsCfg.PolicyCfg().joint_pos
+        prev_action = FactoryVariantObservationsCfg.PolicyCfg().prev_action
+        enable_corruption = False
+        concatenate_terms = True
+
+    @configclass
+    class WristDepth1Cfg(ObsGroup):
+        image = ObsTerm(func=factory_depth_image, params={"sensor_cfg": SceneEntityCfg("wrist_camera_1")})
+        enable_corruption = False
+        concatenate_terms = True
+
+    @configclass
+    class WristDepth2Cfg(ObsGroup):
+        image = ObsTerm(func=factory_depth_image, params={"sensor_cfg": SceneEntityCfg("wrist_camera_2")})
+        enable_corruption = False
+        concatenate_terms = True
+
+    proprio: ProprioCfg = ProprioCfg()
+    wrist_depth_1: WristDepth1Cfg = WristDepth1Cfg()
+    wrist_depth_2: WristDepth2Cfg = WristDepth2Cfg()
+
+
+@configclass
+class FrankaFactoryDepthEnvCfg(FactoryVariantEnvCfg):
+    """Add wrist depth without changing the full-range variant task's resets or control."""
+
+    scene: FrankaFactoryDepthSceneCfg = FrankaFactoryDepthSceneCfg()
+    observations: FactoryDepthObservationsCfg = FactoryDepthObservationsCfg()
 
 
 @configclass

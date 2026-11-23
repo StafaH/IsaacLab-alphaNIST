@@ -895,6 +895,50 @@ def test_skrl_play_restores_jax_backend(monkeypatch) -> None:
     assert not hasattr(skrl.config.jax, "backend")
 
 
+@pytest.mark.kitless
+@pytest.mark.parametrize(
+    "export_error", [None, NotImplementedError("multiple image groups"), RuntimeError("disk full")]
+)
+def test_rsl_playback_only_skips_explicitly_unsupported_export(tmp_path, monkeypatch, caplog, export_error):
+    """Export availability must not prevent inference; real export failures still surface."""
+    from isaaclab_rl.entrypoints.backends import play_rsl_rl
+
+    monkeypatch.setattr(sys, "argv", ["play_rsl_rl.py"])
+    (tmp_path / "model.pt").touch()
+    args = play_rsl_rl._parse_args(["--task", "Isaac-Cartpole", "--checkpoint", str(tmp_path / "model.pt")])
+    monkeypatch.setattr(play_rsl_rl, "_parse_args", lambda argv: args)
+    monkeypatch.setattr(play_rsl_rl, "launch_simulation", lambda *args: contextlib.nullcontext())
+    screen = SimpleNamespace(stage=lambda *args: None, close=lambda: None)
+    monkeypatch.setattr(play_rsl_rl, "startup_screen", lambda *args, **kwargs: contextlib.nullcontext(screen))
+    monkeypatch.setattr(play_rsl_rl, "show_run_summary", lambda *args, **kwargs: None)
+    observation = torch.zeros(1, 4)
+    env = SimpleNamespace(
+        unwrapped=SimpleNamespace(device="cpu", step_dt=0.02),
+        get_observations=lambda: observation,
+        step=mock.Mock(return_value=(observation, torch.zeros(1), torch.zeros(1, dtype=torch.bool), {})),
+        close=mock.Mock(),
+    )
+    monkeypatch.setattr(play_rsl_rl, "create_isaaclab_env", lambda *args, **kwargs: env)
+    monkeypatch.setattr(play_rsl_rl, "RslRlVecEnvWrapper", lambda env, **kwargs: env)
+    runner = mock.Mock()
+    runner.export_policy_to_jit.side_effect = export_error
+    runner.get_inference_policy.return_value = mock.Mock(return_value=torch.zeros(1, 1))
+    monkeypatch.setattr(play_rsl_rl, "OnPolicyRunner", lambda *args, **kwargs: runner)
+    monkeypatch.setattr(play_rsl_rl, "run_playback", lambda step, **kwargs: step())
+    if type(export_error) is RuntimeError:
+        with pytest.raises(RuntimeError, match="disk full"):
+            play_rsl_rl.run([])
+        env.step.assert_not_called()
+    else:
+        play_rsl_rl.run([])
+        env.step.assert_called_once()
+        if export_error is None:
+            runner.export_policy_to_onnx.assert_called_once()
+        else:
+            assert "Continuing playback" in caplog.text
+    env.close.assert_called_once()
+
+
 @pytest.mark.parametrize("resume_optimizer_state", [False, True])
 @pytest.mark.parametrize("runner_class", ["OnPolicyRunner", "DistillationRunner"])
 def test_rsl_rl_checkpoint_preserves_selected_optimizer_state(

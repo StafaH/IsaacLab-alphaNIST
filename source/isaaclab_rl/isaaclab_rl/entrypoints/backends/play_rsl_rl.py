@@ -148,8 +148,11 @@ def run(argv: list[str]) -> None:
             policy = runner.get_inference_policy(device=env.unwrapped.device)
 
             export_model_dir = os.path.join(log_dir, "exported")
-            runner.export_policy_to_jit(path=export_model_dir, filename="policy.pt")
-            runner.export_policy_to_onnx(path=export_model_dir, filename="policy.onnx")
+            try:
+                runner.export_policy_to_jit(path=export_model_dir, filename="policy.pt")
+                runner.export_policy_to_onnx(path=export_model_dir, filename="policy.onnx")
+            except NotImplementedError as error:
+                logger.warning("Policy export is unavailable: %s. Continuing playback.", error)
 
             obs = env.get_observations()
 

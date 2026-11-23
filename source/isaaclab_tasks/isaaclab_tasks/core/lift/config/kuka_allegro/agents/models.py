@@ -59,13 +59,10 @@ class SpatialSoftmax(nn.Module):
 
     def forward(self, features: torch.Tensor) -> torch.Tensor:
         """Reduce a ``[batch, C, H, W]`` feature map to ``[batch, 2 * C]`` keypoint coordinates."""
-        batch = features.shape[0]
-        temperature = self.log_temperature.exp().clamp(min=1e-3).view(1, self.num_channels, 1)
-        logits = features.reshape(batch, self.num_channels, -1) / temperature
-        weights = torch.softmax(logits, dim=-1)
-        # one matmul yields both expectations without [batch, C, H * W] product temporaries
-        expected = weights @ torch.cat([self.pos_x, self.pos_y]).T
-        return expected.transpose(1, 2).reshape(batch, -1)
+        temperature = self.log_temperature.exp().clamp_min(1.0e-3).reshape(1, -1, 1)
+        weights = (features.flatten(start_dim=2) / temperature).softmax(dim=-1)
+        positions = torch.cat((self.pos_x.reshape(1, -1), self.pos_y.reshape(1, -1))).T
+        return (weights @ positions).transpose(1, 2).reshape(features.shape[0], -1)
 
 
 class CameraImageNormalizer(nn.Module):

@@ -5,6 +5,7 @@
 
 """Visual actor temporal behavior, teacher isolation and multi-task fixation."""
 
+import importlib.util
 from types import SimpleNamespace
 
 import numpy as np
@@ -21,11 +22,12 @@ from isaaclab.utils import instantiate
 from isaaclab.utils.math import quat_apply
 
 from isaaclab_tasks.contrib.nist.assembly_variants import ASSEMBLY_VARIANT_NAMES, ASSEMBLY_VARIANTS
-from isaaclab_tasks.contrib.nist.config.agents.visual_models import VisionFusion, VisualRecurrentModel
+from isaaclab_tasks.contrib.nist.config.agents.models import SimBaModel
+from isaaclab_tasks.contrib.nist.config.agents.visual_models import SpatialSoftmax2d, VisionFusion, VisualRecurrentModel
 from isaaclab_tasks.contrib.nist.config.franka_factory_camera_env_cfg import FactoryFoveatedEnvCfg
 from isaaclab_tasks.contrib.nist.mdp.assembly_variants import AssemblyVariantContext
-from isaaclab_tasks.contrib.nist.mdp.vision import goal_gaze_angles
-from isaaclab_tasks.utils import resolve_presets
+from isaaclab_tasks.contrib.nist.mdp.vision import goal_gaze_angles, preprocess_factory_depth
+from isaaclab_tasks.utils import resolve_presets, resolve_task_config
 
 
 @pytest.mark.parametrize("uniform,std_output", [(False, None), (True, None), (True, -20.0), (True, 20.0)])
@@ -1127,3 +1129,62 @@ def test_realistic_lab_composes_with_camera_and_layout_presets():
         term = RandomizeRealisticLabLights(realistic.events.randomize_lab_lights, env)
         assert term.roots == [f"{path}/LabLighting" for path in paths]
         assert term.closed.tolist() == [index % 4 == 1 for index in range(12)]
+
+
+@pytest.mark.kitless
+def test_depth_screening_preserves_one_channel_and_does_not_mutate_camera_image():
+    depth = torch.tensor([float("nan"), float("inf"), -1.0, 0.0, 0.04, 0.05, 1.0, 2.0, 2.01]).reshape(1, 1, 9, 1)
+    original = depth.clone()
+    image = preprocess_factory_depth(depth)
+    torch.testing.assert_close(image, torch.tensor([0, 0, 0, 0, 0, 0.025, 0.5, 1, 0]).reshape(1, 1, 9, 1))
+    torch.testing.assert_close(depth, original, equal_nan=True)
+
+
+@pytest.mark.kitless
+@pytest.mark.parametrize("near,far", [(0.0, 2.0), (2.0, 1.0), (0.05, float("inf"))])
+def test_depth_rejects_invalid_limits(near, far):
+    with pytest.raises(ValueError, match="Depth limits"):
+        preprocess_factory_depth(torch.ones(1, 2, 2, 1), near=near, far=far)
+
+
+@pytest.mark.kitless
+def test_spatial_softmax_preserves_image_coordinate_convention():
+    features = torch.full((1, 2, 3, 5), -100.0)
+    features[0, 0, 0, -1] = 100.0
+    features[0, 1, -1, 0] = 100.0
+    coordinates = SpatialSoftmax2d(2, 3, 5)(features)
+    torch.testing.assert_close(coordinates, torch.tensor([[1.0, -1.0, -1.0, 1.0]]))
+
+
+@pytest.mark.kitless
+def test_registered_depth_actor_uses_both_views_without_privileged_inputs():
+    env, runner = resolve_task_config(
+        "IsaacContrib-Factory-Variant-Depth-Franka", "rsl_rl_cfg_entry_point", overrides=[]
+    )
+    assert type(env).__name__ == "FrankaFactoryDepthEnvCfg"
+    for module in (
+        "factory_depth_env_cfg",
+        "mdp.depth",
+        "config.agents.depth_models",
+        "config.agents.rsl_rl_depth_cfg",
+    ):
+        assert importlib.util.find_spec(f"isaaclab_tasks.contrib.nist.{module}") is None
+    assert not any(cls.__name__ == "FactoryDepthEnvCfg" for cls in type(env).__mro__)
+    observations = TensorDict(
+        {
+            "proprio": torch.randn(2, 85),
+            "wrist_depth_1": torch.rand(2, 128, 128, 1),
+            "wrist_depth_2": torch.rand(2, 128, 128, 1),
+        },
+        batch_size=[2],
+    ).requires_grad_()
+    cfg = runner.actor.to_dict()
+    cfg.pop("class_name")
+    actor = SimBaModel(observations, runner.obs_groups, "actor", 8, **cfg)
+    actions = actor(observations)
+    assert actions.shape == (2, 8)
+    assert torch.isfinite(actions).all()
+    actions.square().sum().backward()
+    for name in ("wrist_depth_1", "wrist_depth_2"):
+        assert observations[name].grad.abs().sum() > 0
+    assert "policy" not in observations and "perception" not in observations
