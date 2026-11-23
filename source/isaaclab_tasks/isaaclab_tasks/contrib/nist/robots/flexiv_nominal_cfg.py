@@ -20,9 +20,12 @@ from isaaclab.sim.spawners.materials import UsdPhysicsRigidBodyMaterialCfg
 
 from isaaclab_assets.robots.flexiv import FLEXIV_RIZON4S_GRAV_GRIPPER_CFG
 
+from ..assembly_keypoints import GN01
 from .flexiv_srl_actuator import FlexivSrlActuatorCfg
 
 FLEXIV_ARM_JOINT_NAMES = tuple(f"joint{i}" for i in range(1, 8))
+_JAW_LEVER = GN01.joint_kinematics.link_length
+_GRIPPER_ARMATURE = 0.2 * _JAW_LEVER**2 / len(GN01.joint_kinematics.joint_multipliers)
 FLEXIV_DEFAULT_STATE_CFG = ArticulationCfg.InitialStateCfg(
     joint_pos={
         "joint1": 0.6558923125267029,
@@ -76,17 +79,18 @@ FLEXIV_RIZON4S_NEWTON_CFG = FLEXIV_RIZON4S_GN01_CFG.replace(
     ),
     actuators={
         **FLEXIV_RIZON4S_GRAV_GRIPPER_CFG.actuators,
-        # Nominal rotary-drive tuning, not the 200 N*m generic template. With
-        # the 58 mm jaw linkage, 5 N*m corresponds to roughly 43-61 N per jaw.
-        # The GN01 drive/rotor parameters have not been identified from hardware.
+        # Match the Franka training hand's nominal linear PD at the closed-jaw
+        # lever arm: effort scales by length, gains/inertia by length squared.
+        # Distribute the two fingers' reflected inertia across six linked joints.
+        # This is nominal training tuning, not an identified GN01 motor model.
         "gripper_drive": ImplicitActuatorCfg(
             joint_names_expr=["finger_joint"],
-            joint_effort_limit=5.0,
+            joint_effort_limit=70.0 * _JAW_LEVER,
             joint_velocity_limit=0.6,
-            stiffness=20.0,
-            damping=0.2,
+            stiffness=350.0 * _JAW_LEVER**2,
+            damping=175.0 * _JAW_LEVER**2,
             friction=0.0,
-            armature=0.001,
+            armature=_GRIPPER_ARMATURE,
         ),
         "gripper_passive": ImplicitActuatorCfg(
             joint_names_expr=[".*_knuckle_joint", ".*_outer_finger_joint"],
@@ -94,7 +98,7 @@ FLEXIV_RIZON4S_NEWTON_CFG = FLEXIV_RIZON4S_GN01_CFG.replace(
             stiffness=0.0,
             damping=0.0,
             friction=0.0,
-            armature=0.001,
+            armature=_GRIPPER_ARMATURE,
         ),
     },
 )

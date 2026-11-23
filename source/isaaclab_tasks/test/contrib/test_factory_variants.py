@@ -1310,6 +1310,7 @@ def test_training_composition_keeps_state_and_backend_independent_of_vision():
     assert not (task_root.parents[4] / "scripts/sysid/franka_s002_calibrated.json").exists()
     assert franka_factory_cfg.RobotActionsCfg.__module__ == franka_factory_cfg.__name__
     assert not hasattr(factory_presets, "RobotActionsCfg")
+    assert "panda_" not in (task_root / "factory_presets.py").read_text()
     assert not hasattr(franka_factory_cfg, "FrankaRateLimitedActionsCfg")
     # Controller-aware recipes have an explicit owner; extend the existing test suites.
     assert (task_root / "factory_controller_aware_env_cfg.py").is_file()

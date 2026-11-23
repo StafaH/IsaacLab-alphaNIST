@@ -8,15 +8,15 @@
 Each preset maps task variant names to the corresponding keypoint-derived values.
 The ``default`` field selects which variant is active when no CLI override is given.
 
-Task categories (21 total):
+Task categories (20 total):
   - ``nut_thread_m{4,8,12,16}`` — nut threading
   - ``gear_mesh_{small,medium,large}`` — gear meshing
   - ``rod_insert_{4,8,12,16}mm`` — round rod insertion
   - ``peg_insert_{4,8,12,16}mm`` — rectangular peg insertion
   - ``{usba,waterproof,bnc,dsub,rj45}`` — connector insertion
 
-Robot-specific presets (``EndEffectorBodyCfg``, ``JointEffortNamesCfg``) map robot
-variant names (``franka``) to body/joint name strings.
+Robot-specific dependencies (``EndEffectorBodyCfg``, ``JointEffortNamesCfg``)
+are bound by each robot's composition root.
 """
 
 import math
@@ -92,14 +92,14 @@ class JointEffortNamesCfg(PresetCfg):
 class RobotCollisionBodyNamesCfg(PresetCfg):
     """Moving robot bodies checked against the workcell during reset."""
 
-    default: str = "panda_link[2-7]|panda_hand|panda_(left|right)finger"
+    default: str = MISSING
 
 
 @configclass
 class GripperBodyNamesCfg(PresetCfg):
     """Contact pads receiving the task's fingertip material."""
 
-    default: str = "panda_(left|right)finger"
+    default: str = MISSING
 
 
 @configclass
@@ -111,7 +111,7 @@ class RobotPointCloudBodyNamesCfg(PresetCfg):
 
 @configclass
 class GripperKinematicsCfg(PresetCfg):
-    """Jaw-width and mimic geometry for reset; None retains the original Panda slider path."""
+    """Jaw-width and mimic geometry for reset; None uses sliding joints in half-width units."""
 
     default: kpts.ParallelGripperKinematicsCfg | None = None
 

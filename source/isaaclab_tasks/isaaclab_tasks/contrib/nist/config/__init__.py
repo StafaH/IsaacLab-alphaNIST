@@ -5,8 +5,8 @@
 
 """Static and reset-selectable Factory task registrations.
 
-The task ships one robot, so the robot-specific fields bind the ``default`` of
-each robot preset and need no selector. The static task selects one assembly
+Franka tasks bind the ``default`` robot fields; the Flexiv task binds its robot
+dependencies locally. Neither needs a robot selector. The static task selects one assembly
 through the preset system -- e.g.::
 
     uv run isaaclab train --task IsaacContrib-Factory-Franka \

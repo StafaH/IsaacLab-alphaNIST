@@ -21,11 +21,13 @@ from .. import mdp
 from ..assembly_keypoints import PANDA_HAND
 from ..factory_presets import (
     EndEffectorBodyCfg,
+    GripperBodyNamesCfg,
     GripperGraspOffsetCfg,
     GripperJointNamesCfg,
     IKJointNamesCfg,
     JointEffortNamesCfg,
     RobotArticulationCfg,
+    RobotCollisionBodyNamesCfg,
 )
 from ..robots.franka_nominal_cfg import FRANKA_PANDA_NEWTON_CFG, FRANKA_PANDA_PHYSX_CFG
 
@@ -33,6 +35,8 @@ EndEffectorBodyCfg.default = "panda_hand"
 GripperJointNamesCfg.default = ["panda_finger.*"]
 IKJointNamesCfg.default = ["panda_joint.*"]
 GripperGraspOffsetCfg.default = PANDA_HAND.gripper_center_grasp_point
+GripperBodyNamesCfg.default = "panda_(left|right)finger"
+RobotCollisionBodyNamesCfg.default = "panda_link[2-7]|panda_hand|panda_(left|right)finger"
 JointEffortNamesCfg.default = "(?!panda_joint7$|panda_finger_.*$).*"
 
 

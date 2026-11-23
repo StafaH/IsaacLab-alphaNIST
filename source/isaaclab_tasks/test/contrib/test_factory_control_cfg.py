@@ -104,6 +104,16 @@ def test_flexiv_binds_robot_without_changing_shared_factory_mdp(presets: str) ->
     rewards["joint_effort"]["params"] = franka.rewards.joint_effort.to_dict()["params"]
     assert rewards == franka.rewards.to_dict()
     assert flexiv_runner.to_dict() == franka_runner.to_dict()
+    # Compare actuator units at the GN01's closed-jaw lever, rather than copying linear gains into rotary joints.
+    hand = franka.scene.robot.actuators["panda_hand"]
+    drive = flexiv.scene.robot.actuators["gripper_drive"]
+    lever = GN01.joint_kinematics.link_length
+    assert drive.joint_effort_limit / lever == pytest.approx(hand.joint_effort_limit)
+    assert drive.stiffness / lever**2 == pytest.approx(hand.stiffness)
+    assert drive.damping / lever**2 == pytest.approx(hand.damping)
+    fingers = franka.scene.robot.actuators["panda_finger2_passive"]
+    count = len(GN01.joint_kinematics.joint_multipliers)
+    assert drive.armature * count / lever**2 == pytest.approx(hand.armature + fingers.armature)
     assert flexiv.actions.arm_action.joint_names == list(FLEXIV_ARM_JOINT_NAMES)
     assert flexiv.observations.policy.end_effector_vel_lin_ang_b.params["target_asset_cfg"].body_names == "flange"
     assert (
