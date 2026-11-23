@@ -1212,6 +1212,8 @@ def test_training_composition_keeps_state_and_backend_independent_of_vision():
     # State and camera variants share one composition root, including the camera-free recipe.
     assert not (task_root / "config" / "franka_factory_training_env_cfg.py").exists()
     assert not (task_root / "foveated").exists()
+    # Exploration presets belong to the normal runners, without optional sweep registrations.
+    assert not (task_root / "config" / "ppo_sweep.py").exists()
     renderer_root = Path(isaaclab_newton.__file__).parent / "renderers"
     assert not (renderer_root / "newton_variant_warp_renderer.py").exists()
     renderer = renderer_root / "newton_warp_renderer.py"
@@ -1244,6 +1246,17 @@ def test_training_composition_keeps_state_and_backend_independent_of_vision():
             )
             assert agent.actor.distribution_cfg.std_type == "scalar"
             assert not hasattr(env.observations, "vision")
+            state_env, state_agent = resolve_task_config(
+                "IsaacContrib-Factory-ControllerAware-Franka",
+                "rsl_rl_cfg_entry_point", overrides=["presets=state_dependent_std"]
+            )
+            distribution = state_agent.actor.distribution_cfg
+            assert distribution.class_name == "HeteroscedasticGaussianDistribution"
+            assert distribution.init_std == agent.actor.distribution_cfg.init_std == 1.0
+            assert distribution.std_type == "log" and distribution.std_range == (0.05, 2.0)
+            assert state_env.to_dict() == env.to_dict()
+            state_agent.actor.distribution_cfg = agent.actor.distribution_cfg
+            assert state_agent.to_dict() == agent.to_dict()
         """),
         ],
         capture_output=True,

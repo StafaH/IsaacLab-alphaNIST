@@ -13,7 +13,7 @@ from isaaclab_rl.rsl_rl import (
     RslRlMLPModelCfg,
 )
 
-from isaaclab_tasks.utils import PresetCfg
+from isaaclab_tasks.utils import PresetCfg, preset
 
 from .rsl_rl_ppo_cfg import FactoryPpoAlgorithmCfg, FactoryVariantPPORunnerCfg
 
@@ -69,7 +69,12 @@ class FactoryVisualPPORunnerCfg(FactoryVariantPPORunnerCfg):
     obs_groups = {"actor": ["proprio", "vision"], "critic": ["policy", "perception"]}
     actor = VisualRecurrentModelCfg(
         use_mixed_precision=True,
-        distribution_cfg=RslRlMLPModelCfg.GaussianDistributionCfg(init_std=0.3, std_type="scalar"),
+        distribution_cfg=preset(
+            default=RslRlMLPModelCfg.GaussianDistributionCfg(init_std=0.3, std_type="scalar"),
+            state_dependent_std=RslRlMLPModelCfg.HeteroscedasticGaussianDistributionCfg(
+                init_std=0.3, std_type="log", std_range=(0.05, 2.0)
+            ),
+        ),
     )
 
 

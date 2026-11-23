@@ -44,9 +44,11 @@ def test_ppo_adapter_matches_pinned_ppo_when_oracle_weight_is_zero(uniform, std_
         obs["oracle"] = torch.tensor([[0.2, -0.1, 1.0]]).expand(4, -1).clone()
     distribution = {"class_name": "GaussianDistribution", "init_std": 0.3}
     if std_output is not None:
-        from isaaclab_tasks.contrib.nist.config.ppo_sweep import _agent
+        from isaaclab_tasks.contrib.nist.config.agents.rsl_rl_visual_cfg import FactoryVisualPPORunnerCfg
+        from isaaclab_tasks.utils import resolve_presets
 
-        distribution = _agent(vision=True, state_std=True).actor.distribution_cfg.to_dict()
+        cfg = resolve_presets(FactoryVisualPPORunnerCfg(), selected=("state_dependent_std",))
+        distribution = cfg.actor.distribution_cfg.to_dict()
     actor = _model(obs, distribution_cfg=distribution)
     if std_output is not None:
         projection = next(layer for layer in reversed(list(actor.mlp.modules())) if isinstance(layer, torch.nn.Linear))
@@ -1021,4 +1023,16 @@ def test_camera_training_presets_preserve_registered_recipes(variant, historical
     )
     assert env.to_dict() == expected_env.to_dict()
     assert agent.to_dict() == expected_agent.to_dict()
+    state_std_env, state_std_agent = resolve_task_config(
+        "IsaacContrib-Factory-Variant-Camera-Franka",
+        "rsl_rl_cfg_entry_point",
+        overrides=[f"presets={variant},state_dependent_std"],
+    )
+    assert state_std_env.to_dict() == env.to_dict()
+    distribution = state_std_agent.actor.distribution_cfg
+    assert distribution.class_name == "HeteroscedasticGaussianDistribution"
+    assert distribution.init_std == agent.actor.distribution_cfg.init_std == 0.3
+    assert distribution.std_type == "log" and distribution.std_range == (0.05, 2.0)
+    state_std_agent.actor.distribution_cfg = agent.actor.distribution_cfg
+    assert state_std_agent.to_dict() == agent.to_dict()
     assert "rsl_rl_dagger_cfg_entry_point" not in gym.spec("IsaacContrib-Factory-Variant-Camera-Franka").kwargs
