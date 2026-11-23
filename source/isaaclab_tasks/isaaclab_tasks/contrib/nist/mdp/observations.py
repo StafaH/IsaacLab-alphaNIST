@@ -189,6 +189,7 @@ class scene_point_cloud_b(ManagerTermBase):
         fixed_asset: RigidObject = env.scene[fixed_asset_cfg.name]
         held_asset: RigidObject = env.scene[held_asset_cfg.name]
         robot_asset: Articulation = env.scene[robot_asset_cfg.name]
+        self._assets = fixed_asset, held_asset, robot_asset
 
         point_counts = (
             cfg.params.get("fixed_num_points", 256),
@@ -207,12 +208,8 @@ class scene_point_cloud_b(ManagerTermBase):
             wp.from_torch(robot_points, dtype=wp.vec3f),
             wp.from_torch(robot_body_ids, dtype=wp.int32),
             fixed_asset.mesh_variant_ids.warp,
-            fixed_asset.data.body_link_pose_w.warp,
-            held_asset.data.body_link_pose_w.warp,
-            robot_asset.data.body_link_pose_w.warp,
-            robot_asset.data.root_link_pose_w.warp,
-            wp.vec3i(*point_counts),
         )
+        self._point_counts = wp.vec3i(*point_counts)
 
         output = wp.empty((env.num_envs, sum(point_counts)), dtype=wp.vec3f, device=env.device)
         self._kernel_outputs = (output,)
@@ -231,10 +228,18 @@ class scene_point_cloud_b(ManagerTermBase):
         flatten: bool = True,
     ) -> torch.Tensor:
         """Return ordered surface points [m], with fixed, held, then robot points."""
+        fixed_asset, held_asset, robot_asset = self._assets
+        # Reading the properties evaluates pending FK and refreshes lazy buffers after resets.
+        poses = (
+            fixed_asset.data.body_link_pose_w.warp,
+            held_asset.data.body_link_pose_w.warp,
+            robot_asset.data.body_link_pose_w.warp,
+            robot_asset.data.root_link_pose_w.warp,
+        )
         wp.launch(
             _scene_point_cloud_in_root_frame,
             dim=(self.num_envs, fixed_num_points + held_num_points + robot_num_points),
-            inputs=self._kernel_inputs,
+            inputs=(*self._kernel_inputs, *poses, self._point_counts),
             outputs=self._kernel_outputs,
             device=self.device,
         )
