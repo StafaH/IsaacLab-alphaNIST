@@ -18,6 +18,7 @@ from rsl_rl.modules import RNN, HiddenState
 from rsl_rl.utils import unpad_trajectories
 from tensordict import TensorDict
 from torch import nn
+from torch.utils.checkpoint import checkpoint
 
 from isaaclab_tasks.contrib.nist.config.agents.models import SimBaModel, SimBaNetwork
 
@@ -66,6 +67,79 @@ class VisionFusion(nn.Module):
         return self.readout(torch.cat((tokens[:, 0], spatial), dim=-1))
 
 
+class AttentivePoolingBlock(nn.Module):
+    """Update pooling queries using a read-only context sequence."""
+
+    def __init__(self, width: int, heads: int) -> None:
+        super().__init__()
+        self.query_norm = nn.LayerNorm(width)
+        self.context_norm = nn.LayerNorm(width)
+        self.attention = nn.MultiheadAttention(width, heads, batch_first=True)
+        self.feedforward = nn.Sequential(
+            nn.LayerNorm(width), nn.Linear(width, 4 * width), nn.GELU(), nn.Linear(4 * width, width)
+        )
+
+    def forward(self, queries: torch.Tensor, context: torch.Tensor) -> torch.Tensor:
+        context = self.context_norm(context)
+        queries = queries + self.attention(self.query_norm(queries), context, context, need_weights=False)[0]
+        return queries + self.feedforward(queries)
+
+
+class AttentivePooling(nn.Module):
+    """Pool camera tokens and optional controller tokens into learned queries."""
+
+    def __init__(
+        self,
+        vision_dim: int,
+        vision_tokens: int,
+        width: int,
+        heads: int,
+        blocks: int,
+        queries: int,
+        output_dim: int,
+        controller_sizes: tuple[int, ...] = (),
+    ) -> None:
+        super().__init__()
+        if min(vision_dim, vision_tokens, width, heads, blocks, queries, output_dim, *controller_sizes) <= 0:
+            raise ValueError("Attentive pooling requires positive dimensions.")
+        self.vision_projection = nn.Linear(vision_dim, width)
+        # RGB keeps its learned retinal patch slots. Depth uses distinct slots per wrist view.
+        self.position_embedding = nn.Parameter(torch.empty(vision_tokens, width))
+        nn.init.normal_(self.position_embedding)
+        self.queries = nn.Parameter(torch.empty(queries, width))
+        nn.init.normal_(self.queries, std=0.02)
+        self.controller_sizes = controller_sizes
+        self.controller_projections = nn.ModuleList(nn.Linear(size, width) for size in controller_sizes)
+        self.blocks = nn.ModuleList(AttentivePoolingBlock(width, heads) for _ in range(blocks))
+        self.readout = nn.Sequential(
+            nn.LayerNorm(width), nn.Flatten(1), nn.Linear(width * queries, output_dim), nn.GELU()
+        )
+
+    def forward(self, vision: torch.Tensor, controller: torch.Tensor) -> torch.Tensor:
+        context = self.vision_projection(vision.float()) + self.position_embedding
+        if self.controller_sizes:
+            groups = controller.split(self.controller_sizes, dim=-1)
+            controller_tokens = torch.stack(
+                [projection(groups[index]) for index, projection in enumerate(self.controller_projections)], dim=1
+            )
+            context = torch.cat((context, controller_tokens), dim=1)
+        queries = self.queries.unsqueeze(0).expand(len(vision), -1, -1)
+        for block in self.blocks:
+            queries = block(queries, context)
+        return self.readout(queries)
+
+
+def _recurrent_latent(
+    recurrent: RNN, latent: torch.Tensor, masks: torch.Tensor | None, hidden_state: HiddenState
+) -> torch.Tensor:
+    """Restore valid frame features to their trajectory slots before the recurrent update."""
+    if masks is None:
+        return recurrent(latent).squeeze(0)
+    padded = latent.new_zeros((masks.shape[0], masks.shape[1], latent.shape[-1]))
+    padded[masks] = latent
+    return recurrent(padded, masks, hidden_state)
+
+
 class VisualRecurrentModel(RNNModel):
     """Frozen DINO tokens, trainable fusion, GRU memory and a SimBa action head.
 
@@ -85,6 +159,8 @@ class VisualRecurrentModel(RNNModel):
         fusion_heads: int = 4,
         fusion_blocks: int = 2,
         spatial_channels: int = 4,
+        fusion_mode: str = "legacy",
+        fusion_queries: int = 8,
         rnn_type: str = "gru",
         rnn_hidden_dim: int = 256,
         rnn_num_layers: int = 1,
@@ -107,15 +183,35 @@ class VisualRecurrentModel(RNNModel):
             rnn_hidden_dim=rnn_hidden_dim,
             rnn_num_layers=rnn_num_layers,
         )
-        self.fusion = VisionFusion(
-            obs["vision"].shape[-1],
-            obs["vision"].shape[-2],
-            fusion_width,
-            fusion_heads,
-            fusion_blocks,
-            spatial_channels,
-            fusion_dim,
-        )
+        if fusion_mode not in ("legacy", "map_late", "map_tokens"):
+            raise ValueError(f"Unsupported visual fusion mode: {fusion_mode}")
+        self.tokenize_proprio = fusion_mode == "map_tokens"
+        controller_sizes = ()
+        if self.tokenize_proprio:
+            # The foveated observation ends in executed gaze after the eight motor commands.
+            gaze_dim = output_dim - 8
+            controller_sizes = (self.obs_dim - output_dim, 8, gaze_dim) if gaze_dim else (self.obs_dim - 8, 8)
+        if fusion_mode == "legacy":
+            self.fusion = VisionFusion(
+                obs["vision"].shape[-1],
+                obs["vision"].shape[-2],
+                fusion_width,
+                fusion_heads,
+                fusion_blocks,
+                spatial_channels,
+                fusion_dim,
+            )
+        else:
+            self.fusion = AttentivePooling(
+                obs["vision"].shape[-1],
+                obs["vision"].shape[-2],
+                fusion_width,
+                fusion_heads,
+                fusion_blocks,
+                fusion_queries,
+                fusion_dim + (self.obs_dim if self.tokenize_proprio else 0),
+                controller_sizes,
+            )
         self.rnn = RNN(self.obs_dim + fusion_dim, rnn_hidden_dim, rnn_num_layers, rnn_type)
         self.use_mixed_precision = use_mixed_precision
         self.output_dim = output_dim
@@ -128,7 +224,7 @@ class VisualRecurrentModel(RNNModel):
     def output_std(self) -> torch.Tensor:
         """Report zero exploration noise for the deterministic DAgger logger."""
         if self.distribution is None:
-            return self.fusion.cls.new_zeros(self.output_dim)
+            return next(self.fusion.parameters()).new_zeros(self.output_dim)
         return self.distribution.std
 
     def _get_obs_dim(self, obs: TensorDict, obs_groups: dict[str, list[str]], obs_set: str) -> tuple[list[str], int]:
@@ -151,16 +247,13 @@ class VisualRecurrentModel(RNNModel):
             proprio = proprio[masks]
         mixed_precision = self.use_mixed_precision and vision.is_cuda
         with torch.autocast("cuda", dtype=torch.bfloat16) if mixed_precision else nullcontext():
-            visual = self.fusion(vision.reshape(-1, *vision.shape[-2:]))
-            visual = visual.reshape(*vision.shape[:-2], -1)
             proprio = self.obs_normalizer(proprio)
-            latent = torch.cat((proprio, visual), dim=-1)
-            if masks is not None:
-                padded_latent = latent.new_zeros(*masks.shape, latent.shape[-1])
-                padded_latent[masks] = latent
-                latent = padded_latent
-            result = self.rnn(latent, masks, hidden_state)
-            result = result if masks is not None else result.squeeze(0)
+            if isinstance(self.fusion, AttentivePooling):
+                visual = self.fusion(vision, proprio)
+            else:
+                visual = self.fusion(vision)
+            latent = visual if self.tokenize_proprio else torch.cat((proprio, visual), dim=-1)
+            result = _recurrent_latent(self.rnn, latent, masks, hidden_state)
         # The parent forward builds the action head and distribution outside autocast.
         return result.float() if mixed_precision else result
 
@@ -196,25 +289,48 @@ class SpatialSoftmax2d(nn.Module):
 class DepthEncoder(nn.Module):
     """Encode ``[N, H, W, 1]`` normalized depth without a validity-mask channel."""
 
-    def __init__(self, input_shape: tuple[int, ...], output_dim: int = 128) -> None:
+    def __init__(self, input_shape: tuple[int, ...], output_dim: int = 128, spatial_tokens: bool = False) -> None:
         super().__init__()
         if len(input_shape) != 3 or input_shape[-1] != 1 or min(input_shape) < 1:
             raise ValueError(f"DepthEncoder expects [H, W, 1], received {input_shape}.")
         self.output_dim = output_dim
-        self.cnn = nn.Sequential(
+        self.spatial_tokens = spatial_tokens
+        layers: list[nn.Module] = [
             nn.Conv2d(1, 16, kernel_size=5, stride=2, padding=2),
             nn.ELU(),
             nn.Conv2d(16, 32, kernel_size=5, stride=2, padding=2),
             nn.ELU(),
             nn.Conv2d(32, 64, kernel_size=3, stride=2, padding=1),
             nn.ELU(),
-            SpatialSoftmax2d(64, math.ceil(input_shape[0] / 8), math.ceil(input_shape[1] / 8)),
-            nn.Linear(128, output_dim),
-            nn.ELU(),
-        )
+        ]
+        if not spatial_tokens:
+            layers.extend(
+                (
+                    SpatialSoftmax2d(64, math.ceil(input_shape[0] / 8), math.ceil(input_shape[1] / 8)),
+                    nn.Linear(128, output_dim),
+                    nn.ELU(),
+                )
+            )
+        self.cnn = nn.Sequential(*layers)
 
     def forward(self, image: torch.Tensor) -> torch.Tensor:
-        return self.cnn(image.permute(0, 3, 1, 2).contiguous())
+        features = self.cnn(image.permute(0, 3, 1, 2).contiguous())
+        return features.flatten(2).transpose(1, 2) if self.spatial_tokens else features
+
+
+class DepthVisualFusion(nn.Module):
+    """Fuse wrist views through the spatial-softmax readout or shared pooling."""
+
+    def __init__(self, pooling: AttentivePooling | None = None, tokenize_proprio: bool = False) -> None:
+        super().__init__()
+        self.pooling = pooling
+        self.tokenize_proprio = tokenize_proprio
+
+    def forward(self, proprio: torch.Tensor, first: torch.Tensor, second: torch.Tensor) -> torch.Tensor:
+        if self.pooling is None:
+            return torch.cat((proprio, first, second), dim=-1)
+        pooled = self.pooling(torch.cat((first, second), dim=1), proprio)
+        return pooled if self.tokenize_proprio else torch.cat((proprio, pooled), dim=-1)
 
 
 POLICY_BRANCH = "shared_decoder_branch"
@@ -244,6 +360,13 @@ class SharedDecoderActor(SimBaModel):
         num_blocks: int = 2,
         expansion_factor: int = 4,
         activation: str = "swish",
+        rnn_hidden_dim: int = 0,
+        fusion_mode: str = "legacy",
+        fusion_width: int = 256,
+        fusion_heads: int = 4,
+        fusion_blocks: int = 2,
+        fusion_queries: int = 8,
+        action_history_length: int = 5,
     ) -> None:
         """Build modality encoders, a normalized bottleneck and a distribution head.
 
@@ -260,14 +383,30 @@ class SharedDecoderActor(SimBaModel):
             num_blocks: Number of residual decoder blocks.
             expansion_factor: Decoder residual expansion factor.
             activation: Decoder activation name.
+            rnn_hidden_dim: Shared GRU width, or zero for the feed-forward decoder.
+            fusion_mode: Wrist fusion and proprioception placement.
+            fusion_width: Attention embedding width.
+            fusion_heads: Number of attention heads per block.
+            fusion_blocks: Number of attention blocks.
+            fusion_queries: Number of learned pooling queries.
+            action_history_length: Number of previous motor-command frames in proprioception.
         """
         if latent_dim < 1:
             raise ValueError("latent_dim must be positive.")
+        if rnn_hidden_dim < 0 or fusion_mode not in ("legacy", "map_late", "map_tokens"):
+            raise ValueError("Invalid shared decoder recurrence or visual fusion mode.")
         self.latent_dim = latent_dim
+        self.rnn_hidden_dim = rnn_hidden_dim
+        self.is_recurrent = rnn_hidden_dim > 0
+        self.tokenize_proprio = fusion_mode == "map_tokens"
         visual_cfg, state_cfg = dict(visual_model_cfg), dict(state_model_cfg)
         visual_cfg.pop("class_name")
         state_cfg.pop("class_name")
         state_cfg["distribution_cfg"] = None
+        if fusion_mode != "legacy":
+            visual_cfg["encoder_cfg"] = {
+                group: dict(cfg, spatial_tokens=True) for group, cfg in visual_cfg["encoder_cfg"].items()
+            }
         decoder_cfg = visual_cfg | dict(
             hidden_dim=hidden_dim,
             num_blocks=num_blocks,
@@ -282,27 +421,85 @@ class SharedDecoderActor(SimBaModel):
         projection_cfg = {
             key: visual_cfg[key] for key in ("hidden_dim", "num_blocks", "expansion_factor", "activation", "norm")
         }
-        self.visual_projection = SimBaNetwork(super()._get_latent_dim(), latent_dim, **projection_cfg)
+        visual_projection_dim = super()._get_latent_dim()
+        pooling = None
+        if fusion_mode != "legacy":
+            token_count = sum(
+                math.ceil(height / 8) * math.ceil(width / 8) for height, width, _ in self.encoder_input_shapes.values()
+            )
+            action_width = output_dim * action_history_length
+            controller_sizes = (self.obs_dim - action_width, action_width) if self.tokenize_proprio else ()
+            pooling = AttentivePooling(
+                64,
+                token_count,
+                fusion_width,
+                fusion_heads,
+                fusion_blocks,
+                fusion_queries,
+                visual_projection_dim if self.tokenize_proprio else visual_projection_dim - self.obs_dim,
+                controller_sizes,
+            )
+        self.visual_fusion = DepthVisualFusion(pooling, self.tokenize_proprio)
+        self.visual_projection = SimBaNetwork(visual_projection_dim, latent_dim, **projection_cfg)
+        self.recurrent = RNN(self.obs_dim + latent_dim, rnn_hidden_dim, 1, "gru") if self.is_recurrent else None
         self.state_encoder = SimBaModel(obs, obs_groups, "state_actor", latent_dim, **state_cfg)
         self.latent_normalizer = nn.LayerNorm(latent_dim, elementwise_affine=False)
         self.visual_latent: torch.Tensor | None = None
         self.state_latent: torch.Tensor | None = None
 
     def _get_latent_dim(self) -> int:
-        return self.obs_dim + self.latent_dim
+        return self.rnn_hidden_dim or self.obs_dim + self.latent_dim
 
     def get_latent(
         self, obs: TensorDict, masks: torch.Tensor | None = None, hidden_state: HiddenState = None
     ) -> torch.Tensor:
-        """Select a modality embedding and append deployment proprioception."""
-        visual_features = super().get_latent(obs)
-        self.visual_latent = self.latent_normalizer(self.visual_projection(visual_features))
+        """Select a modality embedding and update the shared motor memory."""
+        if masks is not None:
+            # Encode real frames only. Alignment targets use this same valid-frame order.
+            obs = obs[masks]
+        proprio = self.obs_normalizer(torch.cat([obs[group] for group in self.obs_groups], dim=-1))
+        first_group, second_group = self.encoded_obs_groups
+        first = self.encoder_normalizers[first_group](obs[first_group])
+        second = self.encoder_normalizers[second_group](obs[second_group])
+        if masks is not None and torch.is_grad_enabled():
+            # Keep image and attention activations local to one frame chunk during backward.
+            chunks = zip(proprio.split(256), first.split(256), second.split(256), strict=True)
+            self.visual_latent = torch.cat(
+                [checkpoint(self._encode_visual, *chunk, use_reentrant=False) for chunk in chunks]
+            )
+        else:
+            self.visual_latent = self._encode_visual(proprio, first, second)
         latent = self.visual_latent
         self.state_latent = None
         if POLICY_BRANCH in obs.keys():
             self.state_latent = self.latent_normalizer(self.state_encoder(obs))
-            latent = torch.where(obs[POLICY_BRANCH].bool(), self.state_latent, latent)
-        return torch.cat((visual_features[..., : self.obs_dim], latent), dim=-1)
+            branch = obs[POLICY_BRANCH].bool()
+            latent = torch.where(branch, self.state_latent, latent)
+            if self.tokenize_proprio:
+                # Keep controller inputs to the training-only state branch and the shared GRU width.
+                proprio = torch.where(branch, proprio, 0.0)
+        elif self.tokenize_proprio:
+            proprio = torch.zeros_like(proprio)
+        features = torch.cat((proprio, latent), dim=-1)
+        if self.recurrent is not None:
+            return _recurrent_latent(self.recurrent, features, masks, hidden_state)
+        return features
+
+    def _encode_visual(self, proprio: torch.Tensor, first: torch.Tensor, second: torch.Tensor) -> torch.Tensor:
+        first_group, second_group = self.encoded_obs_groups
+        with torch.autocast("cuda", dtype=torch.bfloat16, enabled=self.is_recurrent and first.is_cuda):
+            first_features = self.encoders[first_group](first)
+            second_features = self.encoders[second_group](second)
+            visual = self.visual_fusion(proprio, first_features, second_features)
+            latent = self.visual_projection(visual)
+        return self.latent_normalizer(latent.float() if self.is_recurrent else latent)
+
+    def reset(self, dones: torch.Tensor | None = None, hidden_state: HiddenState = None) -> None:
+        if self.recurrent is not None:
+            self.recurrent.reset(dones, hidden_state)
+
+    def get_hidden_state(self) -> HiddenState:
+        return self.recurrent.hidden_state if self.recurrent is not None else None
 
     def update_normalization(self, obs: TensorDict) -> None:
         """Update both encoders' input statistics during training."""
@@ -316,10 +513,14 @@ class SharedDecoderActor(SimBaModel):
 
     def as_jit(self) -> nn.Module:
         """Export the two-wrist visual actor without state inputs or routing metadata."""
+        if self.is_recurrent:
+            raise NotImplementedError("Use native policy playback for the recurrent depth actor.")
         return _SharedDecoderVisualExport(self)
 
     def as_onnx(self, verbose: bool = False) -> nn.Module:
         """Return the visual-only actor with ONNX input metadata."""
+        if self.is_recurrent:
+            raise NotImplementedError("Use native policy playback for the recurrent depth actor.")
         return _SharedDecoderVisualOnnx(self, verbose)
 
 
@@ -361,6 +562,7 @@ class _SharedDecoderVisualExport(nn.Module):
         self.second_normalizer = copy.deepcopy(model.encoder_normalizers[second])
         self.first_encoder = copy.deepcopy(model.encoders[first])
         self.second_encoder = copy.deepcopy(model.encoders[second])
+        self.visual_fusion = copy.deepcopy(model.visual_fusion)
         self.visual_head = copy.deepcopy(model.visual_projection)
         self.latent_normalizer = copy.deepcopy(model.latent_normalizer)
         self.decoder = copy.deepcopy(model.mlp)
@@ -371,8 +573,9 @@ class _SharedDecoderVisualExport(nn.Module):
         proprio = self.obs_normalizer(proprio)
         first = self.first_encoder(self.first_normalizer(image_1))
         second = self.second_encoder(self.second_normalizer(image_2))
-        latent = self.latent_normalizer(self.visual_head(torch.cat((proprio, first, second), dim=-1)))
-        return self.deterministic_output(self.decoder(torch.cat((proprio, latent), dim=-1)))
+        latent = self.latent_normalizer(self.visual_head(self.visual_fusion(proprio, first, second)))
+        decoder_proprio = torch.zeros_like(proprio) if self.visual_fusion.tokenize_proprio else proprio
+        return self.deterministic_output(self.decoder(torch.cat((decoder_proprio, latent), dim=-1)))
 
     @torch.jit.export
     def reset(self) -> None:

@@ -152,3 +152,25 @@ aware exploration, reset augmentation and historical-bank reproduction belong to
 later experiment recipe. Recurrent policies, RND, PPO symmetry augmentation and
 `torch.compile` are unsupported here. Simulator reset augmentation is distinct from
 PPO symmetry augmentation.
+
+## Attentive-pooling ablation
+
+The recurrent depth experiment retains the shared-decoder PPO routing, privileged
+critic, and latent alignment. Use the same one-layer 256-unit GRU for all depth
+arms by setting `agent.actor.rnn_hidden_dim=256`. The historical depth recipe
+defaults to its feed-forward decoder. For the matched action-head experiment, set
+`agent.actor.distribution_cfg.init_std=0.3` on depth to match the foveated actor.
+
+Set `agent.actor.fusion_mode` to `legacy`, `map_late`, or `map_tokens` on
+either the shared-decoder depth or the foveated RGB PPO task. The legacy mode
+uses the sensor's existing fusion. Both MAP modes read all camera tokens through
+eight learned queries and two cross-attention blocks. The RGB path keeps DINO's
+retinal RoPE and the trainable retinal patch-slot embeddings. Wrist depth uses
+one token per CNN feature-map location with a stable ordering across both views.
+
+`map_late` passes proprioception after pooling. `map_tokens` projects robot
+state, previous motor commands, and (for RGB) executed gaze into context tokens.
+The privileged depth actor retains its proprioception input during routed state
+episodes. The visual depth branch in token mode uses the same decoder input width,
+with the controller bypass zeroed. Use native playback with the same actor
+overrides to evaluate recurrent depth checkpoints.

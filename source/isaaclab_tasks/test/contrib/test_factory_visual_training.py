@@ -9,6 +9,7 @@ import copy
 import datetime
 import importlib.util
 import io
+import math
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -1382,7 +1383,7 @@ def _observations_shared_decoder(num_envs=6, step=0):
     )
 
 
-def _algorithm_shared_decoder(num_envs=6, steps=2, initial=None, multi_gpu=None, **options):
+def _algorithm_shared_decoder(num_envs=6, steps=2, initial=None, multi_gpu=None, actor_overrides=None, **options):
     """Use the actual runner's construction path, with small networks for CPU checks."""
     torch.manual_seed(42)
     runner = FactorySharedDecoderPPORunnerCfg()
@@ -1395,6 +1396,8 @@ def _algorithm_shared_decoder(num_envs=6, steps=2, initial=None, multi_gpu=None,
         cfg.num_blocks = 0
         cfg.norm = False
     cfg = runner.to_dict()
+    if actor_overrides is not None:
+        cfg["actor"].update(actor_overrides)
     cfg["algorithm"].update(num_learning_epochs=1, num_mini_batches=1, schedule="fixed", **options)
     cfg["multi_gpu"] = multi_gpu
     obs = _observations_shared_decoder(num_envs) if initial is None else initial
@@ -1453,6 +1456,58 @@ def test_episode_routes_likelihoods_and_frozen_targets_survive_storage_shuffling
             torch.testing.assert_close(torch.stack(branch).flatten(0, 1)[matches][0], sample_branch)
             torch.testing.assert_close(torch.stack(targets).flatten(0, 1)[matches][0], target)
     assert not algorithm.storage.observations[STATE_LATENT_TARGET].requires_grad
+
+
+@pytest.mark.kitless
+def test_recurrent_depth_replays_actions_and_updates_after_mixed_branch_resets():
+    """Episode routing and hidden state must replay the generating policy likelihood."""
+
+    def observations(step=0):
+        obs = _observations_shared_decoder(6, step)
+        obs["proprio"] = torch.cat((obs["proprio"], torch.full((6, 8), step / 10)), dim=-1)
+        return obs
+
+    algorithm, obs = _algorithm_shared_decoder(
+        steps=4,
+        initial=observations(),
+        state_rollout_prob=1.0,
+        state_rollout_prob_final=0.1,
+        schedule_start=0,
+        schedule_end=1,
+        actor_overrides=dict(rnn_hidden_dim=16, fusion_mode="map_tokens", fusion_width=16, action_history_length=1),
+    )
+    _collect_recurrent_depth(algorithm, obs, observations)
+    with torch.no_grad():
+        batch = next(algorithm.storage.recurrent_mini_batch_generator(1, 1))
+        assert not batch.masks.all()
+        actor = algorithm.actor
+        actor(batch.observations, batch.masks, batch.hidden_states[0], stochastic_output=True)
+        torch.testing.assert_close(
+            actor.get_output_log_prob(batch.actions), batch.old_actions_log_prob.squeeze(-1), rtol=1e-5, atol=1e-5
+        )
+        old_gru = actor.recurrent.rnn.weight_hh_l0.clone()
+        old_queries = actor.visual_fusion.pooling.queries.clone()
+        old_state = next(actor.state_encoder.parameters()).clone()
+    losses = algorithm.update()
+    assert all(math.isfinite(value) for value in losses.values())
+    assert losses["state_rollout_fraction"] == pytest.approx(0.75)
+    assert not torch.equal(actor.recurrent.rnn.weight_hh_l0, old_gru)
+    assert not torch.equal(actor.visual_fusion.pooling.queries, old_queries)
+    assert not torch.equal(next(actor.state_encoder.parameters()), old_state)
+
+
+def _collect_recurrent_depth(algorithm, obs, observations):
+    with torch.inference_mode():
+        for step in range(4):
+            algorithm.act(obs)
+            algorithm.schedule_updates = 1
+            if step == 0:
+                torch.manual_seed(0)
+            dones = torch.zeros(6, dtype=torch.bool)
+            dones[:2] = step == 0
+            obs = observations(step + 1)
+            algorithm.process_env_step(obs, torch.arange(6).float() + step, dones, {})
+        algorithm.compute_returns(obs)
 
 
 @pytest.mark.parametrize("timeout", [True, False])

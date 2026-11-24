@@ -27,6 +27,8 @@ class VisualRecurrentModelCfg:
     fusion_heads: int = 4
     fusion_blocks: int = 2
     spatial_channels: int = 4
+    fusion_mode: str = "legacy"
+    fusion_queries: int = 8
     rnn_type: str = "gru"
     rnn_hidden_dim: int = 256
     rnn_num_layers: int = 1
@@ -188,6 +190,13 @@ class SharedDecoderActorCfg:
     num_blocks: int = 2
     expansion_factor: int = 4
     activation: str = "swish"
+    rnn_hidden_dim: int = 0
+    fusion_mode: str = "legacy"
+    fusion_width: int = 256
+    fusion_heads: int = 4
+    fusion_blocks: int = 2
+    fusion_queries: int = 8
+    action_history_length: int = 5
 
 
 @configclass
