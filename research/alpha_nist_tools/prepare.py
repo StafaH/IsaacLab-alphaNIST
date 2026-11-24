@@ -7,9 +7,12 @@
 
 import argparse
 import hashlib
+import io
 import json
+import re
 import shutil
 import subprocess
+import tarfile
 from pathlib import Path
 
 
@@ -22,6 +25,45 @@ def revision(repo):
     if subprocess.check_output(["git", "-C", str(repo), "status", "--porcelain"], text=True).strip():
         raise ValueError(f"Commit or stash changes before packaging {repo}")
     return subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"], text=True).strip()
+
+
+def archive_repository(repo, commit, name, destination):
+    """Archive the recorded tree, replacing Git LFS pointers with verified local payloads."""
+    command = ["git", "-C", str(repo), "archive", "--format=tar", f"--prefix={name}/", commit]
+    with subprocess.Popen(command, stdout=subprocess.PIPE) as process:
+        try:
+            with tarfile.open(fileobj=process.stdout, mode="r|") as source, tarfile.open(destination, "w:gz") as target:
+                for member in source:
+                    stream = source.extractfile(member) if member.isfile() else None
+                    pointer = stream.read() if stream is not None and member.size < 1024 else None
+                    if pointer is not None and pointer.startswith(b"version https://git-lfs.github.com/spec/v1\n"):
+                        match = re.fullmatch(
+                            rb"version https://git-lfs.github.com/spec/v1\noid sha256:([0-9a-f]{64})\nsize ([0-9]+)\n?",
+                            pointer,
+                        )
+                        if match is None:
+                            raise ValueError(f"Unsupported LFS pointer: {member.name}")
+                        relative = Path(member.name).relative_to(name)
+                        if ".." in relative.parts:
+                            raise ValueError(f"Invalid archive member: {member.name}")
+                        payload = Path(repo) / relative
+                        expected_hash, expected_size = match.groups()
+                        if payload.stat().st_size != int(expected_size) or digest(payload) != expected_hash.decode():
+                            raise ValueError(f"LFS payload checksum mismatch: {member.name}")
+                        member.size = int(expected_size)
+                        with payload.open("rb") as actual:
+                            target.addfile(member, actual)
+                    else:
+                        if pointer is not None:
+                            stream = io.BytesIO(pointer)
+                        target.addfile(member, stream)
+            if process.wait() != 0:
+                raise subprocess.CalledProcessError(process.returncode, command)
+        except BaseException:
+            process.kill()
+            process.wait()
+            Path(destination).unlink(missing_ok=True)
+            raise
 
 
 def main():
@@ -97,20 +139,7 @@ def main():
     sources = args.output / "sources"
     sources.mkdir()
     for name, repo in repositories.items():
-        subprocess.run(
-            [
-                "git",
-                "-C",
-                str(repo),
-                "archive",
-                "--format=tar.gz",
-                f"--prefix={name}/",
-                "-o",
-                str((sources / f"{name}.tar.gz").resolve()),
-                commits[name],
-            ],
-            check=True,
-        )
+        archive_repository(repo, commits[name], name, sources / f"{name}.tar.gz")
     manifest = {
         "schema": 2,
         "repositories": commits,
