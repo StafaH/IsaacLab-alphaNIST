@@ -506,6 +506,31 @@ uv run --no-sync python -m alpha_nist_tools.tune --scene-v2 \
 
 Playback restores saved model dimensions, resets recurrent state and saves retinal
 snapshots. Uniform policies require the corresponding explicit `--task` selector.
+To inspect the board independently of training or camera rendering:
+
+```bash
+uv run --no-sync python -m alpha_nist_tools.board_viewer \
+  --port 8081 --audit ../board-inspection/audit.json
+```
+
+Set `ISAACSIM_ASSET_ROOT` as for training, or pass `--asset-root`. Select a task
+recipe, asset class, and assembly. **As configured** displays the board and the
+selected fixture, including additional board attachments in static gear tasks.
+**Complete-board reference** adds inactive fixtures for comparison;
+it does not modify training scenes. The optional held part uses its assembled
+pose. All parts use the resolved training material colors when configured, otherwise their
+authored USD colors. Inactive fixtures use the same material bank as the selected
+fixture; selection adds no color highlighting. Viser does not reproduce the
+training renderer's lighting or reflective finish.
+The viewer uses the registered configurations, reset attachment offsets,
+and USD meshes, without running physics or loading a policy.
+
+The audit writes JSON and CSV for all assembly/task combinations. It checks the
+selected mounting anchor and fixture footprint against the board and inventories
+separate fixture models. Through-holes already cut into the plate are not counted
+as separate socket, bolt, or base models. Add `--audit-only` to write the audit
+without starting Viser.
+
 The Viser tuner uses native Newton geometry and camera output, including the active
 assembly variant; save its camera pose for subsequent captures.
 For the D415, switch **Preview stream** between RGB and depth while adjusting the
