@@ -335,6 +335,7 @@ class BoardViewer:
             fixtures.append(variant)
         active_key = self.catalog.station_key(variant)
         for item in fixtures:
+            station = self.catalog.stations[self.catalog.station_key(item)]
             selected = self.catalog.station_key(item) == active_key
             offset = self.catalog.attachment(self.task.value, name) if selected else item.board_offset
             root_p = position + rotation.apply(offset.pos)
@@ -344,11 +345,11 @@ class BoardViewer:
             if bank is not None:
                 reference = bank[tuple(self.catalog.variants).index(item.name)]
             spawn = fixed if selected else installed.get(item.name, reference)
-            self.add_asset(item.name, spawn, root_p, root_q.as_quat())
+            self.add_asset(station.name, spawn, root_p, root_q.as_quat())
             if self.labels.value:
                 self.handles.append(
                     self.server.scene.add_label(
-                        f"/board/labels/{item.name}", item.name, position=root_p + (0, 0, 0.045)
+                        f"/board/labels/{station.name}", station.name, position=root_p + (0, 0, 0.045)
                     )
                 )
         for key, offset in self.catalog.attachment_map(self.task.value, name).items():

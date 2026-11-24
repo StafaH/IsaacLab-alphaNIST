@@ -50,7 +50,7 @@ def test_authored_parts_are_portable_and_preserve_calibrated_finishes():
         assert any(prim.IsA(UsdGeom.Mesh) for prim in parent.Traverse())
 
 
-def test_dsub_retains_the_upstream_hood_and_riser_materials():
+def test_dsub_retains_upstream_component_materials_including_black_mdl():
     from isaaclab_tasks.contrib.nist.factory_assets_cfg import NIST_ASSET_DIR
 
     for name in ("dsub_socket_real2sim", "dsub_plug_real2sim"):
@@ -63,7 +63,15 @@ def test_dsub_retains_the_upstream_hood_and_riser_materials():
             material = UsdShade.Material(prim)
             shader, _, _ = material.ComputeSurfaceSource()
             if not shader:
-                continue
+                shader, _, _ = material.ComputeSurfaceSource("mdl")
+                if not shader:
+                    continue
+                color = shader.GetInput("diffuse_color_constant").Get()
+                if color is None or max(color) > 0.05:
+                    continue
+                expected = {"diffuseColor": color}
+            else:
+                expected = {key: shader.GetInput(key).Get() for key in ("diffuseColor", "roughness", "metallic")}
             # Normalization nests original children beneath Content without changing materials.
             old = str(prim.GetPath())
             prefix = str(original.GetDefaultPrim().GetPath())
@@ -72,7 +80,7 @@ def test_dsub_retains_the_upstream_hood_and_riser_materials():
                 UsdShade.Material(authored.GetPrimAtPath(p)) for p in candidates if authored.GetPrimAtPath(p)
             )
             target, _, _ = replacement.ComputeSurfaceSource()
-            for key in ("diffuseColor", "roughness", "metallic"):
-                assert target.GetInput(key).Get() == shader.GetInput(key).Get()
+            for key, value in expected.items():
+                assert target.GetInput(key).Get() == value, (name, old, key)
             retained.append(old)
         assert retained

@@ -8,7 +8,9 @@ No runtime Python material overrides are needed.
 
 The input geometry is NVIDIA's Isaac 6.2 Factory/NIST asset set, except the D-sub
 parts, which use the adjacent real2sim USDA sources from PR #24. Their black hood
-and blue riser materials are retained. The taskboard remains the existing
+and blue riser materials are retained. Authored black MDL connector details are
+converted to Preview Surface using their original diffuse colors, rather than
+being replaced with the generic calibrated finish. The taskboard remains the existing
 `../Taskboard/nistboard_real2sim.usda`; it is not duplicated here.
 `manifest.json` records each input's source and SHA-256, finish, and a digest of
 mesh topology and vertices in the original rigid-body frame.

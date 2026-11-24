@@ -351,7 +351,9 @@
       "materials": [
         "/dsub_socket/Content/connector/d_sub_female_connector/Looks/material__796078_0_823529_0_937255_0_000000_0_010",
         "/dsub_socket/Content/connector/d_sub_female_connector/Looks/material__301961_0_301961_0_301961_0_000000_0_010",
-        "/dsub_socket/Content/connector/d_sub_female_connector/Looks/material__874510_0_874510_0_874510_0_000000_0_010",
+        "/dsub_socket/Content/connector/d_sub_female_connector/Looks/material__874510_0_874510_0_874510_0_000000_0_010"
+      ],
+      "preserved_dark_materials": [
         "/dsub_socket/Content/connector/d_sub_female_connector/Looks/material__000000_0_000000_0_000000_0_000000_0_010"
       ],
       "source_sha256": "90e2b98de8ed1737e00a7bdc1aa35e96379bc94bda0a52f6eaa8fc4e82825bb2",
@@ -366,7 +368,9 @@
         "/dsub_plug/Content/connector/d_sub_male/Looks/material__780392_0_780392_0_780392_0_000000_0_005",
         "/dsub_plug/Content/connector/d_sub_male/Looks/material__874510_0_874510_0_874510_0_000000_0_011",
         "/dsub_plug/Content/connector/d_sub_male/Looks/material__796078_0_823529_0_937255_0_000000_0_011",
-        "/dsub_plug/Content/connector/d_sub_male/Looks/material__705882_0_447059_0_000000_0_000000_0_005",
+        "/dsub_plug/Content/connector/d_sub_male/Looks/material__705882_0_447059_0_000000_0_000000_0_005"
+      ],
+      "preserved_dark_materials": [
         "/dsub_plug/Content/connector/d_sub_male/Looks/material__000000_0_000000_0_000000_0_000000_0_011"
       ],
       "source_sha256": "112026b9ffc7ad9a807a0b1e26ab4592dcfc43c97ac2265892b5c2218013711e",

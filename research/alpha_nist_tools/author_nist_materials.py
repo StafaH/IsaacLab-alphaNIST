@@ -102,6 +102,7 @@ def author_asset(source: Path, destination: Path, finish: str):
     layer.TransferContent(original.Flatten())
     stage = Usd.Stage.Open(layer)
     replacements = []
+    preserved_dark = []
     materials = [prim for prim in stage.Traverse() if prim.IsA(UsdShade.Material)]
     for prim in materials:
         material = UsdShade.Material(prim)
@@ -110,6 +111,11 @@ def author_asset(source: Path, destination: Path, finish: str):
             continue
         if prim.IsInstanceProxy():
             raise ValueError(f"Cannot edit instanced material {prim.GetPath()}")
+        source_shader, _, _ = material.ComputeSurfaceSource("mdl")
+        color = source_shader.GetInput("diffuse_color_constant").Get()
+        dark = color is not None and max(color) <= 0.05
+        roughness = source_shader.GetInput("reflection_roughness").Get()
+        metallic = source_shader.GetInput("metallic_constant").Get()
         # Remove the obsolete shader/output definitions from this owned flattened layer.
         # No geometry or binding targets are changed. The referenced finish is authored once.
         for child in list(prim.GetChildren()):
@@ -117,13 +123,24 @@ def author_asset(source: Path, destination: Path, finish: str):
         for prop in list(prim.GetProperties()):
             if prop.GetName().startswith("outputs:"):
                 prim.RemoveProperty(prop.GetName())
-        prim.GetReferences().SetReferences([Sdf.Reference("./materials.usda", f"/NistMaterials/{finish}")])
-        replacements.append(str(prim.GetPath()))
+        if dark:
+            # Authored black connector details are component materials, not Factory role colors.
+            shader = UsdShade.Shader.Define(stage, prim.GetPath().AppendChild("Shader"))
+            shader.CreateIdAttr("UsdPreviewSurface")
+            shader.CreateInput("diffuseColor", Sdf.ValueTypeNames.Color3f).Set(color)
+            shader.CreateInput("roughness", Sdf.ValueTypeNames.Float).Set(roughness if roughness is not None else 0.5)
+            shader.CreateInput("metallic", Sdf.ValueTypeNames.Float).Set(metallic if metallic is not None else 0.0)
+            material.CreateSurfaceOutput().ConnectToSource(shader.ConnectableAPI(), "surface")
+            preserved_dark.append(str(prim.GetPath()))
+        else:
+            prim.GetReferences().SetReferences([Sdf.Reference("./materials.usda", f"/NistMaterials/{finish}")])
+            replacements.append(str(prim.GetPath()))
     assert replacements, f"No legacy material surfaces in {source}"
     normalized = normalize_body_root(stage)
     if normalized:
         root = str(stage.GetDefaultPrim().GetPath())
         replacements = [root + "/Content" + path[len(root) :] for path in replacements]
+        preserved_dark = [root + "/Content" + path[len(root) :] for path in preserved_dark]
     assert geometry_digest(stage) == before, f"Geometry changed while authoring {source}"
     assert body_properties(stage) == physics, f"Body properties changed while authoring {source}"
     layer.Save()
@@ -138,6 +155,7 @@ def author_asset(source: Path, destination: Path, finish: str):
         "geometry_sha256": before,
         "finish": finish,
         "materials": replacements,
+        "preserved_dark_materials": preserved_dark,
         "source_sha256": hashlib.sha256(source.read_bytes()).hexdigest(),
         "body_root_normalized": normalized,
     }
