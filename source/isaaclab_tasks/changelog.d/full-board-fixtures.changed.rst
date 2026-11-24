@@ -3,5 +3,7 @@
 * Authored the calibrated metallic and connector finishes into portable USD assets while preserving
   the board materials, black/blue D-sub components and authored black MDL connector details;
   removed whole-asset palette overrides.
+* Matched the dark pegs and nuts, black USB-A, blue RJ45 socket, and light connector
+  plug finishes to the measured board comparison.
 * Normalized assembly rigid-body roots without changing geometry or attachment frames, fixing
   OVRTX placement across the assembly catalog and updating contact sensor paths accordingly.

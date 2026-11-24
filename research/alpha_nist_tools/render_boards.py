@@ -88,7 +88,7 @@ def main():
         board = cfg.scene.nistboard.init_state
         center = np.asarray(board.pos) + Rotation.from_quat(board.rot).apply(NIST_BOARD_CFG.nist_board_center.pos)
         cfg.scene.eye.offset.pos = tuple(center + (0.0, 0.0, 0.65))
-        cfg.scene.eye.offset.rot = (0.0, 0.0, -np.sqrt(0.5), np.sqrt(0.5))
+        cfg.scene.eye.offset.rot = (0.0, 0.0, np.sqrt(0.5), np.sqrt(0.5))
         cfg.scene.eye.offset.convention = "opengl"
     extra_parts = {}
     if args.complete_board:

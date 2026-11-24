@@ -18,7 +18,14 @@ pytestmark = pytest.mark.kitless
 
 
 def test_authored_parts_are_portable_and_preserve_calibrated_finishes():
-    expected = {"Steel": (0.9, 0.27), "DarkSteel": (0.85, 0.30), "Socket": (0.0, 0.41)}
+    expected = {
+        "Steel": (0.9, 0.27),
+        "DarkSteel": (0.85, 0.30),
+        "BlackSteel": (0.85, 0.30),
+        "Socket": (0.0, 0.41),
+        "BlackPlastic": (0.0, 0.5),
+        "BluePlastic": (0.0, 0.6),
+    }
     paths = {
         Path(asset.spawn.usd_path)
         for variant in ASSEMBLY_VARIANTS
@@ -48,6 +55,33 @@ def test_authored_parts_are_portable_and_preserve_calibrated_finishes():
         parent.DefinePrim("/Part").GetReferences().AddReference(str(path))
         assert parent.GetPrimAtPath("/Part").HasAPI(UsdPhysics.RigidBodyAPI)
         assert any(prim.IsA(UsdGeom.Mesh) for prim in parent.Traverse())
+
+
+@pytest.mark.parametrize(
+    ("assembly", "role", "expected_color"),
+    [
+        ("usba", "held", (0.03, 0.03, 0.03)),
+        ("usba", "fixed", (0.03, 0.03, 0.03)),
+        ("peg_insert_4mm", "held", (0.03, 0.03, 0.03)),
+        ("peg_insert_8mm", "held", (0.03, 0.03, 0.03)),
+        ("peg_insert_12mm", "held", (0.03, 0.03, 0.03)),
+        ("rj45", "fixed", (0.1, 0.28, 0.85)),
+    ],
+)
+def test_reference_colors_are_bound_to_visible_geometry(assembly, role, expected_color):
+    variant = next(variant for variant in ASSEMBLY_VARIANTS if variant.name == assembly)
+    stage = Usd.Stage.Open(getattr(variant, f"{role}_asset").spawn.usd_path)
+    colors = []
+    for prim in Usd.PrimRange.Stage(stage, Usd.TraverseInstanceProxies()):
+        if not prim.IsA(UsdGeom.Mesh) or "collision" in str(prim.GetPath()).lower():
+            continue
+        if UsdGeom.Imageable(prim).ComputeVisibility() == UsdGeom.Tokens.invisible:
+            continue
+        material, _ = UsdShade.MaterialBindingAPI(prim).ComputeBoundMaterial()
+        if material:
+            shader, _, _ = material.ComputeSurfaceSource()
+            colors.append(tuple(shader.GetInput("diffuseColor").Get()))
+    assert any(color == pytest.approx(expected_color) for color in colors), (assembly, role, colors)
 
 
 def test_dsub_retains_upstream_component_materials_including_black_mdl():

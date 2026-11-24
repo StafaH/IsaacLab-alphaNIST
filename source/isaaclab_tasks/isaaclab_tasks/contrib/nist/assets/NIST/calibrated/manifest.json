@@ -12,7 +12,7 @@
     },
     "nut_m4": {
       "geometry_sha256": "f53b63f388b10445c02f051f06b43be5f2ef290c7e20bd5621fbe7c495b6ccbd",
-      "finish": "Steel",
+      "finish": "BlackSteel",
       "materials": [
         "/factory_nut_m4_hex/Content/factory_nut_m4_hex/Looks/OmniPBR"
       ],
@@ -32,7 +32,7 @@
     },
     "nut_m8": {
       "geometry_sha256": "1afcdcbd08350e26f11b9c1017938d826ea18a5ec90951f9eaabe366f921819f",
-      "finish": "Steel",
+      "finish": "BlackSteel",
       "materials": [
         "/factory_nut_m8_hex/Content/factory_nut_m8_hex/Looks/OmniPBR"
       ],
@@ -212,7 +212,7 @@
     },
     "rectangular_peg_4mm": {
       "geometry_sha256": "6c17f06f071af672e82fad27f7896370c3fb73cbf5527cfd8bf9b867d0833d8a",
-      "finish": "Steel",
+      "finish": "BlackSteel",
       "materials": [
         "/factory_rectangular_peg_4mm_tight_subdiv_3x/Content/factory_rectangular_peg_4mm_tight_subdiv_3x/Looks/material__980392_0_713725_0_003922_0_000000_0_003"
       ],
@@ -232,7 +232,7 @@
     },
     "rectangular_peg_8mm": {
       "geometry_sha256": "dd784ec769dda73e2bb1f39d59417222ca2f429a51364435c5448baccc6cfbba",
-      "finish": "Steel",
+      "finish": "BlackSteel",
       "materials": [
         "/factory_rectangular_peg_8mm_tight_subdiv_3x/Content/factory_rectangular_peg_8mm_tight_subdiv_3x/Looks/material__980392_0_713725_0_003922_0_000000_0_006"
       ],
@@ -252,7 +252,7 @@
     },
     "rectangular_peg_12mm": {
       "geometry_sha256": "c1cfef795d1fbb9c823c389490027f05a5a8fcba979b4be2679bc2c3365931c3",
-      "finish": "Steel",
+      "finish": "BlackSteel",
       "materials": [
         "/factory_rectangular_peg_12mm_tight_subdiv_3x/Content/factory_rectangular_peg_12mm_tight_subdiv_3x/Looks/material__980392_0_713725_0_003922_0_000000_0_013"
       ],
@@ -282,7 +282,7 @@
     },
     "usb_a_socket": {
       "geometry_sha256": "93ab143cfdb678c5539c551377135eb1198eeebcf87c9b8825baa69e096830e2",
-      "finish": "Socket",
+      "finish": "BlackPlastic",
       "materials": [
         "/factory_usb_a_socket/Content/factory_usb_a_socket/Looks/material__329412_0_792157_0_792157_0_000000_0_000000"
       ],
@@ -292,7 +292,7 @@
     },
     "usb_a_plug": {
       "geometry_sha256": "1653fe5a64c6d882fe137b2b69e47bb75f1b080c09e54f8892673a963681cafb",
-      "finish": "Steel",
+      "finish": "BlackPlastic",
       "materials": [
         "/factory_usb_a_plug/Content/factory_usb_a_plug/Looks/material__000000_0_600000_0_000000_0_000000_0_000000"
       ],
@@ -314,7 +314,7 @@
     },
     "waterproof_plug": {
       "geometry_sha256": "9174071254dd4db8d3954a5df02843724704a940bba679ed6a0028c304ddf61b",
-      "finish": "Steel",
+      "finish": "Socket",
       "materials": [
         "/factory_waterproof_plug/Content/factory_waterproof_plug/Looks/material__000000_0_600000_0_000000_0_000000_0_000000",
         "/factory_waterproof_plug/Content/factory_waterproof_plug/Looks/material__596078_0_666667_0_686275_0_000000_0_000000",
@@ -379,7 +379,7 @@
     },
     "rj45_socket": {
       "geometry_sha256": "91098b2aa9893d41ed77338c87b6704632e0dc06c98ebd2939599485124b5471",
-      "finish": "Socket",
+      "finish": "BluePlastic",
       "materials": [
         "/factory_rj45_socket/Content/factory_rj45_socket/Looks/material_0_615686_0_811765_0_929412_0_000000_0_010"
       ],
@@ -389,7 +389,7 @@
     },
     "rj45_plug": {
       "geometry_sha256": "71ce7c1343105fdc84780902e3802b620f2a39dd80a5ef3dcc377abeb1a6b16d",
-      "finish": "Steel",
+      "finish": "Socket",
       "materials": [
         "/factory_rj45_plug/Content/factory_rj45_plug/Looks/material_0_917647_0_917647_0_917647_0_000000_0_000000"
       ],

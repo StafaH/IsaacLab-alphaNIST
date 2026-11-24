@@ -12,6 +12,15 @@ and blue riser materials are retained. Authored black MDL connector details are
 converted to Preview Surface using their original diffuse colors, rather than
 being replaced with the generic calibrated finish. The taskboard remains the existing
 `../Taskboard/nistboard_real2sim.usda`; it is not duplicated here.
+
+The [PR #24 comparison image](https://github.com/ooctipus/IsaacLab-alphaNIST/pull/24)
+also shows finishes on Factory assets that the merge does not modify. Matching
+the board stations in that image identifies dark M4/M8 nuts and 4/8/12 mm
+rectangular pegs, black USB-A, a blue RJ45 socket, and light RJ45 and waterproof
+plugs. The authoring tool assigns those finishes using the black and blue
+colors authored in #24 and the metallic and roughness values from #20 for
+the dark metal. The colors of those additional pieces are visual matches.
+
 `manifest.json` records each input's source and SHA-256, finish, and a digest of
 mesh topology and vertices in the original rigid-body frame.
 

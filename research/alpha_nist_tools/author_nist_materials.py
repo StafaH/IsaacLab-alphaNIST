@@ -19,6 +19,21 @@ from pxr import Sdf, Usd, UsdGeom, UsdPhysics, UsdShade
 
 ASSETS = Path(__file__).resolve().parents[2] / "source/isaaclab_tasks/isaaclab_tasks/contrib/nist/assets/NIST"
 
+# Match the parts by station in PR #24's top-down comparison. The upstream
+# Factory role colors do not encode these per-part appearances.
+REFERENCE_FINISHES = {
+    "nut_m4": "BlackSteel",
+    "nut_m8": "BlackSteel",
+    "rectangular_peg_4mm": "BlackSteel",
+    "rectangular_peg_8mm": "BlackSteel",
+    "rectangular_peg_12mm": "BlackSteel",
+    "usb_a_plug": "BlackPlastic",
+    "usb_a_socket": "BlackPlastic",
+    "rj45_socket": "BluePlastic",
+    "rj45_plug": "Socket",
+    "waterproof_plug": "Socket",
+}
+
 
 def geometry_digest(stage):
     """Hash meshes in the rigid-body frame, independent of USD namespace spelling."""
@@ -187,6 +202,7 @@ def main():
                 if role == "held" or variant.name.startswith(("gear_", "rod_", "peg_"))
                 else ("DarkSteel" if variant.name.startswith("nut_thread_") else "Socket")
             )
+            finish = REFERENCE_FINISHES.get(filename, finish)
             records[filename] = author_asset(source, args.output / f"{filename}.usd", finish)
             records[filename]["source"] = (
                 f"repository:source/isaaclab_tasks/isaaclab_tasks/contrib/nist/assets/NIST/{filename}.usda"
