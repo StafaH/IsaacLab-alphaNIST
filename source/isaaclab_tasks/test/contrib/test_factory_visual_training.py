@@ -27,6 +27,7 @@ from isaaceye.learning.fusion import LanguageVisionFusion
 
 from isaaclab.managers import EventTermCfg, SceneEntityCfg
 from isaaclab.utils import instantiate
+from isaaclab.utils.buffers import CircularBuffer
 from isaaclab.utils.math import quat_apply
 
 from isaaclab_tasks.contrib.nist.assembly_variants import ASSEMBLY_VARIANT_NAMES, ASSEMBLY_VARIANTS
@@ -312,6 +313,28 @@ def _model(obs: TensorDict, **kwargs) -> VisualRecurrentModel:
         rnn_hidden_dim=16,
         **kwargs,
     )
+
+
+@pytest.mark.kitless
+def test_temporal_map_masks_reset_backfill_and_reads_valid_history() -> None:
+    from isaaclab_tasks.contrib.nist.mdp.controller_history import CONTROLLER_STEP_PERIOD
+
+    torch.manual_seed(17)
+    obs = _observations(2)
+    history = CircularBuffer(5, 2, "cpu")
+    for step in (CONTROLLER_STEP_PERIOD - 2, CONTROLLER_STEP_PERIOD - 1, 0):
+        if step == 0:
+            history.reset([0])
+        history.append(torch.cat((torch.randn(2, 5), torch.full((2, 1), float(step))), dim=1))
+    obs["controller_frames"] = history.buffer
+    model = _model(obs, fusion_mode="map_tokens", temporal_mode="projection").eval()
+    changed = obs.clone()
+    changed["controller_frames"][0, :-1, :-1] += 100
+    changed["controller_frames"][1, -2, :-1] += torch.arange(5)
+    with torch.no_grad():
+        original, perturbed = model(obs), model(changed)
+        torch.testing.assert_close(original[0], perturbed[0])
+        assert not torch.allclose(original[1], perturbed[1])
 
 
 def test_fusion_matches_fovi_when_language_is_masked() -> None:

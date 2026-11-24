@@ -32,6 +32,7 @@ from ..factory_variant_env_cfg import (
 )
 from ..factory_variant_scene_cfg import FactoryVariantSceneCfg
 from ..mdp.actions_cfg import NistGazeActionCfg
+from ..mdp.controller_history import controller_step
 from ..mdp.gaze import (
     LearnedGazeDinoTokens,
     commanded_gaze_angles,
@@ -68,6 +69,28 @@ _VARIANT_SCENE = FactoryVariantSceneCfg()
 
 
 @configclass
+class FactoryControllerFramesCfg(ObsGroup):
+    """Timestamped proprioception and motor commands in frame order."""
+
+    joint_pos = FactoryVariantObservationsCfg.PolicyCfg().joint_pos
+    end_effector_vel_lin_ang_b = FactoryVariantObservationsCfg.PolicyCfg().end_effector_vel_lin_ang_b
+    prev_action = FactoryVariantObservationsCfg.PolicyCfg().prev_action.replace(func=motor_last_action)
+    gaze = None
+    step = ObsTerm(func=controller_step)
+    history_length = 5
+    flatten_history_dim = False
+    concatenate_dim = -1
+    enable_corruption = False
+
+
+@configclass
+class FactoryGazeControllerFramesCfg(FactoryControllerFramesCfg):
+    """Include the executed gaze in each corresponding RGB control frame."""
+
+    gaze = ObsTerm(func=commanded_gaze_angles)
+
+
+@configclass
 class FrankaFactoryDepthSceneCfg(FactoryVariantSceneCfg):
     """Full-range Factory scene with two hand-mounted depth cameras."""
 
@@ -100,6 +123,7 @@ class FactoryDepthObservationsCfg(FactoryVariantObservationsCfg):
         concatenate_terms = True
 
     proprio: ProprioCfg = ProprioCfg()
+    controller_frames = preset(default=None, controller_history=FactoryControllerFramesCfg())
     wrist_depth_1: WristDepth1Cfg = WristDepth1Cfg()
     wrist_depth_2: WristDepth2Cfg = WristDepth2Cfg()
 
@@ -352,6 +376,7 @@ class FactoryFoveatedObservationsCfg(FactoryFixedGazeObservationsCfg):
     proprio: ProprioCfg = ProprioCfg()
     policy: PolicyCfg = PolicyCfg()
     oracle: OracleCfg = OracleCfg()
+    controller_frames = preset(default=None, controller_history=FactoryGazeControllerFramesCfg())
 
 
 @configclass

@@ -297,7 +297,7 @@ class SharedDecoderPPO(PPO):
     def update(self) -> dict[str, float]:
         """Optimize branch-balanced PPO and optional one-way latent alignment."""
         result = self._update()
-        if self.actor.is_recurrent and torch.device(self.device).type == "cuda":
+        if self._raw_actor.rnn_hidden_dim > 0 and torch.device(self.device).type == "cuda":
             with torch.cuda.device(self.device):
                 torch.cuda.empty_cache()
         return result

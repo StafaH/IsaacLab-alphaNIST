@@ -29,6 +29,7 @@ class VisualRecurrentModelCfg:
     spatial_channels: int = 4
     fusion_mode: str = "legacy"
     fusion_queries: int = 8
+    temporal_mode: str = "legacy"
     rnn_type: str = "gru"
     rnn_hidden_dim: int = 256
     rnn_num_layers: int = 1
@@ -197,6 +198,7 @@ class SharedDecoderActorCfg:
     fusion_blocks: int = 2
     fusion_queries: int = 8
     action_history_length: int = 5
+    temporal_mode: str = "legacy"
 
 
 @configclass

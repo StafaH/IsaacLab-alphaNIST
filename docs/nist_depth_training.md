@@ -174,3 +174,27 @@ The privileged depth actor retains its proprioception input during routed state
 episodes. The visual depth branch in token mode uses the same decoder input width,
 with the controller bypass zeroed. Use native playback with the same actor
 overrides to evaluate recurrent depth checkpoints.
+
+### Temporal ablation with aligned controller observations
+
+Add `controller_history` to the task's presets and set
+`agent.actor.fusion_mode=map_tokens`. For wrist depth, set
+`agent.actor.rnn_hidden_dim=256`. For foveated RGB, combine
+`presets=foveated,controller_history` with any scene presets.
+
+| Variant | `agent.actor.temporal_mode` | `env.observations.controller_frames.history_length` |
+| --- | --- | --- |
+| One-frame GRU | `gru` | `1` |
+| One-frame feed-forward | `projection` | `1` |
+| Feed-forward history | `projection` | `5` (preset default) |
+
+Both sensors use joint positions, end-effector velocity in the robot base frame,
+and the preceding motor command. RGB also includes executed gaze. A shared
+projection embeds each frame, and a learned lag embedding identifies its
+history position. MAP masks missing history at resets and reads the valid
+state tokens alongside the current camera tokens. The feed-forward arms use a
+256-unit linear projection with SiLU before the same SimBa action head. Depth
+retains the existing privileged critic, state-episode routing, and latent
+alignment. The legacy actor and observation layout remain the defaults.
+
+Use the same preset, temporal mode, and history length for native playback.

@@ -21,6 +21,33 @@ from torch import nn
 from torch.utils.checkpoint import checkpoint
 
 from isaaclab_tasks.contrib.nist.config.agents.models import SimBaModel, SimBaNetwork
+from isaaclab_tasks.contrib.nist.mdp.controller_history import CONTROLLER_STEP_PERIOD, valid_controller_frames
+
+
+def _controller_frame_count(obs: TensorDict, mode: str, fusion_mode: str, width: int) -> int:
+    if mode == "legacy":
+        return 0
+    if mode not in ("gru", "projection") or fusion_mode != "map_tokens" or width < 1:
+        raise ValueError("Temporal ablations require map_tokens, a positive hidden width, and gru or projection.")
+    if "controller_frames" not in obs or obs["controller_frames"].ndim != 3:
+        raise ValueError("Enable the controller_history preset for the temporal actor.")
+    count = obs["controller_frames"].shape[1]
+    if not 1 <= count < CONTROLLER_STEP_PERIOD or mode == "gru" and count != 1:
+        raise ValueError("Use exactly one control frame with a GRU and a positive history length with a projection.")
+    return count
+
+
+def _with_current_proprio(obs: TensorDict, frame_count: int) -> TensorDict:
+    """Use the latest control frame for normalization and the privileged decoder bypass."""
+    if not frame_count:
+        return obs
+    current = obs.copy()
+    current["proprio"] = obs["controller_frames"][:, -1, :-1]
+    return current
+
+
+def _feedforward_projection(input_dim: int, output_dim: int) -> nn.Sequential:
+    return nn.Sequential(nn.Linear(input_dim, output_dim), nn.SiLU())
 
 
 class VisionFusion(nn.Module):
@@ -79,9 +106,16 @@ class AttentivePoolingBlock(nn.Module):
             nn.LayerNorm(width), nn.Linear(width, 4 * width), nn.GELU(), nn.Linear(4 * width, width)
         )
 
-    def forward(self, queries: torch.Tensor, context: torch.Tensor) -> torch.Tensor:
+    def forward(
+        self, queries: torch.Tensor, context: torch.Tensor, padding_mask: torch.Tensor | None = None
+    ) -> torch.Tensor:
         context = self.context_norm(context)
-        queries = queries + self.attention(self.query_norm(queries), context, context, need_weights=False)[0]
+        queries = (
+            queries
+            + self.attention(
+                self.query_norm(queries), context, context, key_padding_mask=padding_mask, need_weights=False
+            )[0]
+        )
         return queries + self.feedforward(queries)
 
 
@@ -98,6 +132,8 @@ class AttentivePooling(nn.Module):
         queries: int,
         output_dim: int,
         controller_sizes: tuple[int, ...] = (),
+        frame_count: int = 0,
+        frame_dim: int = 0,
     ) -> None:
         super().__init__()
         if min(vision_dim, vision_tokens, width, heads, blocks, queries, output_dim, *controller_sizes) <= 0:
@@ -110,13 +146,26 @@ class AttentivePooling(nn.Module):
         nn.init.normal_(self.queries, std=0.02)
         self.controller_sizes = controller_sizes
         self.controller_projections = nn.ModuleList(nn.Linear(size, width) for size in controller_sizes)
+        self.frame_projection = nn.Linear(frame_dim, width) if frame_count else None
+        self.frame_lags = nn.Parameter(torch.zeros(frame_count, width)) if frame_count else None
         self.blocks = nn.ModuleList(AttentivePoolingBlock(width, heads) for _ in range(blocks))
         self.readout = nn.Sequential(
             nn.LayerNorm(width), nn.Flatten(1), nn.Linear(width * queries, output_dim), nn.GELU()
         )
 
-    def forward(self, vision: torch.Tensor, controller: torch.Tensor) -> torch.Tensor:
+    def forward(
+        self, vision: torch.Tensor, controller: torch.Tensor, frame_valid: torch.Tensor | None = None
+    ) -> torch.Tensor:
         context = self.vision_projection(vision.float()) + self.position_embedding
+        padding_mask = None
+        if self.frame_projection is not None:
+            assert self.frame_lags is not None and frame_valid is not None
+            frames = self.frame_projection(controller) + self.frame_lags
+            # A single current frame is always valid. Wider windows may have reset padding.
+            if self.frame_lags.shape[0] > 1:
+                camera_padding = frame_valid.new_zeros((len(vision), context.shape[1]))
+                padding_mask = torch.cat((camera_padding, ~frame_valid), dim=1)
+            context = torch.cat((context, frames), dim=1)
         if self.controller_sizes:
             groups = controller.split(self.controller_sizes, dim=-1)
             controller_tokens = torch.stack(
@@ -125,7 +174,7 @@ class AttentivePooling(nn.Module):
             context = torch.cat((context, controller_tokens), dim=1)
         queries = self.queries.unsqueeze(0).expand(len(vision), -1, -1)
         for block in self.blocks:
-            queries = block(queries, context)
+            queries = block(queries, context, padding_mask)
         return self.readout(queries)
 
 
@@ -161,6 +210,7 @@ class VisualRecurrentModel(RNNModel):
         spatial_channels: int = 4,
         fusion_mode: str = "legacy",
         fusion_queries: int = 8,
+        temporal_mode: str = "legacy",
         rnn_type: str = "gru",
         rnn_hidden_dim: int = 256,
         rnn_num_layers: int = 1,
@@ -172,8 +222,10 @@ class VisualRecurrentModel(RNNModel):
     ) -> None:
         if rnn_type not in ("gru", "lstm"):
             raise ValueError("rnn_type must be gru or lstm.")
+        self.frame_count = _controller_frame_count(obs, temporal_mode, fusion_mode, rnn_hidden_dim)
+        self.is_recurrent = temporal_mode != "projection"
         super().__init__(
-            obs,
+            _with_current_proprio(obs, self.frame_count),
             obs_groups,
             obs_set,
             output_dim,
@@ -187,7 +239,7 @@ class VisualRecurrentModel(RNNModel):
             raise ValueError(f"Unsupported visual fusion mode: {fusion_mode}")
         self.tokenize_proprio = fusion_mode == "map_tokens"
         controller_sizes = ()
-        if self.tokenize_proprio:
+        if self.tokenize_proprio and not self.frame_count:
             # The foveated observation ends in executed gaze after the eight motor commands.
             gaze_dim = output_dim - 8
             controller_sizes = (self.obs_dim - output_dim, 8, gaze_dim) if gaze_dim else (self.obs_dim - 8, 8)
@@ -211,8 +263,12 @@ class VisualRecurrentModel(RNNModel):
                 fusion_queries,
                 fusion_dim + (self.obs_dim if self.tokenize_proprio else 0),
                 controller_sizes,
+                self.frame_count,
+                self.obs_dim,
             )
-        self.rnn = RNN(self.obs_dim + fusion_dim, rnn_hidden_dim, rnn_num_layers, rnn_type)
+        temporal_dim = self.obs_dim + fusion_dim
+        self.rnn = RNN(temporal_dim, rnn_hidden_dim, rnn_num_layers, rnn_type) if self.is_recurrent else None
+        self.projection = None if self.is_recurrent else _feedforward_projection(temporal_dim, rnn_hidden_dim)
         self.use_mixed_precision = use_mixed_precision
         self.output_dim = output_dim
         head_dim = self.distribution.input_dim if self.distribution is not None else output_dim
@@ -238,24 +294,48 @@ class VisualRecurrentModel(RNNModel):
         self, obs: TensorDict, masks: torch.Tensor | None = None, hidden_state: HiddenState = None
     ) -> torch.Tensor:
         """Support both online DAgger steps and padded recurrent PPO sequences."""
-        vision = obs["vision"]
-        proprio = obs["proprio"]
-        if masks is not None:
+        if masks is not None and self.is_recurrent:
             # Fuse real frames only; reset-dependent trajectory padding can
             # otherwise multiply the visual activations in a PPO minibatch.
-            vision = vision[masks]
-            proprio = proprio[masks]
+            obs = obs[masks]
+        vision = obs["vision"]
         mixed_precision = self.use_mixed_precision and vision.is_cuda
         with torch.autocast("cuda", dtype=torch.bfloat16) if mixed_precision else nullcontext():
-            proprio = self.obs_normalizer(proprio)
+            frame_valid = None
+            if self.frame_count:
+                frames = obs["controller_frames"]
+                frame_valid = valid_controller_frames(frames)
+                proprio = self.obs_normalizer(frames[..., :-1])
+            else:
+                proprio = self.obs_normalizer(obs["proprio"])
             if isinstance(self.fusion, AttentivePooling):
-                visual = self.fusion(vision, proprio)
+                visual = self.fusion(vision, proprio, frame_valid)
             else:
                 visual = self.fusion(vision)
             latent = visual if self.tokenize_proprio else torch.cat((proprio, visual), dim=-1)
-            result = _recurrent_latent(self.rnn, latent, masks, hidden_state)
+            if self.rnn is not None:
+                result = _recurrent_latent(self.rnn, latent, masks, hidden_state)
+            else:
+                result = self.projection(latent)
         # The parent forward builds the action head and distribution outside autocast.
         return result.float() if mixed_precision else result
+
+    def update_normalization(self, obs: TensorDict) -> None:
+        super().update_normalization(_with_current_proprio(obs, self.frame_count))
+
+    def accumulate_normalization(self, obs: TensorDict) -> None:
+        super().accumulate_normalization(_with_current_proprio(obs, self.frame_count))
+
+    def reset(self, dones: torch.Tensor | None = None, hidden_state: HiddenState = None) -> None:
+        if self.rnn is not None:
+            self.rnn.reset(dones, hidden_state)
+
+    def get_hidden_state(self) -> HiddenState:
+        return self.rnn.hidden_state if self.rnn is not None else None
+
+    def detach_hidden_state(self, dones: torch.Tensor | None = None) -> None:
+        if self.rnn is not None:
+            self.rnn.detach_hidden_state(dones)
 
     def as_jit(self) -> nn.Module:
         raise NotImplementedError("Use the NIST visual playback script to include fusion and DINO preprocessing.")
@@ -326,10 +406,12 @@ class DepthVisualFusion(nn.Module):
         self.pooling = pooling
         self.tokenize_proprio = tokenize_proprio
 
-    def forward(self, proprio: torch.Tensor, first: torch.Tensor, second: torch.Tensor) -> torch.Tensor:
+    def forward(
+        self, proprio: torch.Tensor, first: torch.Tensor, second: torch.Tensor, frame_valid: torch.Tensor | None = None
+    ) -> torch.Tensor:
         if self.pooling is None:
             return torch.cat((proprio, first, second), dim=-1)
-        pooled = self.pooling(torch.cat((first, second), dim=1), proprio)
+        pooled = self.pooling(torch.cat((first, second), dim=1), proprio, frame_valid)
         return pooled if self.tokenize_proprio else torch.cat((proprio, pooled), dim=-1)
 
 
@@ -367,6 +449,7 @@ class SharedDecoderActor(SimBaModel):
         fusion_blocks: int = 2,
         fusion_queries: int = 8,
         action_history_length: int = 5,
+        temporal_mode: str = "legacy",
     ) -> None:
         """Build modality encoders, a normalized bottleneck and a distribution head.
 
@@ -390,14 +473,16 @@ class SharedDecoderActor(SimBaModel):
             fusion_blocks: Number of attention blocks.
             fusion_queries: Number of learned pooling queries.
             action_history_length: Number of previous motor-command frames in proprioception.
+            temporal_mode: Use the legacy input, a one-frame GRU, or a projection over controller tokens.
         """
         if latent_dim < 1:
             raise ValueError("latent_dim must be positive.")
         if rnn_hidden_dim < 0 or fusion_mode not in ("legacy", "map_late", "map_tokens"):
             raise ValueError("Invalid shared decoder recurrence or visual fusion mode.")
+        self.frame_count = _controller_frame_count(obs, temporal_mode, fusion_mode, rnn_hidden_dim)
         self.latent_dim = latent_dim
         self.rnn_hidden_dim = rnn_hidden_dim
-        self.is_recurrent = rnn_hidden_dim > 0
+        self.is_recurrent = rnn_hidden_dim > 0 and temporal_mode != "projection"
         self.tokenize_proprio = fusion_mode == "map_tokens"
         visual_cfg, state_cfg = dict(visual_model_cfg), dict(state_model_cfg)
         visual_cfg.pop("class_name")
@@ -415,7 +500,7 @@ class SharedDecoderActor(SimBaModel):
             norm=True,
             distribution_cfg=distribution_cfg,
         )
-        super().__init__(obs, obs_groups, obs_set, output_dim, **decoder_cfg)
+        super().__init__(_with_current_proprio(obs, self.frame_count), obs_groups, obs_set, output_dim, **decoder_cfg)
         if not self.obs_groups:
             raise ValueError("SharedDecoderActor requires deployment-available proprioception.")
         projection_cfg = {
@@ -428,7 +513,9 @@ class SharedDecoderActor(SimBaModel):
                 math.ceil(height / 8) * math.ceil(width / 8) for height, width, _ in self.encoder_input_shapes.values()
             )
             action_width = output_dim * action_history_length
-            controller_sizes = (self.obs_dim - action_width, action_width) if self.tokenize_proprio else ()
+            controller_sizes = (
+                (self.obs_dim - action_width, action_width) if self.tokenize_proprio and not self.frame_count else ()
+            )
             pooling = AttentivePooling(
                 64,
                 token_count,
@@ -438,10 +525,17 @@ class SharedDecoderActor(SimBaModel):
                 fusion_queries,
                 visual_projection_dim if self.tokenize_proprio else visual_projection_dim - self.obs_dim,
                 controller_sizes,
+                self.frame_count,
+                self.obs_dim,
             )
         self.visual_fusion = DepthVisualFusion(pooling, self.tokenize_proprio)
         self.visual_projection = SimBaNetwork(visual_projection_dim, latent_dim, **projection_cfg)
         self.recurrent = RNN(self.obs_dim + latent_dim, rnn_hidden_dim, 1, "gru") if self.is_recurrent else None
+        self.projection = (
+            _feedforward_projection(self.obs_dim + latent_dim, rnn_hidden_dim)
+            if temporal_mode == "projection"
+            else None
+        )
         self.state_encoder = SimBaModel(obs, obs_groups, "state_actor", latent_dim, **state_cfg)
         self.latent_normalizer = nn.LayerNorm(latent_dim, elementwise_affine=False)
         self.visual_latent: torch.Tensor | None = None
@@ -454,21 +548,31 @@ class SharedDecoderActor(SimBaModel):
         self, obs: TensorDict, masks: torch.Tensor | None = None, hidden_state: HiddenState = None
     ) -> torch.Tensor:
         """Select a modality embedding and update the shared motor memory."""
-        if masks is not None:
+        if masks is not None and self.is_recurrent:
             # Encode real frames only. Alignment targets use this same valid-frame order.
             obs = obs[masks]
-        proprio = self.obs_normalizer(torch.cat([obs[group] for group in self.obs_groups], dim=-1))
+        frame_valid = None
+        if self.frame_count:
+            frames = obs["controller_frames"]
+            frame_valid = valid_controller_frames(frames)
+            controller = self.obs_normalizer(frames[..., :-1])
+            proprio = controller[:, -1]
+        else:
+            proprio = self.obs_normalizer(torch.cat([obs[group] for group in self.obs_groups], dim=-1))
+            controller = proprio
         first_group, second_group = self.encoded_obs_groups
         first = self.encoder_normalizers[first_group](obs[first_group])
         second = self.encoder_normalizers[second_group](obs[second_group])
-        if masks is not None and torch.is_grad_enabled():
+        if (masks is not None or self.projection is not None) and torch.is_grad_enabled():
             # Keep image and attention activations local to one frame chunk during backward.
-            chunks = zip(proprio.split(256), first.split(256), second.split(256), strict=True)
+            controller_chunks = controller.split(256)
+            valid_chunks = (None,) * len(controller_chunks) if frame_valid is None else frame_valid.split(256)
+            chunks = zip(controller_chunks, first.split(256), second.split(256), valid_chunks, strict=True)
             self.visual_latent = torch.cat(
                 [checkpoint(self._encode_visual, *chunk, use_reentrant=False) for chunk in chunks]
             )
         else:
-            self.visual_latent = self._encode_visual(proprio, first, second)
+            self.visual_latent = self._encode_visual(controller, first, second, frame_valid)
         latent = self.visual_latent
         self.state_latent = None
         if POLICY_BRANCH in obs.keys():
@@ -483,16 +587,20 @@ class SharedDecoderActor(SimBaModel):
         features = torch.cat((proprio, latent), dim=-1)
         if self.recurrent is not None:
             return _recurrent_latent(self.recurrent, features, masks, hidden_state)
+        if self.projection is not None:
+            return self.projection(features)
         return features
 
-    def _encode_visual(self, proprio: torch.Tensor, first: torch.Tensor, second: torch.Tensor) -> torch.Tensor:
+    def _encode_visual(
+        self, controller: torch.Tensor, first: torch.Tensor, second: torch.Tensor, frame_valid: torch.Tensor | None
+    ) -> torch.Tensor:
         first_group, second_group = self.encoded_obs_groups
-        with torch.autocast("cuda", dtype=torch.bfloat16, enabled=self.is_recurrent and first.is_cuda):
+        with torch.autocast("cuda", dtype=torch.bfloat16, enabled=self.rnn_hidden_dim > 0 and first.is_cuda):
             first_features = self.encoders[first_group](first)
             second_features = self.encoders[second_group](second)
-            visual = self.visual_fusion(proprio, first_features, second_features)
+            visual = self.visual_fusion(controller, first_features, second_features, frame_valid)
             latent = self.visual_projection(visual)
-        return self.latent_normalizer(latent.float() if self.is_recurrent else latent)
+        return self.latent_normalizer(latent.float() if self.rnn_hidden_dim > 0 else latent)
 
     def reset(self, dones: torch.Tensor | None = None, hidden_state: HiddenState = None) -> None:
         if self.recurrent is not None:
@@ -503,24 +611,24 @@ class SharedDecoderActor(SimBaModel):
 
     def update_normalization(self, obs: TensorDict) -> None:
         """Update both encoders' input statistics during training."""
-        super().update_normalization(obs)
+        super().update_normalization(_with_current_proprio(obs, self.frame_count))
         self.state_encoder.update_normalization(obs)
 
     def accumulate_normalization(self, obs: TensorDict) -> None:
         """Accumulate input statistics without changing the active rollout frame."""
-        super().accumulate_normalization(obs)
+        super().accumulate_normalization(_with_current_proprio(obs, self.frame_count))
         self.state_encoder.accumulate_normalization(obs)
 
     def as_jit(self) -> nn.Module:
         """Export the two-wrist visual actor without state inputs or routing metadata."""
-        if self.is_recurrent:
-            raise NotImplementedError("Use native policy playback for the recurrent depth actor.")
+        if self.is_recurrent or self.frame_count:
+            raise NotImplementedError("Use native policy playback for the recurrent or temporal depth actor.")
         return _SharedDecoderVisualExport(self)
 
     def as_onnx(self, verbose: bool = False) -> nn.Module:
         """Return the visual-only actor with ONNX input metadata."""
-        if self.is_recurrent:
-            raise NotImplementedError("Use native policy playback for the recurrent depth actor.")
+        if self.is_recurrent or self.frame_count:
+            raise NotImplementedError("Use native policy playback for the recurrent or temporal depth actor.")
         return _SharedDecoderVisualOnnx(self, verbose)
 
 
