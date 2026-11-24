@@ -20,14 +20,16 @@ from isaaclab_tasks.utils import resolve_presets
 
 from . import factory_assets_cfg as assets
 from .assembly_variants import ASSEMBLY_VARIANTS
+from .board_fixtures import board_with_fixtures
 from .factory_presets import RobotArticulationCfg
 
 
 def _paired_clone_strategy(weights: np.ndarray, num_clones: int) -> np.ndarray:
     num_variants = len(ASSEMBLY_VARIANTS)
-    if weights.shape != (num_variants * num_variants,):
-        raise ValueError("Factory variant scenes expect two variant-bearing assets.")
-    paired = np.arange(num_variants) * (num_variants + 1)
+    axes = 3 if weights.shape == (num_variants**3,) else 2
+    if weights.shape != (num_variants**axes,):
+        raise ValueError("Factory variant scenes expect matching board, fixed and held variants.")
+    paired = np.arange(num_variants) * sum(num_variants**i for i in range(axes))
     return paired[np.arange(num_clones) % num_variants]
 
 
@@ -49,7 +51,12 @@ class FactoryVariantSceneCfg(InteractiveSceneCfg):
 
     ground = assets.GROUND_CFG
     table = assets.TABLE_CFG
-    nistboard = assets.NISTBOARD_CFG
+    nistboard = assets.NISTBOARD_CFG.replace(
+        class_type="isaaclab_tasks.contrib.nist.variant_taskboard:VariantTaskboard",
+        spawn=_variant_spawner(
+            tuple(board_with_fixtures(assets.NISTBOARD_CFG, v.fixed_asset) for v in ASSEMBLY_VARIANTS)
+        ),
+    )
     robot: ArticulationCfg = resolve_presets(RobotArticulationCfg(), selected=("newton_mjwarp",))  # type: ignore
     fixed_asset = RigidObjectCfg(
         prim_path="{ENV_REGEX_NS}/FixedAsset",
@@ -61,8 +68,8 @@ class FactoryVariantSceneCfg(InteractiveSceneCfg):
         mesh_variant_inertia_diagonal_offset=1.0e-5,
     )
     assembly_contact = ContactSensorCfg(
-        prim_path="{ENV_REGEX_NS}/HeldAsset/.*",
-        filter_prim_paths_expr=["{ENV_REGEX_NS}/FixedAsset/.*"],
+        prim_path="{ENV_REGEX_NS}/HeldAsset",
+        filter_prim_paths_expr=["{ENV_REGEX_NS}/FixedAsset"],
         history_length=1,
         update_period=0.0,
     )

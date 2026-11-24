@@ -30,15 +30,10 @@ def assembly_contact_sensor(held: RigidObjectCfg, fixed: RigidObjectCfg) -> Cont
     holding it, so an unfiltered sensor cannot tell "the fingers are squeezing"
     from "the thread is being driven through".
     """
-    # The rigid body sits one level below the asset root, under a prim name that comes
-    # from inside the USD (``factory_nut_loose``, ``factory_bolt_loose``, ...), so match
-    # the child rather than naming it. This relies on the body being the asset root's
-    # only child: PhysX uses the filter expression verbatim and requires exactly one
-    # match per environment, unlike the sensor path, which it narrows to prims carrying
-    # a contact-report API. Every assembly asset is authored that way.
+    # All authored task parts expose their rigid body at the asset root.
     return ContactSensorCfg(
-        prim_path=f"{held.prim_path}/.*",
-        filter_prim_paths_expr=[f"{fixed.prim_path}/.*"],
+        prim_path=held.prim_path,
+        filter_prim_paths_expr=[fixed.prim_path],
         history_length=1,
         update_period=0.0,
     )
@@ -59,6 +54,14 @@ class FactorySceneBase(InteractiveSceneCfg):
     nistboard = assets.NISTBOARD_CFG
     robot: ArticulationCfg = RobotArticulationCfg()  # type: ignore
     dome_light = assets.DOMELIGHT_CFG
+
+    def __post_init__(self):
+        super().__post_init__()
+        from .board_fixtures import board_with_fixtures
+
+        fixed = getattr(self, "fixed_asset", None)
+        if fixed is not None:
+            self.nistboard = board_with_fixtures(self.nistboard, fixed)
 
 
 # ---------------------------------------------------------------------------

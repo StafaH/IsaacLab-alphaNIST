@@ -1,0 +1,145 @@
+#usda 1.0
+(
+    customLayerData = {
+        string reference_appearance = "https://github.com/ooctipus/IsaacLab-alphaNIST/pull/24"
+        string reference_commit = "58b02f24963b02ba1d7bf6c4d1da60c9b3c94647"
+        string source = "https://github.com/ooctipus/IsaacLab-alphaNIST/pull/20"
+        string source_commit = "eedf017e28d353e4126e7e5e663a5f38d3f52bfb"
+    }
+    defaultPrim = "NistMaterials"
+)
+
+def Scope "NistMaterials"
+{
+    def Material "Steel"
+    {
+        token outputs:displacement.connect = </NistMaterials/Steel/Shader.outputs:displacement>
+        token outputs:surface.connect = </NistMaterials/Steel/Shader.outputs:surface>
+
+        def Shader "Shader" (
+            customData = {
+                dictionary nist = {
+                    string finish = "Steel"
+                }
+            }
+        )
+        {
+            uniform token info:id = "UsdPreviewSurface"
+            custom color3f inputs:diffuseColor = (0.56, 0.58, 0.6)
+            custom color3f inputs:emissiveColor = (0, 0, 0)
+            float inputs:metallic = 0.9
+            float inputs:opacity = 1
+            float inputs:roughness = 0.27
+            token outputs:displacement
+            token outputs:surface
+        }
+    }
+
+    def Material "DarkSteel"
+    {
+        token outputs:displacement.connect = </NistMaterials/DarkSteel/Shader.outputs:displacement>
+        token outputs:surface.connect = </NistMaterials/DarkSteel/Shader.outputs:surface>
+
+        def Shader "Shader" (
+            customData = {
+                dictionary nist = {
+                    string finish = "DarkSteel"
+                }
+            }
+        )
+        {
+            uniform token info:id = "UsdPreviewSurface"
+            custom color3f inputs:diffuseColor = (0.25, 0.25, 0.24)
+            custom color3f inputs:emissiveColor = (0, 0, 0)
+            float inputs:metallic = 0.85
+            float inputs:opacity = 1
+            float inputs:roughness = 0.3
+            token outputs:displacement
+            token outputs:surface
+        }
+    }
+
+    def Material "Socket"
+    {
+        token outputs:displacement.connect = </NistMaterials/Socket/Shader.outputs:displacement>
+        token outputs:surface.connect = </NistMaterials/Socket/Shader.outputs:surface>
+
+        def Shader "Shader" (
+            customData = {
+                dictionary nist = {
+                    string finish = "Socket"
+                }
+            }
+        )
+        {
+            uniform token info:id = "UsdPreviewSurface"
+            custom color3f inputs:diffuseColor = (0.78, 0.75, 0.68)
+            custom color3f inputs:emissiveColor = (0, 0, 0)
+            float inputs:metallic = 0
+            float inputs:opacity = 1
+            float inputs:roughness = 0.41
+            token outputs:displacement
+            token outputs:surface
+        }
+    }
+
+    def Material "BlackPlastic"
+    {
+        token outputs:surface.connect = </NistMaterials/BlackPlastic/Shader.outputs:surface>
+
+        def Shader "Shader" (
+            customData = {
+                dictionary nist = {
+                    string finish = "BlackPlastic"
+                }
+            }
+        )
+        {
+            uniform token info:id = "UsdPreviewSurface"
+            color3f inputs:diffuseColor = (0.03, 0.03, 0.03)
+            float inputs:metallic = 0
+            float inputs:roughness = 0.5
+            token outputs:surface
+        }
+    }
+
+    def Material "BluePlastic"
+    {
+        token outputs:surface.connect = </NistMaterials/BluePlastic/Shader.outputs:surface>
+
+        def Shader "Shader" (
+            customData = {
+                dictionary nist = {
+                    string finish = "BluePlastic"
+                }
+            }
+        )
+        {
+            uniform token info:id = "UsdPreviewSurface"
+            color3f inputs:diffuseColor = (0.1, 0.28, 0.85)
+            float inputs:metallic = 0
+            float inputs:roughness = 0.6
+            token outputs:surface
+        }
+    }
+
+    def Material "BlackSteel"
+    {
+        token outputs:surface.connect = </NistMaterials/BlackSteel/Shader.outputs:surface>
+
+        def Shader "Shader" (
+            customData = {
+                dictionary nist = {
+                    string finish = "BlackSteel"
+                }
+            }
+        )
+        {
+            uniform token info:id = "UsdPreviewSurface"
+            color3f inputs:diffuseColor = (0.03, 0.03, 0.03)
+            float inputs:metallic = 0.85
+            float inputs:roughness = 0.3
+            token outputs:surface
+        }
+    }
+}

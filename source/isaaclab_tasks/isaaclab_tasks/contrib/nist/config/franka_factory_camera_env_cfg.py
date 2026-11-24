@@ -10,8 +10,7 @@ import numpy as np
 from isaaceye.learning.dino import DEFAULT_CHECKPOINT, DEFAULT_MD5
 from scipy.spatial.transform import Rotation
 
-from isaaclab.assets import AssetBaseCfg, VisualMaterialCfg
-from isaaclab.envs.mdp import randomize_visual_material
+from isaaclab.assets import AssetBaseCfg
 from isaaclab.managers import EventTermCfg as EventTerm
 from isaaclab.managers import ObservationGroupCfg as ObsGroup
 from isaaclab.managers import ObservationTermCfg as ObsTerm
@@ -24,7 +23,6 @@ from isaaclab.utils.configclass import configclass
 from isaaclab_tasks.utils import PresetCfg, preset
 
 from ..assembly_keypoints import NIST_BOARD_CFG
-from ..assembly_variants import ASSEMBLY_VARIANT_NAMES
 from ..factory_assets_cfg import DOMELIGHT_CFG, GROUND_CFG, NIST_BOARD_TOP_HEIGHT
 from ..factory_variant_env_cfg import (
     FactoryVariantEnvCfg,
@@ -65,7 +63,6 @@ from .camera_cfg import (
 )
 from .franka_factory_cfg import FrankaActionsCfg
 from .lab_bench_cfg import LAB_GROUND_CFG, LAB_LIGHTING_CFG, LAB_MOUNT_BOARD_CFG, LAB_TABLE_CFG, LAB_TASKBOARD_CENTER
-from .lab_material_cfg import BOARD_SURFACE, FIXED_ASSET_MATERIALS, STEEL_SURFACE
 
 _VARIANT_SCENE = FactoryVariantSceneCfg()
 
@@ -118,198 +115,20 @@ class FrankaFactoryDepthEnvCfg(FactoryVariantEnvCfg):
 @configclass
 class FrankaFactoryTrainingSceneCfg(FactoryVariantSceneCfg):
     eye = None
-    board_material = VisualMaterialCfg(
-        prim_path="/World/AlphaNistBoard", spawn=BOARD_SURFACE, channels=("color", "roughness")
-    )
-    fixed_nut_thread_m4_material = VisualMaterialCfg(
-        prim_path="/World/AlphaNistFixed_nut_thread_m4",
-        spawn=FIXED_ASSET_MATERIALS["nut_thread_m4"],
-        channels=("color", "roughness"),
-    )
-    held_nut_thread_m4_material = VisualMaterialCfg(
-        prim_path="/World/AlphaNistHeld_nut_thread_m4", spawn=STEEL_SURFACE, channels=("color", "roughness")
-    )
-    fixed_nut_thread_m8_material = VisualMaterialCfg(
-        prim_path="/World/AlphaNistFixed_nut_thread_m8",
-        spawn=FIXED_ASSET_MATERIALS["nut_thread_m8"],
-        channels=("color", "roughness"),
-    )
-    held_nut_thread_m8_material = VisualMaterialCfg(
-        prim_path="/World/AlphaNistHeld_nut_thread_m8", spawn=STEEL_SURFACE, channels=("color", "roughness")
-    )
-    fixed_nut_thread_m12_material = VisualMaterialCfg(
-        prim_path="/World/AlphaNistFixed_nut_thread_m12",
-        spawn=FIXED_ASSET_MATERIALS["nut_thread_m12"],
-        channels=("color", "roughness"),
-    )
-    held_nut_thread_m12_material = VisualMaterialCfg(
-        prim_path="/World/AlphaNistHeld_nut_thread_m12", spawn=STEEL_SURFACE, channels=("color", "roughness")
-    )
-    fixed_nut_thread_m16_material = VisualMaterialCfg(
-        prim_path="/World/AlphaNistFixed_nut_thread_m16",
-        spawn=FIXED_ASSET_MATERIALS["nut_thread_m16"],
-        channels=("color", "roughness"),
-    )
-    held_nut_thread_m16_material = VisualMaterialCfg(
-        prim_path="/World/AlphaNistHeld_nut_thread_m16", spawn=STEEL_SURFACE, channels=("color", "roughness")
-    )
-    fixed_gear_mesh_small_material = VisualMaterialCfg(
-        prim_path="/World/AlphaNistFixed_gear_mesh_small",
-        spawn=FIXED_ASSET_MATERIALS["gear_mesh_small"],
-        channels=("color", "roughness"),
-    )
-    held_gear_mesh_small_material = VisualMaterialCfg(
-        prim_path="/World/AlphaNistHeld_gear_mesh_small", spawn=STEEL_SURFACE, channels=("color", "roughness")
-    )
-    fixed_gear_mesh_medium_material = VisualMaterialCfg(
-        prim_path="/World/AlphaNistFixed_gear_mesh_medium",
-        spawn=FIXED_ASSET_MATERIALS["gear_mesh_medium"],
-        channels=("color", "roughness"),
-    )
-    held_gear_mesh_medium_material = VisualMaterialCfg(
-        prim_path="/World/AlphaNistHeld_gear_mesh_medium", spawn=STEEL_SURFACE, channels=("color", "roughness")
-    )
-    fixed_gear_mesh_large_material = VisualMaterialCfg(
-        prim_path="/World/AlphaNistFixed_gear_mesh_large",
-        spawn=FIXED_ASSET_MATERIALS["gear_mesh_large"],
-        channels=("color", "roughness"),
-    )
-    held_gear_mesh_large_material = VisualMaterialCfg(
-        prim_path="/World/AlphaNistHeld_gear_mesh_large", spawn=STEEL_SURFACE, channels=("color", "roughness")
-    )
-    fixed_rod_insert_4mm_material = VisualMaterialCfg(
-        prim_path="/World/AlphaNistFixed_rod_insert_4mm",
-        spawn=FIXED_ASSET_MATERIALS["rod_insert_4mm"],
-        channels=("color", "roughness"),
-    )
-    held_rod_insert_4mm_material = VisualMaterialCfg(
-        prim_path="/World/AlphaNistHeld_rod_insert_4mm", spawn=STEEL_SURFACE, channels=("color", "roughness")
-    )
-    fixed_rod_insert_8mm_material = VisualMaterialCfg(
-        prim_path="/World/AlphaNistFixed_rod_insert_8mm",
-        spawn=FIXED_ASSET_MATERIALS["rod_insert_8mm"],
-        channels=("color", "roughness"),
-    )
-    held_rod_insert_8mm_material = VisualMaterialCfg(
-        prim_path="/World/AlphaNistHeld_rod_insert_8mm", spawn=STEEL_SURFACE, channels=("color", "roughness")
-    )
-    fixed_rod_insert_12mm_material = VisualMaterialCfg(
-        prim_path="/World/AlphaNistFixed_rod_insert_12mm",
-        spawn=FIXED_ASSET_MATERIALS["rod_insert_12mm"],
-        channels=("color", "roughness"),
-    )
-    held_rod_insert_12mm_material = VisualMaterialCfg(
-        prim_path="/World/AlphaNistHeld_rod_insert_12mm", spawn=STEEL_SURFACE, channels=("color", "roughness")
-    )
-    fixed_rod_insert_16mm_material = VisualMaterialCfg(
-        prim_path="/World/AlphaNistFixed_rod_insert_16mm",
-        spawn=FIXED_ASSET_MATERIALS["rod_insert_16mm"],
-        channels=("color", "roughness"),
-    )
-    held_rod_insert_16mm_material = VisualMaterialCfg(
-        prim_path="/World/AlphaNistHeld_rod_insert_16mm", spawn=STEEL_SURFACE, channels=("color", "roughness")
-    )
-    fixed_peg_insert_4mm_material = VisualMaterialCfg(
-        prim_path="/World/AlphaNistFixed_peg_insert_4mm",
-        spawn=FIXED_ASSET_MATERIALS["peg_insert_4mm"],
-        channels=("color", "roughness"),
-    )
-    held_peg_insert_4mm_material = VisualMaterialCfg(
-        prim_path="/World/AlphaNistHeld_peg_insert_4mm", spawn=STEEL_SURFACE, channels=("color", "roughness")
-    )
-    fixed_peg_insert_8mm_material = VisualMaterialCfg(
-        prim_path="/World/AlphaNistFixed_peg_insert_8mm",
-        spawn=FIXED_ASSET_MATERIALS["peg_insert_8mm"],
-        channels=("color", "roughness"),
-    )
-    held_peg_insert_8mm_material = VisualMaterialCfg(
-        prim_path="/World/AlphaNistHeld_peg_insert_8mm", spawn=STEEL_SURFACE, channels=("color", "roughness")
-    )
-    fixed_peg_insert_12mm_material = VisualMaterialCfg(
-        prim_path="/World/AlphaNistFixed_peg_insert_12mm",
-        spawn=FIXED_ASSET_MATERIALS["peg_insert_12mm"],
-        channels=("color", "roughness"),
-    )
-    held_peg_insert_12mm_material = VisualMaterialCfg(
-        prim_path="/World/AlphaNistHeld_peg_insert_12mm", spawn=STEEL_SURFACE, channels=("color", "roughness")
-    )
-    fixed_peg_insert_16mm_material = VisualMaterialCfg(
-        prim_path="/World/AlphaNistFixed_peg_insert_16mm",
-        spawn=FIXED_ASSET_MATERIALS["peg_insert_16mm"],
-        channels=("color", "roughness"),
-    )
-    held_peg_insert_16mm_material = VisualMaterialCfg(
-        prim_path="/World/AlphaNistHeld_peg_insert_16mm", spawn=STEEL_SURFACE, channels=("color", "roughness")
-    )
-    fixed_usba_material = VisualMaterialCfg(
-        prim_path="/World/AlphaNistFixed_usba", spawn=FIXED_ASSET_MATERIALS["usba"], channels=("color", "roughness")
-    )
-    held_usba_material = VisualMaterialCfg(
-        prim_path="/World/AlphaNistHeld_usba", spawn=STEEL_SURFACE, channels=("color", "roughness")
-    )
-    fixed_waterproof_material = VisualMaterialCfg(
-        prim_path="/World/AlphaNistFixed_waterproof",
-        spawn=FIXED_ASSET_MATERIALS["waterproof"],
-        channels=("color", "roughness"),
-    )
-    held_waterproof_material = VisualMaterialCfg(
-        prim_path="/World/AlphaNistHeld_waterproof", spawn=STEEL_SURFACE, channels=("color", "roughness")
-    )
-    fixed_bnc_material = VisualMaterialCfg(
-        prim_path="/World/AlphaNistFixed_bnc", spawn=FIXED_ASSET_MATERIALS["bnc"], channels=("color", "roughness")
-    )
-    held_bnc_material = VisualMaterialCfg(
-        prim_path="/World/AlphaNistHeld_bnc", spawn=STEEL_SURFACE, channels=("color", "roughness")
-    )
-    fixed_dsub_material = VisualMaterialCfg(
-        prim_path="/World/AlphaNistFixed_dsub", spawn=FIXED_ASSET_MATERIALS["dsub"], channels=("color", "roughness")
-    )
-    held_dsub_material = VisualMaterialCfg(
-        prim_path="/World/AlphaNistHeld_dsub", spawn=STEEL_SURFACE, channels=("color", "roughness")
-    )
-    fixed_rj45_material = VisualMaterialCfg(
-        prim_path="/World/AlphaNistFixed_rj45", spawn=FIXED_ASSET_MATERIALS["rj45"], channels=("color", "roughness")
-    )
-    held_rj45_material = VisualMaterialCfg(
-        prim_path="/World/AlphaNistHeld_rj45", spawn=STEEL_SURFACE, channels=("color", "roughness")
-    )
     table = _VARIANT_SCENE.table.replace(
         spawn=_VARIANT_SCENE.table.spawn.replace(
             visual_material=PreviewSurfaceCfg(diffuse_color=(0.36, 0.32, 0.27), roughness=0.8)
         )
     )
-    nistboard = _VARIANT_SCENE.nistboard.replace(
-        spawn=_VARIANT_SCENE.nistboard.spawn.replace(
-            visual_material=None, visual_material_bindings={"": "/World/AlphaNistBoard"}
-        )
-    )
-    fixed_asset = _VARIANT_SCENE.fixed_asset.replace(
-        spawn=_VARIANT_SCENE.fixed_asset.spawn.replace(
-            assets_cfg=[
-                source.replace(visual_material=None, visual_material_bindings={"": f"/World/AlphaNistFixed_{name}"})
-                for name, source in zip(
-                    ASSEMBLY_VARIANT_NAMES, _VARIANT_SCENE.fixed_asset.spawn.assets_cfg, strict=True
-                )
-            ]
-        )
-    )
-    held_asset = _VARIANT_SCENE.held_asset.replace(
-        spawn=_VARIANT_SCENE.held_asset.spawn.replace(
-            assets_cfg=[
-                source.replace(visual_material=None, visual_material_bindings={"": f"/World/AlphaNistHeld_{name}"})
-                for name, source in zip(ASSEMBLY_VARIANT_NAMES, _VARIANT_SCENE.held_asset.spawn.assets_cfg, strict=True)
-            ]
-        )
-    )
     left_finger_target_contact = ContactSensorCfg(
         prim_path="{ENV_REGEX_NS}/Robot/.*panda_leftfinger",
-        filter_prim_paths_expr=["{ENV_REGEX_NS}/HeldAsset/.*"],
+        filter_prim_paths_expr=["{ENV_REGEX_NS}/HeldAsset"],
         history_length=1,
         update_period=0.0,
     )
     right_finger_target_contact = ContactSensorCfg(
         prim_path="{ENV_REGEX_NS}/Robot/.*panda_rightfinger",
-        filter_prim_paths_expr=["{ENV_REGEX_NS}/HeldAsset/.*"],
+        filter_prim_paths_expr=["{ENV_REGEX_NS}/HeldAsset"],
         history_length=1,
         update_period=0.0,
     )
@@ -317,20 +136,6 @@ class FrankaFactoryTrainingSceneCfg(FactoryVariantSceneCfg):
 
 @configclass
 class FrankaFactoryTrainingEventCfg(FactoryVariantEventCfg):
-    randomize_materials = EventTerm(
-        func=randomize_visual_material,
-        mode="startup",
-        params={
-            "materials": [SceneEntityCfg("board_material")]
-            + [
-                SceneEntityCfg(f"{side}_{name}_material")
-                for name in ASSEMBLY_VARIANT_NAMES
-                for side in ("fixed", "held")
-            ],
-            "channels": {"color": (0.94, 1.06), "roughness": (-0.025, 0.025)},
-            "operation": {"color": "scale", "roughness": "add"},
-        },
-    )
     grasp_fixation = EventTerm(
         func=GraspFixationContext, mode="startup", params={"force_threshold": 0.05, "confirmation_steps": 2}
     )

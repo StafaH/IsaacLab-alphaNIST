@@ -8,13 +8,54 @@ import json
 import os
 import subprocess
 import sys
+import tarfile
 from pathlib import Path
 
 import alpha_nist_tools.bootstrap as bootstrap
 import pytest
 from alpha_nist_tools.bootstrap import install
 from alpha_nist_tools.osmo import workflow_spec
+from alpha_nist_tools.prepare import archive_repository
 from alpha_nist_tools.tasks import DEFAULT_TASK, UNIFORM_TASKS, validate_calibration, validate_recipe
+
+
+def test_source_archive_contains_verified_lfs_payloads(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    payload = b"USD binary payload\x00" * 100
+    asset = repo / "part.usd"
+    asset.write_text(
+        "version https://git-lfs.github.com/spec/v1\n"
+        f"oid sha256:{hashlib.sha256(payload).hexdigest()}\nsize {len(payload)}\n"
+    )
+    (repo / "README").write_text("source text")
+    subprocess.run(["git", "-C", str(repo), "add", "."], check=True)
+    subprocess.run(
+        [
+            "git",
+            "-C",
+            str(repo),
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.com",
+            "commit",
+            "-qm",
+            "Record source tree",
+        ],
+        check=True,
+    )
+    asset.write_bytes(payload)
+    output = tmp_path / "source.tar.gz"
+    archive_repository(repo, "HEAD", "IsaacLab", output)
+    with tarfile.open(output) as archive:
+        assert archive.extractfile("IsaacLab/part.usd").read() == payload
+        assert archive.extractfile("IsaacLab/README").read() == b"source text"
+    asset.write_bytes(b"corrupt")
+    with pytest.raises(ValueError, match="LFS payload checksum mismatch"):
+        archive_repository(repo, "HEAD", "IsaacLab", output)
+    assert not output.exists()
 
 
 @pytest.mark.kitless

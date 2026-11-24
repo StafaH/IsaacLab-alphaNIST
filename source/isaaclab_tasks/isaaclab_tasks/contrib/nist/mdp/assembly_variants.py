@@ -149,6 +149,9 @@ class AssemblyVariantContext(ManagerTermBase):
         self.variant_names = names
         self.fixed_asset: RigidObject = env.scene[cfg.params["fixed_asset_cfg"].name]
         self.held_asset: RigidObject = env.scene[cfg.params["held_asset_cfg"].name]
+        self.board = env.scene["nistboard"] if "nistboard" in env.scene.keys() else None
+        if self.board is not None and self.board.num_mesh_variants != len(ASSEMBLY_VARIANTS):
+            raise ValueError("Board fixture variants do not match the assembly catalog.")
         self.num_variants = len(ASSEMBLY_VARIANTS)
         for name, asset in (("fixed", self.fixed_asset), ("held", self.held_asset)):
             if asset.num_mesh_variants != self.num_variants:
@@ -230,6 +233,8 @@ class AssemblyVariantContext(ManagerTermBase):
         if env_ids is None:
             env_ids = torch.arange(self.fixed_asset.num_instances, device=device)
         variant_ids = self._next_variant_ids[env_ids]
+        if self.board is not None:
+            self.board.write_mesh_variant_to_sim(variant_ids, env_ids)
         self.fixed_asset.write_mesh_variant_to_sim(variant_ids, env_ids)
         self.held_asset.write_mesh_variant_to_sim(variant_ids, env_ids)
 

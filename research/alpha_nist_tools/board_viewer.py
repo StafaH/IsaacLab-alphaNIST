@@ -20,7 +20,15 @@ from pathlib import Path
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from pxr import Usd, UsdGeom, UsdPhysics, UsdShade
+from pxr import Usd, UsdGeom, UsdPhysics
+
+from isaaclab.sim.utils.newton_model_utils import resolve_display_color
+
+
+def _display_rgb(linear):
+    """Encode linear material colors for Viser, as Newton does for its shape colors."""
+    color = np.clip(np.asarray(linear), 0.0, 1.0)
+    return tuple(np.where(color <= 0.0031308, 12.92 * color, 1.055 * color ** (1.0 / 2.4) - 0.055))
 
 
 @dataclass
@@ -28,6 +36,7 @@ class Mesh:
     vertices: np.ndarray
     faces: np.ndarray
     color: tuple[float, float, float]
+    path: str = ""
 
 
 @cache
@@ -60,16 +69,16 @@ def read_meshes(path: str) -> tuple[tuple[Mesh, ...], tuple[str, ...]]:
             offset += count
         matrix = np.asarray(transforms.GetLocalToWorldTransform(prim) * inverse)
         vertices = (np.c_[points, np.ones(len(points))] @ matrix)[:, :3]
-        display = mesh.GetDisplayColorAttr().Get()
-        color = tuple(display[0]) if display else (0.65, 0.67, 0.7)
-        material, _ = UsdShade.MaterialBindingAPI(prim).ComputeBoundMaterial()
-        if material:
-            shader, _, _ = material.ComputeSurfaceSource()
-            diffuse = shader.GetInput("diffuseColor") if shader else None
-            if diffuse and diffuse.Get() is not None:
-                color = tuple(diffuse.Get())
+        color = resolve_display_color(stage, str(prim.GetPath())) or (0.65, 0.67, 0.7)
         if faces:
-            meshes.append(Mesh(vertices.astype(np.float32), np.asarray(faces, dtype=np.uint32), color))
+            meshes.append(
+                Mesh(
+                    vertices.astype(np.float32),
+                    np.asarray(faces, dtype=np.uint32),
+                    color,
+                    str(prim.GetPath().MakeRelativePath(stage.GetDefaultPrim().GetPath())),
+                )
+            )
     if not meshes:
         raise ValueError(f"No visible mesh geometry in {path}")
     return tuple(meshes), tuple(layer.realPath for layer in stage.GetUsedLayers() if layer.realPath)
@@ -136,10 +145,15 @@ class BoardCatalog:
             sources.append(spawn.assets_cfg[index] if hasattr(spawn, "assets_cfg") else spawn)
         return scene, *sources
 
+    def board_spawn(self, task, assembly):
+        spawn = self.configuration(task, assembly).scene.nistboard.spawn
+        return spawn.assets_cfg[tuple(self.variants).index(assembly)] if hasattr(spawn, "assets_cfg") else spawn
+
     def inspect(self, task: str, assembly: str) -> dict:
         variant = self.variants[assembly]
         scene, fixed, held = self.sources(task, assembly)
-        board_meshes, board_layers = read_meshes(scene.nistboard.spawn.usd_path)
+        board_spawn = self.board_spawn(task, assembly)
+        board_meshes, board_layers = read_meshes(board_spawn.usd_path)
         board_vertices = np.concatenate([m.vertices for m in board_meshes])
         bounds = np.array([board_vertices.min(0), board_vertices.max(0)])
         attachment = self.attachment(task, assembly)
@@ -152,6 +166,10 @@ class BoardCatalog:
         overlaps = bool(np.all(high[:2] >= bounds[0, :2]) and np.all(low[:2] <= bounds[1, :2]))
         # Count separate fixture models, not apertures already cut into the plate mesh.
         represented = {Path(p).name for p in board_layers}
+        if hasattr(board_spawn, "active_fixture"):
+            from isaaclab_tasks.contrib.nist.board_fixtures import fixture_sources
+
+            represented.update(Path(spawn.usd_path).name for _, spawn, _ in fixture_sources(board_spawn))
         for asset in vars(scene).values():
             spawn = getattr(asset, "spawn", None)
             if spawn is not None and hasattr(spawn, "usd_path"):
@@ -162,7 +180,7 @@ class BoardCatalog:
             task=task,
             assembly=assembly,
             asset_class=family(assembly),
-            board_source=scene.nistboard.spawn.usd_path,
+            board_source=board_spawn.usd_path,
             fixed_source=fixed.usd_path,
             held_source=held.usd_path,
             anchor_on_board=anchor_inside,
@@ -245,18 +263,28 @@ class BoardViewer:
         from isaaclab.sim import CuboidCfg
 
         material = getattr(spawn, "visual_material", None)
-        binding = getattr(spawn, "visual_material_bindings", {}).get("")
-        override = getattr(material, "diffuse_color", None) or self.material_colors.get(binding)
+        bindings = getattr(spawn, "visual_material_bindings", {})
+        override = getattr(material, "diffuse_color", None)
+        override = _display_rgb(override) if override is not None else None
         if isinstance(spawn, CuboidCfg):
             import trimesh
 
             box = trimesh.creation.box(extents=spawn.size)
-            color = override or (0.4, 0.35, 0.3)
+            color = override or _display_rgb((0.4, 0.35, 0.3))
             meshes = (Mesh(box.vertices, box.faces, color),)
         else:
             meshes = read_meshes(spawn.usd_path)[0]
         for index, mesh in enumerate(meshes):
-            color = override or mesh.color
+            binding = next(
+                (
+                    path
+                    for part, path in bindings.items()
+                    if not part or mesh.path == part or mesh.path.startswith(part + "/")
+                ),
+                None,
+            )
+            bound = self.material_colors.get(binding)
+            color = override or (_display_rgb(bound) if bound is not None else mesh.color)
             self.handles.append(
                 self.server.scene.add_mesh_simple(
                     f"/board/{prefix}/{index}",
@@ -285,9 +313,15 @@ class BoardViewer:
             for value in vars(scene).values()
             if getattr(getattr(value, "spawn", None), "diffuse_color", None) is not None
         }
+        board_spawn = self.catalog.board_spawn(self.task.value, name)
+        installed = {}
+        if hasattr(board_spawn, "active_fixture"):
+            from isaaclab_tasks.contrib.nist.board_fixtures import fixture_sources
+
+            installed = {key: spawn for key, spawn, _ in fixture_sources(board_spawn)}
         position, rotation = np.asarray(board.init_state.pos), Rotation.from_quat(board.init_state.rot)
         self.center = position + rotation.apply(NIST_BOARD_CFG.nist_board_center.pos)
-        self.add_asset("plate", board.spawn, position, rotation.as_quat())
+        self.add_asset("plate", board_spawn, position, rotation.as_quat())
         if self.bench.value:
             for key in ("table", "mount_board"):
                 asset = getattr(scene, key, None)
@@ -296,8 +330,12 @@ class BoardViewer:
         fixtures = (
             list(self.catalog.stations.values()) if self.layout.value == "Complete-board reference" else [variant]
         )
+        if installed and self.layout.value == "As configured":
+            fixtures = [v for v in self.catalog.stations.values() if v.name in installed]
+            fixtures.append(variant)
         active_key = self.catalog.station_key(variant)
         for item in fixtures:
+            station = self.catalog.stations[self.catalog.station_key(item)]
             selected = self.catalog.station_key(item) == active_key
             offset = self.catalog.attachment(self.task.value, name) if selected else item.board_offset
             root_p = position + rotation.apply(offset.pos)
@@ -306,12 +344,12 @@ class BoardViewer:
             bank = getattr(scene.fixed_asset.spawn, "assets_cfg", None)
             if bank is not None:
                 reference = bank[tuple(self.catalog.variants).index(item.name)]
-            spawn = fixed if selected else reference
-            self.add_asset(item.name, spawn, root_p, root_q.as_quat())
+            spawn = fixed if selected else installed.get(item.name, reference)
+            self.add_asset(station.name, spawn, root_p, root_q.as_quat())
             if self.labels.value:
                 self.handles.append(
                     self.server.scene.add_label(
-                        f"/board/labels/{item.name}", item.name, position=root_p + (0, 0, 0.045)
+                        f"/board/labels/{station.name}", station.name, position=root_p + (0, 0, 0.045)
                     )
                 )
         for key, offset in self.catalog.attachment_map(self.task.value, name).items():

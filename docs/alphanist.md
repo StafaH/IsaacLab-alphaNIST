@@ -165,17 +165,38 @@ uv run --extra alphanist --extra ovrtx --with OpenEXR isaaclab train \
 
 ### Board and assembly finishes
 
-The taskboard has a satin off-white finish. Assembly pieces use steel finishes,
-and the plug receptacles use off-white plastic. These materials apply with all
-lighting presets. OVRTX path-traced RGB shows the reflections. Warp uses the
-materials' base colors under its directional light.
+The board, receptacles and held parts use USD-authored materials. The calibrated
+steel and connector finishes from PR #20 live in `assets/NIST/calibrated/materials.usda`,
+alongside portable part assets. PR #24's acrylic plate, MDF backstop, corner screws,
+sticker and black/blue D-sub components retain their authored materials. Training
+and the board inspector use these same assets; no whole-asset palette or mesh-specific
+recoloring is applied. Warp shows base colors under its directional light; OVRTX
+also evaluates metallic and roughness properties.
 
-Each existing asset prototype samples up to 6% relative brightness variation
-and 0.025 absolute roughness variation through a `startup` event, using an
-independent stream initialized from the training seed.
-Environments that share a prototype share its finish. The board uses one
-prototype, so its finish varies across seeds. Resets and rendering reuse the
-sampled materials.
+Nominal part finishes are fixed. Background and lighting randomization remain
+available through the lab presets. Future part appearance variation should preserve
+the authored component materials.
+
+For matched, assembled-pose renders of every task, run both renderers:
+
+```bash
+uv run --extra alphanist-research --extra ovrtx python -m alpha_nist_tools.render_boards \
+  --renderer ovrtx --all --output /tmp/nist-ovrtx --visualizer none
+uv run --extra alphanist-research python -m alpha_nist_tools.render_boards \
+  --renderer newton_warp --all --output /tmp/nist-warp --visualizer none
+```
+
+These checks hide the robot, place the selected part at its assembled pose, and
+save RGB, albedo and instance masks. They reject missing parts, legacy yellow role
+colors, and silhouettes outside the camera projection of the authored geometry.
+Use `--complete-board` in place of `--all` to inspect every held piece
+assembled together on one board, including all three gears. This display-only
+composition retains the training asset materials and attachment poses. The default
+top view avoids occlusion of small pegs by the taller connectors in the calibrated
+camera view; images remain at the native 1920 × 1080 raster.
+`ALPHANIST_RENDER_TESTS=1` enables the paired GPU regression in
+`research/tests/test_board_rendering.py`. This validates posed previews;
+OVRTX previews do not establish dynamic variant-training support.
 
 ### Minimal lab appearance
 
@@ -516,12 +537,18 @@ uv run --no-sync python -m alpha_nist_tools.board_viewer \
 Set `ISAACSIM_ASSET_ROOT` as for training, or pass `--asset-root`. Select a task
 recipe, asset class, and assembly. **As configured** displays the board and the
 selected fixture, including additional board attachments in static gear tasks.
-**Complete-board reference** adds inactive fixtures for comparison;
-it does not modify training scenes. The optional held part uses its assembled
-pose. All parts use the resolved training material colors when configured, otherwise their
-authored USD colors. Inactive fixtures use the same material bank as the selected
-fixture; selection adds no color highlighting. Viser does not reproduce the
-training renderer's lighting or reflective finish.
+All training recipes now include every fixed fixture station: inactive receptacles
+are welded into the taskboard, while the selected receptacle remains a separate
+rigid object for its existing task/contact handling. Variant resets switch the
+board, fixed part, and held part together, so the active station never acquires
+a duplicate collider. Gear tasks share one gear-base fixture. Fixtures retain their source USD materials.
+**Complete-board reference** adds any absent fixtures for comparison in custom
+recipes; it does not modify training scenes. For the complete training boards,
+it contains the same fixture stations as **As configured**. The optional held part uses its assembled
+pose. All parts use their authored USD colors. Inactive fixtures use the same
+source assets as selected fixtures; selection adds no color highlighting. Viser does not reproduce the
+training renderer's lighting or reflective finish. Material base colors use the
+same linear-to-sRGB encoding as Newton.
 The viewer uses the registered configurations, reset attachment offsets,
 and USD meshes, without running physics or loading a policy.
 
