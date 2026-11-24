@@ -1,0 +1,183 @@
+# Copyright (c) 2026, The Isaac Lab Project Developers (https://github.com/isaac-sim/IsaacLab/blob/main/CONTRIBUTORS.md).
+# All rights reserved.
+#
+# SPDX-License-Identifier: BSD-3-Clause
+
+"""Build portable NIST assets with baked finishes; geometry and physics remain unchanged."""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import shutil
+from pathlib import Path
+
+import numpy as np
+
+from pxr import Sdf, Usd, UsdGeom, UsdPhysics, UsdShade
+
+ASSETS = Path(__file__).resolve().parents[2] / "source/isaaclab_tasks/isaaclab_tasks/contrib/nist/assets/NIST"
+
+
+def geometry_digest(stage):
+    """Hash meshes in the rigid-body frame, independent of USD namespace spelling."""
+    transforms = UsdGeom.XformCache()
+    body = next(prim for prim in stage.Traverse() if prim.HasAPI(UsdPhysics.RigidBodyAPI))
+    inverse = transforms.GetLocalToWorldTransform(body).GetInverse()
+    records = []
+    for prim in Usd.PrimRange.Stage(stage, Usd.TraverseInstanceProxies()):
+        if prim.IsA(UsdGeom.Mesh):
+            mesh = UsdGeom.Mesh(prim)
+            points = np.asarray(mesh.GetPointsAttr().Get(), dtype=float)
+            matrix = np.asarray(transforms.GetLocalToWorldTransform(prim) * inverse)
+            local = (np.c_[points, np.ones(len(points))] @ matrix)[:, :3]
+            local = np.round(local, 9)
+            local[local == 0] = 0.0
+            digest = hashlib.sha256(local.tobytes())
+            for value in (mesh.GetFaceVertexCountsAttr().Get(), mesh.GetFaceVertexIndicesAttr().Get()):
+                digest.update(np.asarray(value).tobytes())
+            digest.update(str(prim.HasAPI(UsdPhysics.CollisionAPI)).encode())
+            records.append(digest.hexdigest())
+    return hashlib.sha256("".join(sorted(records)).encode()).hexdigest()
+
+
+def body_properties(stage):
+    """Record authored body/mass/contact properties independently of their prim path."""
+    body = next(prim for prim in stage.Traverse() if prim.HasAPI(UsdPhysics.RigidBodyAPI))
+    return {
+        prop.GetName(): str(prop.Get())
+        for prop in body.GetAttributes()
+        if prop.HasAuthoredValueOpinion()
+        and prop.GetName().startswith(("physics:", "physxRigidBody:", "physxContactReport:"))
+    }
+
+
+def normalize_body_root(stage):
+    """Give every part one stable body path, preserving its body frame and world geometry."""
+    root = stage.GetDefaultPrim()
+    bodies = [prim for prim in stage.Traverse() if prim.HasAPI(UsdPhysics.RigidBodyAPI)]
+    if len(bodies) != 1:
+        raise ValueError(f"Expected one rigid body in {stage.GetRootLayer().identifier}")
+    body = bodies[0]
+    if body == root:
+        return False
+    transforms = UsdGeom.XformCache()
+    root_world = transforms.GetLocalToWorldTransform(root)
+    body_world = transforms.GetLocalToWorldTransform(body)
+    schemas = [name for name in body.GetAppliedSchemas() if "Body" in name or "Mass" in name or "ContactReport" in name]
+    layer = stage.GetRootLayer()
+    registry = Usd.SchemaRegistry()
+    for name in schemas:
+        definition = registry.FindAppliedAPIPrimDefinition(name)
+        for prop_name in definition.GetPropertyNames() if definition else ():
+            if layer.GetPropertyAtPath(body.GetPath().AppendProperty(prop_name)):
+                Sdf.CopySpec(
+                    layer, body.GetPath().AppendProperty(prop_name), layer, root.GetPath().AppendProperty(prop_name)
+                )
+                body.RemoveProperty(prop_name)
+        root.AddAppliedSchema(name)
+        body.RemoveAppliedSchema(name)
+    children = [prim.GetPath() for prim in root.GetChildren()]
+    content = UsdGeom.Xform.Define(stage, root.GetPath().AppendChild("Content"))
+    content.AddTransformOp().Set(root_world * body_world.GetInverse())
+    for path in children:
+        editor = Usd.NamespaceEditor(stage)
+        editor.MovePrimAtPath(path, content.GetPath().AppendChild(path.name))
+        if not editor.CanApplyEdits():
+            raise ValueError(f"Cannot normalize body namespace {path}")
+        editor.ApplyEdits()
+    UsdGeom.Xformable(root).MakeMatrixXform().Set(body_world)
+    return True
+
+
+def author_asset(source: Path, destination: Path, finish: str):
+    """Replace legacy Factory MDL role colors; retain the real2sim Preview Surface components."""
+    original = Usd.Stage.Open(str(source))
+    before = geometry_digest(original)
+    physics = body_properties(original)
+    if destination.exists():
+        destination.unlink()
+    layer = Sdf.Layer.CreateNew(str(destination), args={"format": "usdc"})
+    layer.TransferContent(original.Flatten())
+    stage = Usd.Stage.Open(layer)
+    replacements = []
+    materials = [prim for prim in stage.Traverse() if prim.IsA(UsdShade.Material)]
+    for prim in materials:
+        material = UsdShade.Material(prim)
+        output = material.GetSurfaceOutput("mdl")
+        if not output or not output.HasConnectedSource():
+            continue
+        if prim.IsInstanceProxy():
+            raise ValueError(f"Cannot edit instanced material {prim.GetPath()}")
+        # Remove the obsolete shader/output definitions from this owned flattened layer.
+        # No geometry or binding targets are changed. The referenced finish is authored once.
+        for child in list(prim.GetChildren()):
+            stage.RemovePrim(child.GetPath())
+        for prop in list(prim.GetProperties()):
+            if prop.GetName().startswith("outputs:"):
+                prim.RemoveProperty(prop.GetName())
+        prim.GetReferences().SetReferences([Sdf.Reference("./materials.usda", f"/NistMaterials/{finish}")])
+        replacements.append(str(prim.GetPath()))
+    assert replacements, f"No legacy material surfaces in {source}"
+    normalized = normalize_body_root(stage)
+    if normalized:
+        root = str(stage.GetDefaultPrim().GetPath())
+        replacements = [root + "/Content" + path[len(root) :] for path in replacements]
+    assert geometry_digest(stage) == before, f"Geometry changed while authoring {source}"
+    assert body_properties(stage) == physics, f"Body properties changed while authoring {source}"
+    layer.Save()
+    result = Usd.Stage.Open(str(destination))
+    assert geometry_digest(result) == before
+    assert result.GetDefaultPrim()
+    # Asset-scoped references must also compose correctly beneath another parent.
+    parent = Usd.Stage.CreateInMemory()
+    parent.DefinePrim("/Review").GetReferences().AddReference(str(destination))
+    assert parent.GetPrimAtPath("/Review")
+    return {
+        "geometry_sha256": before,
+        "finish": finish,
+        "materials": replacements,
+        "source_sha256": hashlib.sha256(source.read_bytes()).hexdigest(),
+        "body_root_normalized": normalized,
+    }
+
+
+def main():
+    from isaaclab_tasks.contrib.nist.assembly_variants import ASSEMBLY_VARIANTS
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--factory-root", type=Path, required=True, help="Factory/NIST directory from the asset cache")
+    parser.add_argument("--output", type=Path, required=True, help="Isolated authoring directory")
+    parser.add_argument("--library", type=Path, default=ASSETS / "calibrated/materials.usda")
+    args = parser.parse_args()
+    args.output.mkdir(parents=True, exist_ok=True)
+    if args.library.resolve() != (args.output / "materials.usda").resolve():
+        shutil.copy2(args.library, args.output / "materials.usda")
+    records = {}
+    for variant in ASSEMBLY_VARIANTS:
+        for role, asset in (("fixed", variant.fixed_asset), ("held", variant.held_asset)):
+            filename = Path(asset.spawn.usd_path).stem
+            if filename in records:
+                continue
+            if filename.startswith("dsub"):
+                source = ASSETS / f"{filename}.usda"
+            else:
+                source = args.factory_root / f"{filename}.usd"
+            finish = (
+                "Steel"
+                if role == "held" or variant.name.startswith(("gear_", "rod_", "peg_"))
+                else ("DarkSteel" if variant.name.startswith("nut_thread_") else "Socket")
+            )
+            records[filename] = author_asset(source, args.output / f"{filename}.usd", finish)
+            records[filename]["source"] = (
+                f"repository:source/isaaclab_tasks/isaaclab_tasks/contrib/nist/assets/NIST/{filename}.usda"
+                if filename.startswith("dsub")
+                else f"https://omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/6.2/Isaac/IsaacLab/Factory/NIST/{filename}.usd"
+            )
+    (args.output / "manifest.json").write_text(json.dumps({"assets": records}, indent=2) + "\n")
+    print(f"Authored {len(records)} portable assets in {args.output}")
+
+
+if __name__ == "__main__":
+    main()

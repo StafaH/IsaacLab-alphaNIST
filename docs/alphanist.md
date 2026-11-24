@@ -165,16 +165,33 @@ uv run --extra alphanist --extra ovrtx --with OpenEXR isaaclab train \
 
 ### Board and assembly finishes
 
-The board, receptacles and held parts inherit their USD-authored materials, including
-PR #24's acrylic plate, MDF backstop, corner screws, sticker and black/blue D-sub
-components. Training and the board inspector use those same source assets. No
-whole-asset palette or mesh-specific recoloring is applied. Warp shows base colors
-under its directional light; OVRTX can additionally show reflective finishes.
+The board, receptacles and held parts use USD-authored materials. The calibrated
+steel and connector finishes from PR #20 live in `assets/NIST/calibrated/materials.usda`,
+alongside portable part assets. PR #24's acrylic plate, MDF backstop, corner screws,
+sticker and black/blue D-sub components retain their authored materials. Training
+and the board inspector use these same assets; no whole-asset palette or mesh-specific
+recoloring is applied. Warp shows base colors under its directional light; OVRTX
+also evaluates metallic and roughness properties.
 
-The former shared calibrated-material palette and its startup color/roughness
-variation are removed because they replaced the authored finishes. Appearance
-variation must preserve the authored component materials rather than assign one
-color to each complete part.
+Nominal part finishes are fixed. Background and lighting randomization remain
+available through the lab presets. Future part appearance variation should preserve
+the authored component materials.
+
+For matched, assembled-pose renders of every task, run both renderers:
+
+```bash
+uv run --extra alphanist-research --extra ovrtx python -m alpha_nist_tools.render_boards \
+  --renderer ovrtx --all --output /tmp/nist-ovrtx --visualizer none
+uv run --extra alphanist-research python -m alpha_nist_tools.render_boards \
+  --renderer newton_warp --all --output /tmp/nist-warp --visualizer none
+```
+
+These checks hide the robot, place the selected part at its assembled pose, and
+save RGB, albedo and instance masks. They reject missing parts, legacy yellow role
+colors, and silhouettes outside the camera projection of the authored geometry.
+`ALPHANIST_RENDER_TESTS=1` enables the paired GPU regression in
+`research/tests/test_board_rendering.py`. This validates posed previews;
+OVRTX previews do not establish dynamic variant-training support.
 
 ### Minimal lab appearance
 
@@ -523,9 +540,8 @@ a duplicate collider. Gear tasks share one gear-base fixture. Fixtures retain th
 **Complete-board reference** adds any absent fixtures for comparison in custom
 recipes; it does not modify training scenes. For the complete training boards,
 it contains the same fixture stations as **As configured**. The optional held part uses its assembled
-pose. All parts use the resolved training material colors when configured, otherwise their
-authored USD colors. Inactive fixtures use the same material bank as the selected
-fixture; selection adds no color highlighting. Viser does not reproduce the
+pose. All parts use their authored USD colors. Inactive fixtures use the same
+source assets as selected fixtures; selection adds no color highlighting. Viser does not reproduce the
 training renderer's lighting or reflective finish. Material base colors use the
 same linear-to-sRGB encoding as Newton.
 The viewer uses the registered configurations, reset attachment offsets,

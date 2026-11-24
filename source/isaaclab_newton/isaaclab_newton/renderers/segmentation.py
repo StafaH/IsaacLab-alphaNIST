@@ -289,12 +289,14 @@ class NewtonSegmentationMapper:
         if prim_path in self._matched_cache:
             return self._matched_cache[prim_path]
 
-        result = self._walk_for_labels(prim_path)
+        # Body variants use synthetic shape slots, not authored USD mesh paths.
+        # Their owning body still carries the normal inherited semantic labels.
+        parent, _, name = prim_path.rpartition("/")
+        lookup = parent if name.startswith(("variant_visual_", "variant_collider_")) else prim_path
+        result = self._walk_for_labels(lookup)
         if result is None:
-            result = self._resolve_via_prototype(prim_path)
-            # Overwrite the ``None`` the walk back-filled for this path; ancestors keep theirs so
-            # a sibling shape re-enters the prototype fallback rather than reusing a stale miss.
-            self._matched_cache[prim_path] = result
+            result = self._resolve_via_prototype(lookup)
+        self._matched_cache[prim_path] = result
         return result
 
     def _walk_for_labels(self, prim_path: str) -> tuple[dict[SemanticType, SemanticLabels], SemanticPrimPath] | None:

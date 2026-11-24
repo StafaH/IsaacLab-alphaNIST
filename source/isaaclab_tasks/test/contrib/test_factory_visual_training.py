@@ -608,7 +608,7 @@ def test_grasp_gated_fixation_tracks_target_then_goal_for_every_variant() -> Non
     assert cfg.observations.vision.tokens.func is GraspGatedDinoTokens
     assert cfg.events.grasp_fixation.params["confirmation_steps"] == 2
     for name in ("left_finger_target_contact", "right_finger_target_contact"):
-        assert getattr(cfg.scene, name).filter_prim_paths_expr == ["{ENV_REGEX_NS}/HeldAsset/.*"]
+        assert getattr(cfg.scene, name).filter_prim_paths_expr == ["{ENV_REGEX_NS}/HeldAsset"]
 
 
 def test_student_has_current_inputs_and_teacher_preserves_history() -> None:

@@ -20,3 +20,6 @@ docs/source/_static/actuators/*.png binary linguist-generated
 
 *.bat text eol=crlf
 *.sh text eol=lf
+
+# Keep the small shared NIST finish library directly reviewable.
+source/isaaclab_tasks/isaaclab_tasks/contrib/nist/assets/NIST/calibrated/materials.usda -filter diff merge text

@@ -67,8 +67,8 @@ class FactoryVariantSceneCfg(InteractiveSceneCfg):
         mesh_variant_inertia_diagonal_offset=1.0e-5,
     )
     assembly_contact = ContactSensorCfg(
-        prim_path="{ENV_REGEX_NS}/HeldAsset/.*",
-        filter_prim_paths_expr=["{ENV_REGEX_NS}/FixedAsset/.*"],
+        prim_path="{ENV_REGEX_NS}/HeldAsset",
+        filter_prim_paths_expr=["{ENV_REGEX_NS}/FixedAsset"],
         history_length=1,
         update_period=0.0,
     )

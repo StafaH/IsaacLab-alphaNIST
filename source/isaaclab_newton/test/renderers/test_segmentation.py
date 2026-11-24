@@ -83,6 +83,7 @@ def test_semantic_segmentation_shares_class_id_across_envs():
 def test_instance_segmentation_groups_by_labelled_ancestor():
     """Shapes group by their nearest labelled ancestor; idToSemantics carries the class label."""
     stage, shape_paths = _scene()
+    shape_paths += ["/World/envs/env_0/Robot/variant_visual_0"]
     mapper = NewtonSegmentationMapper(_model(shape_paths), stage, _cfg(), None)
     mapper.build_mapping("instance_segmentation", colorize=False)
     mapping = mapper.get_mapping("instance_segmentation", colorize=False)
@@ -92,6 +93,7 @@ def test_instance_segmentation_groups_by_labelled_ancestor():
     assert ids[0] == ids[1]
     assert ids[2] != ids[0]
     assert ids[3] == UNLABELLED_ID
+    assert ids[4] == ids[0]
     assert mapping.info["idToLabels"][ids[0]] == "/World/envs/env_0/Robot"
     assert mapping.info["idToSemantics"][ids[0]] == {"class": "cartpole"}
 

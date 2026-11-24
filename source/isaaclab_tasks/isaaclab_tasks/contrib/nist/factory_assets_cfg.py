@@ -18,6 +18,7 @@ from isaaclab_tasks.utils import PresetCfg, preset
 from .assembly_keypoints import NIST_BOARD_CFG
 
 ASSET_DIR = f"{ISAACLAB_NUCLEUS_DIR}/Factory"
+NIST_ASSET_DIR = Path(__file__).parent / "assets/NIST/calibrated"
 
 
 ASSEMBLY_SOCKET_RIGID_BODY_PROPS_CFG = sim_utils.RigidBodyPropertiesCfg(
@@ -139,7 +140,7 @@ NISTBOARD_CFG = RigidObjectCfg(
 BOLT_M16_CFG = RigidObjectCfg(
     prim_path="{ENV_REGEX_NS}/BOLT_M16",
     spawn=sim_utils.UsdFileCfg(
-        usd_path=f"{ASSET_DIR}/NIST/bolt_m16.usd",
+        usd_path=f"{NIST_ASSET_DIR}/bolt_m16.usd",
         rigid_props=ASSEMBLY_SOCKET_RIGID_BODY_PROPS_CFG,
         activate_contact_sensors=True,
         mass_props=sim_utils.MassPropertiesCfg(mass=0.05),
@@ -152,7 +153,7 @@ BOLT_M16_CFG = RigidObjectCfg(
 NUT_M16_CFG: RigidObjectCfg = RigidObjectCfg(
     prim_path="{ENV_REGEX_NS}/NUT_M16",
     spawn=sim_utils.UsdFileCfg(
-        usd_path=f"{ASSET_DIR}/NIST/nut_m16.usd",
+        usd_path=f"{NIST_ASSET_DIR}/nut_m16.usd",
         rigid_props=ASSEMBLY_PLUG_RIGID_BODY_PROPS_CFG,
         activate_contact_sensors=True,
         mass_props=sim_utils.MassPropertiesCfg(mass=0.029),
@@ -165,7 +166,7 @@ NUT_M16_CFG: RigidObjectCfg = RigidObjectCfg(
 BOLT_M12_CFG = RigidObjectCfg(
     prim_path="{ENV_REGEX_NS}/BOLT_M12",
     spawn=sim_utils.UsdFileCfg(
-        usd_path=f"{ASSET_DIR}/NIST/bolt_m12.usd",
+        usd_path=f"{NIST_ASSET_DIR}/bolt_m12.usd",
         rigid_props=ASSEMBLY_SOCKET_RIGID_BODY_PROPS_CFG,
         activate_contact_sensors=True,
         mass_props=sim_utils.MassPropertiesCfg(mass=0.05),
@@ -178,7 +179,7 @@ BOLT_M12_CFG = RigidObjectCfg(
 NUT_M12_CFG: RigidObjectCfg = RigidObjectCfg(
     prim_path="{ENV_REGEX_NS}/NUT_M12",
     spawn=sim_utils.UsdFileCfg(
-        usd_path=f"{ASSET_DIR}/NIST/nut_m12.usd",
+        usd_path=f"{NIST_ASSET_DIR}/nut_m12.usd",
         rigid_props=ASSEMBLY_PLUG_RIGID_BODY_PROPS_CFG,
         activate_contact_sensors=True,
         mass_props=sim_utils.MassPropertiesCfg(mass=0.015),
@@ -191,7 +192,7 @@ NUT_M12_CFG: RigidObjectCfg = RigidObjectCfg(
 BOLT_M8_CFG = RigidObjectCfg(
     prim_path="{ENV_REGEX_NS}/BOLT_M8",
     spawn=sim_utils.UsdFileCfg(
-        usd_path=f"{ASSET_DIR}/NIST/bolt_m8.usd",
+        usd_path=f"{NIST_ASSET_DIR}/bolt_m8.usd",
         rigid_props=ASSEMBLY_SOCKET_RIGID_BODY_PROPS_CFG,
         activate_contact_sensors=True,
         mass_props=sim_utils.MassPropertiesCfg(mass=0.05),
@@ -204,7 +205,7 @@ BOLT_M8_CFG = RigidObjectCfg(
 NUT_M8_CFG: RigidObjectCfg = RigidObjectCfg(
     prim_path="{ENV_REGEX_NS}/NUT_M8",
     spawn=sim_utils.UsdFileCfg(
-        usd_path=f"{ASSET_DIR}/NIST/nut_m8.usd",
+        usd_path=f"{NIST_ASSET_DIR}/nut_m8.usd",
         rigid_props=ASSEMBLY_PLUG_RIGID_BODY_PROPS_CFG,
         activate_contact_sensors=True,
         mass_props=sim_utils.MassPropertiesCfg(mass=0.004),
@@ -217,7 +218,7 @@ NUT_M8_CFG: RigidObjectCfg = RigidObjectCfg(
 BOLT_M4_CFG = RigidObjectCfg(
     prim_path="{ENV_REGEX_NS}/BOLT_M4",
     spawn=sim_utils.UsdFileCfg(
-        usd_path=f"{ASSET_DIR}/NIST/bolt_m4.usd",
+        usd_path=f"{NIST_ASSET_DIR}/bolt_m4.usd",
         rigid_props=ASSEMBLY_SOCKET_RIGID_BODY_PROPS_CFG,
         activate_contact_sensors=True,
         mass_props=sim_utils.MassPropertiesCfg(mass=0.05),
@@ -230,7 +231,7 @@ BOLT_M4_CFG = RigidObjectCfg(
 NUT_M4_CFG: RigidObjectCfg = RigidObjectCfg(
     prim_path="{ENV_REGEX_NS}/NUT_M4",
     spawn=sim_utils.UsdFileCfg(
-        usd_path=f"{ASSET_DIR}/NIST/nut_m4.usd",
+        usd_path=f"{NIST_ASSET_DIR}/nut_m4.usd",
         rigid_props=ASSEMBLY_PLUG_RIGID_BODY_PROPS_CFG,
         activate_contact_sensors=True,
         mass_props=sim_utils.MassPropertiesCfg(mass=0.0005),
@@ -242,7 +243,7 @@ NUT_M4_CFG: RigidObjectCfg = RigidObjectCfg(
 HOLE_16MM_CFG: RigidObjectCfg = RigidObjectCfg(
     prim_path="{ENV_REGEX_NS}/HOLE_16MM",
     spawn=sim_utils.UsdFileCfg(
-        usd_path=f"{ASSET_DIR}/NIST/round_hole_16mm.usd",
+        usd_path=f"{NIST_ASSET_DIR}/round_hole_16mm.usd",
         rigid_props=ASSEMBLY_SOCKET_RIGID_BODY_PROPS_CFG,
         activate_contact_sensors=True,
         mass_props=sim_utils.MassPropertiesCfg(mass=0.05),
@@ -255,7 +256,7 @@ HOLE_16MM_CFG: RigidObjectCfg = RigidObjectCfg(
 ROD_16MM_CFG: RigidObjectCfg = RigidObjectCfg(
     prim_path="{ENV_REGEX_NS}/ROD_16MM",
     spawn=sim_utils.UsdFileCfg(
-        usd_path=f"{ASSET_DIR}/NIST/round_peg_16mm.usd",
+        usd_path=f"{NIST_ASSET_DIR}/round_peg_16mm.usd",
         rigid_props=ASSEMBLY_PLUG_RIGID_BODY_PROPS_CFG,
         activate_contact_sensors=True,
         mass_props=sim_utils.MassPropertiesCfg(mass=0.078),
@@ -268,7 +269,7 @@ ROD_16MM_CFG: RigidObjectCfg = RigidObjectCfg(
 HOLE_12MM_CFG: RigidObjectCfg = RigidObjectCfg(
     prim_path="{ENV_REGEX_NS}/HOLE_12MM",
     spawn=sim_utils.UsdFileCfg(
-        usd_path=f"{ASSET_DIR}/NIST/round_hole_12mm.usd",
+        usd_path=f"{NIST_ASSET_DIR}/round_hole_12mm.usd",
         rigid_props=ASSEMBLY_SOCKET_RIGID_BODY_PROPS_CFG,
         activate_contact_sensors=True,
         mass_props=sim_utils.MassPropertiesCfg(mass=0.05),
@@ -281,7 +282,7 @@ HOLE_12MM_CFG: RigidObjectCfg = RigidObjectCfg(
 ROD_12MM_CFG: RigidObjectCfg = RigidObjectCfg(
     prim_path="{ENV_REGEX_NS}/ROD_12MM",
     spawn=sim_utils.UsdFileCfg(
-        usd_path=f"{ASSET_DIR}/NIST/round_peg_12mm.usd",
+        usd_path=f"{NIST_ASSET_DIR}/round_peg_12mm.usd",
         rigid_props=ASSEMBLY_PLUG_RIGID_BODY_PROPS_CFG,
         activate_contact_sensors=True,
         mass_props=sim_utils.MassPropertiesCfg(mass=0.044),
@@ -294,7 +295,7 @@ ROD_12MM_CFG: RigidObjectCfg = RigidObjectCfg(
 HOLE_8MM_CFG: RigidObjectCfg = RigidObjectCfg(
     prim_path="{ENV_REGEX_NS}/HOLE_8MM",
     spawn=sim_utils.UsdFileCfg(
-        usd_path=f"{ASSET_DIR}/NIST/round_hole_8mm.usd",
+        usd_path=f"{NIST_ASSET_DIR}/round_hole_8mm.usd",
         rigid_props=ASSEMBLY_SOCKET_RIGID_BODY_PROPS_CFG,
         activate_contact_sensors=True,
         mass_props=sim_utils.MassPropertiesCfg(mass=0.05),
@@ -307,7 +308,7 @@ HOLE_8MM_CFG: RigidObjectCfg = RigidObjectCfg(
 ROD_8MM_CFG: RigidObjectCfg = RigidObjectCfg(
     prim_path="{ENV_REGEX_NS}/ROD_8MM",
     spawn=sim_utils.UsdFileCfg(
-        usd_path=f"{ASSET_DIR}/NIST/round_peg_8mm.usd",
+        usd_path=f"{NIST_ASSET_DIR}/round_peg_8mm.usd",
         rigid_props=ASSEMBLY_PLUG_RIGID_BODY_PROPS_CFG,
         activate_contact_sensors=True,
         mass_props=sim_utils.MassPropertiesCfg(mass=0.02),
@@ -320,7 +321,7 @@ ROD_8MM_CFG: RigidObjectCfg = RigidObjectCfg(
 HOLE_4MM_CFG: RigidObjectCfg = RigidObjectCfg(
     prim_path="{ENV_REGEX_NS}/HOLE_4MM",
     spawn=sim_utils.UsdFileCfg(
-        usd_path=f"{ASSET_DIR}/NIST/round_hole_4mm.usd",
+        usd_path=f"{NIST_ASSET_DIR}/round_hole_4mm.usd",
         rigid_props=ASSEMBLY_SOCKET_RIGID_BODY_PROPS_CFG,
         activate_contact_sensors=True,
         mass_props=sim_utils.MassPropertiesCfg(mass=0.05),
@@ -333,7 +334,7 @@ HOLE_4MM_CFG: RigidObjectCfg = RigidObjectCfg(
 ROD_4MM_CFG: RigidObjectCfg = RigidObjectCfg(
     prim_path="{ENV_REGEX_NS}/ROD_4MM",
     spawn=sim_utils.UsdFileCfg(
-        usd_path=f"{ASSET_DIR}/NIST/round_peg_4mm.usd",
+        usd_path=f"{NIST_ASSET_DIR}/round_peg_4mm.usd",
         rigid_props=ASSEMBLY_PLUG_RIGID_BODY_PROPS_CFG,
         activate_contact_sensors=True,
         mass_props=sim_utils.MassPropertiesCfg(mass=0.005),
@@ -346,7 +347,7 @@ ROD_4MM_CFG: RigidObjectCfg = RigidObjectCfg(
 RECTANGULAR_HOLE_16MM_CFG: RigidObjectCfg = RigidObjectCfg(
     prim_path="{ENV_REGEX_NS}/RECTANGULAR_HOLE_16MM",
     spawn=sim_utils.UsdFileCfg(
-        usd_path=f"{ASSET_DIR}/NIST/rectangular_hole_16mm.usd",
+        usd_path=f"{NIST_ASSET_DIR}/rectangular_hole_16mm.usd",
         rigid_props=ASSEMBLY_SOCKET_RIGID_BODY_PROPS_CFG,
         activate_contact_sensors=True,
         mass_props=sim_utils.MassPropertiesCfg(mass=0.05),
@@ -359,7 +360,7 @@ RECTANGULAR_HOLE_16MM_CFG: RigidObjectCfg = RigidObjectCfg(
 RECTANGULAR_PEG_16MM_CFG: RigidObjectCfg = RigidObjectCfg(
     prim_path="{ENV_REGEX_NS}/RECTANGULAR_PEG_16MM",
     spawn=sim_utils.UsdFileCfg(
-        usd_path=f"{ASSET_DIR}/NIST/rectangular_peg_16mm.usd",
+        usd_path=f"{NIST_ASSET_DIR}/rectangular_peg_16mm.usd",
         rigid_props=ASSEMBLY_PLUG_RIGID_BODY_PROPS_CFG,
         activate_contact_sensors=True,
         mass_props=sim_utils.MassPropertiesCfg(mass=0.063),
@@ -372,7 +373,7 @@ RECTANGULAR_PEG_16MM_CFG: RigidObjectCfg = RigidObjectCfg(
 RECTANGULAR_HOLE_12MM_CFG: RigidObjectCfg = RigidObjectCfg(
     prim_path="{ENV_REGEX_NS}/RECTANGULAR_HOLE_12MM",
     spawn=sim_utils.UsdFileCfg(
-        usd_path=f"{ASSET_DIR}/NIST/rectangular_hole_12mm.usd",
+        usd_path=f"{NIST_ASSET_DIR}/rectangular_hole_12mm.usd",
         rigid_props=ASSEMBLY_SOCKET_RIGID_BODY_PROPS_CFG,
         activate_contact_sensors=True,
         mass_props=sim_utils.MassPropertiesCfg(mass=0.05),
@@ -385,7 +386,7 @@ RECTANGULAR_HOLE_12MM_CFG: RigidObjectCfg = RigidObjectCfg(
 RECTANGULAR_PEG_12MM_CFG: RigidObjectCfg = RigidObjectCfg(
     prim_path="{ENV_REGEX_NS}/RECTANGULAR_PEG_12MM",
     spawn=sim_utils.UsdFileCfg(
-        usd_path=f"{ASSET_DIR}/NIST/rectangular_peg_12mm.usd",
+        usd_path=f"{NIST_ASSET_DIR}/rectangular_peg_12mm.usd",
         rigid_props=ASSEMBLY_PLUG_RIGID_BODY_PROPS_CFG,
         activate_contact_sensors=True,
         mass_props=sim_utils.MassPropertiesCfg(mass=0.037),
@@ -398,7 +399,7 @@ RECTANGULAR_PEG_12MM_CFG: RigidObjectCfg = RigidObjectCfg(
 RECTANGULAR_HOLE_8MM_CFG: RigidObjectCfg = RigidObjectCfg(
     prim_path="{ENV_REGEX_NS}/RECTANGULAR_HOLE_8MM",
     spawn=sim_utils.UsdFileCfg(
-        usd_path=f"{ASSET_DIR}/NIST/rectangular_hole_8mm.usd",
+        usd_path=f"{NIST_ASSET_DIR}/rectangular_hole_8mm.usd",
         rigid_props=ASSEMBLY_SOCKET_RIGID_BODY_PROPS_CFG,
         activate_contact_sensors=True,
         mass_props=sim_utils.MassPropertiesCfg(mass=0.05),
@@ -411,7 +412,7 @@ RECTANGULAR_HOLE_8MM_CFG: RigidObjectCfg = RigidObjectCfg(
 RECTANGULAR_PEG_8MM_CFG: RigidObjectCfg = RigidObjectCfg(
     prim_path="{ENV_REGEX_NS}/RECTANGULAR_PEG_8MM",
     spawn=sim_utils.UsdFileCfg(
-        usd_path=f"{ASSET_DIR}/NIST/rectangular_peg_8mm.usd",
+        usd_path=f"{NIST_ASSET_DIR}/rectangular_peg_8mm.usd",
         rigid_props=ASSEMBLY_PLUG_RIGID_BODY_PROPS_CFG,
         activate_contact_sensors=True,
         mass_props=sim_utils.MassPropertiesCfg(mass=0.022),
@@ -424,7 +425,7 @@ RECTANGULAR_PEG_8MM_CFG: RigidObjectCfg = RigidObjectCfg(
 RECTANGULAR_HOLE_4MM_CFG: RigidObjectCfg = RigidObjectCfg(
     prim_path="{ENV_REGEX_NS}/RECTANGULAR_HOLE_4MM",
     spawn=sim_utils.UsdFileCfg(
-        usd_path=f"{ASSET_DIR}/NIST/rectangular_hole_4mm.usd",
+        usd_path=f"{NIST_ASSET_DIR}/rectangular_hole_4mm.usd",
         rigid_props=ASSEMBLY_SOCKET_RIGID_BODY_PROPS_CFG,
         activate_contact_sensors=True,
         mass_props=sim_utils.MassPropertiesCfg(mass=0.05),
@@ -450,7 +451,7 @@ for _hole_cfg in (
 RECTANGULAR_PEG_4MM_CFG: RigidObjectCfg = RigidObjectCfg(
     prim_path="{ENV_REGEX_NS}/RECTANGULAR_PEG_4MM",
     spawn=sim_utils.UsdFileCfg(
-        usd_path=f"{ASSET_DIR}/NIST/rectangular_peg_4mm.usd",
+        usd_path=f"{NIST_ASSET_DIR}/rectangular_peg_4mm.usd",
         rigid_props=ASSEMBLY_PLUG_RIGID_BODY_PROPS_CFG,
         activate_contact_sensors=True,
         mass_props=sim_utils.MassPropertiesCfg(mass=0.006),
@@ -463,7 +464,7 @@ RECTANGULAR_PEG_4MM_CFG: RigidObjectCfg = RigidObjectCfg(
 LARGE_GEAR_CFG: RigidObjectCfg = RigidObjectCfg(
     prim_path="{ENV_REGEX_NS}/LARGE_GEAR",
     spawn=sim_utils.UsdFileCfg(
-        usd_path=f"{ASSET_DIR}/NIST/gear_large.usd",
+        usd_path=f"{NIST_ASSET_DIR}/gear_large.usd",
         rigid_props=ASSEMBLY_PLUG_RIGID_BODY_PROPS_CFG,
         activate_contact_sensors=True,
         mass_props=sim_utils.MassPropertiesCfg(mass=0.051),
@@ -476,7 +477,7 @@ LARGE_GEAR_CFG: RigidObjectCfg = RigidObjectCfg(
 MEDIUM_GEAR_CFG: RigidObjectCfg = RigidObjectCfg(
     prim_path="{ENV_REGEX_NS}/MEDIUM_GEAR",
     spawn=sim_utils.UsdFileCfg(
-        usd_path=f"{ASSET_DIR}/NIST/gear_medium.usd",
+        usd_path=f"{NIST_ASSET_DIR}/gear_medium.usd",
         rigid_props=ASSEMBLY_PLUG_RIGID_BODY_PROPS_CFG,
         activate_contact_sensors=True,
         mass_props=sim_utils.MassPropertiesCfg(mass=0.025),
@@ -489,7 +490,7 @@ MEDIUM_GEAR_CFG: RigidObjectCfg = RigidObjectCfg(
 SMALL_GEAR_CFG: RigidObjectCfg = RigidObjectCfg(
     prim_path="{ENV_REGEX_NS}/SMALL_GEAR",
     spawn=sim_utils.UsdFileCfg(
-        usd_path=f"{ASSET_DIR}/NIST/gear_small.usd",
+        usd_path=f"{NIST_ASSET_DIR}/gear_small.usd",
         rigid_props=ASSEMBLY_PLUG_RIGID_BODY_PROPS_CFG,
         activate_contact_sensors=True,
         mass_props=sim_utils.MassPropertiesCfg(mass=0.005),
@@ -501,7 +502,7 @@ SMALL_GEAR_CFG: RigidObjectCfg = RigidObjectCfg(
 GEAR_BASE_CFG: RigidObjectCfg = RigidObjectCfg(
     prim_path="{ENV_REGEX_NS}/GEAR_BASE",
     spawn=sim_utils.UsdFileCfg(
-        usd_path=f"{ASSET_DIR}/NIST/gear_base.usd",
+        usd_path=f"{NIST_ASSET_DIR}/gear_base.usd",
         rigid_props=ASSEMBLY_SOCKET_RIGID_BODY_PROPS_CFG,
         activate_contact_sensors=True,
         mass_props=sim_utils.MassPropertiesCfg(mass=0.05),
@@ -514,7 +515,7 @@ GEAR_BASE_CFG: RigidObjectCfg = RigidObjectCfg(
 USBA_PLUG_CFG: RigidObjectCfg = RigidObjectCfg(
     prim_path="{ENV_REGEX_NS}/USB_A_PLUG",
     spawn=sim_utils.UsdFileCfg(
-        usd_path=f"{ASSET_DIR}/NIST/usb_a_plug.usd",
+        usd_path=f"{NIST_ASSET_DIR}/usb_a_plug.usd",
         rigid_props=ASSEMBLY_PLUG_RIGID_BODY_PROPS_CFG,
         activate_contact_sensors=True,
         mass_props=sim_utils.MassPropertiesCfg(mass=0.015),
@@ -526,7 +527,7 @@ USBA_PLUG_CFG: RigidObjectCfg = RigidObjectCfg(
 USBA_SOCKET_CFG: RigidObjectCfg = RigidObjectCfg(
     prim_path="{ENV_REGEX_NS}/USB_A_Socket",
     spawn=sim_utils.UsdFileCfg(
-        usd_path=f"{ASSET_DIR}/NIST/usb_a_socket.usd",
+        usd_path=f"{NIST_ASSET_DIR}/usb_a_socket.usd",
         rigid_props=ASSEMBLY_SOCKET_RIGID_BODY_PROPS_CFG,
         activate_contact_sensors=True,
         mass_props=sim_utils.MassPropertiesCfg(mass=0.012),
@@ -539,7 +540,7 @@ USBA_SOCKET_CFG: RigidObjectCfg = RigidObjectCfg(
 WATERPROOF_SOCKET_CFG: RigidObjectCfg = RigidObjectCfg(
     prim_path="{ENV_REGEX_NS}/WATERPROOF_SOCKET",
     spawn=sim_utils.UsdFileCfg(
-        usd_path=f"{ASSET_DIR}/NIST/waterproof_socket.usd",
+        usd_path=f"{NIST_ASSET_DIR}/waterproof_socket.usd",
         rigid_props=ASSEMBLY_SOCKET_RIGID_BODY_PROPS_CFG,
         activate_contact_sensors=True,
         mass_props=sim_utils.MassPropertiesCfg(mass=0.05),
@@ -551,7 +552,7 @@ WATERPROOF_SOCKET_CFG: RigidObjectCfg = RigidObjectCfg(
 WATERPROOF_PLUG_CFG: RigidObjectCfg = RigidObjectCfg(
     prim_path="{ENV_REGEX_NS}/WATERPROOF_PLUG",
     spawn=sim_utils.UsdFileCfg(
-        usd_path=f"{ASSET_DIR}/NIST/waterproof_plug.usd",
+        usd_path=f"{NIST_ASSET_DIR}/waterproof_plug.usd",
         rigid_props=ASSEMBLY_PLUG_RIGID_BODY_PROPS_CFG,
         activate_contact_sensors=True,
         mass_props=sim_utils.MassPropertiesCfg(mass=0.047),
@@ -564,7 +565,7 @@ WATERPROOF_PLUG_CFG: RigidObjectCfg = RigidObjectCfg(
 DSUB_SOCKET_CFG: RigidObjectCfg = RigidObjectCfg(
     prim_path="{ENV_REGEX_NS}/D_SUB_SOCKET",
     spawn=sim_utils.UsdFileCfg(
-        usd_path=str(Path(__file__).parent / "assets/NIST/dsub_socket_real2sim.usda"),
+        usd_path=str(NIST_ASSET_DIR / "dsub_socket_real2sim.usd"),
         rigid_props=ASSEMBLY_SOCKET_RIGID_BODY_PROPS_CFG,
         activate_contact_sensors=True,
         mass_props=sim_utils.MassPropertiesCfg(mass=0.05),
@@ -577,7 +578,7 @@ DSUB_SOCKET_CFG: RigidObjectCfg = RigidObjectCfg(
 DSUB_PLUG_CFG: RigidObjectCfg = RigidObjectCfg(
     prim_path="{ENV_REGEX_NS}/D_SUB_PLUG",
     spawn=sim_utils.UsdFileCfg(
-        usd_path=str(Path(__file__).parent / "assets/NIST/dsub_plug_real2sim.usda"),
+        usd_path=str(NIST_ASSET_DIR / "dsub_plug_real2sim.usd"),
         rigid_props=ASSEMBLY_PLUG_RIGID_BODY_PROPS_CFG,
         activate_contact_sensors=True,
         mass_props=sim_utils.MassPropertiesCfg(mass=0.028),
@@ -590,7 +591,7 @@ DSUB_PLUG_CFG: RigidObjectCfg = RigidObjectCfg(
 BNC_SOCKET_CFG: RigidObjectCfg = RigidObjectCfg(
     prim_path="{ENV_REGEX_NS}/BNC_SOCKET",
     spawn=sim_utils.UsdFileCfg(
-        usd_path=f"{ASSET_DIR}/NIST/bnc_socket.usd",
+        usd_path=f"{NIST_ASSET_DIR}/bnc_socket.usd",
         rigid_props=ASSEMBLY_SOCKET_RIGID_BODY_PROPS_CFG,
         activate_contact_sensors=True,
         mass_props=sim_utils.MassPropertiesCfg(mass=0.05),
@@ -603,7 +604,7 @@ BNC_SOCKET_CFG: RigidObjectCfg = RigidObjectCfg(
 BNC_PLUG_CFG: RigidObjectCfg = RigidObjectCfg(
     prim_path="{ENV_REGEX_NS}/BNC_PLUG",
     spawn=sim_utils.UsdFileCfg(
-        usd_path=f"{ASSET_DIR}/NIST/bnc_plug.usd",
+        usd_path=f"{NIST_ASSET_DIR}/bnc_plug.usd",
         rigid_props=ASSEMBLY_PLUG_RIGID_BODY_PROPS_CFG,
         activate_contact_sensors=True,
         mass_props=sim_utils.MassPropertiesCfg(mass=0.008),
@@ -616,7 +617,7 @@ BNC_PLUG_CFG: RigidObjectCfg = RigidObjectCfg(
 RJ45_SOCKET_CFG: RigidObjectCfg = RigidObjectCfg(
     prim_path="{ENV_REGEX_NS}/RJ45_SOCKET",
     spawn=sim_utils.UsdFileCfg(
-        usd_path=f"{ASSET_DIR}/NIST/rj45_socket.usd",
+        usd_path=f"{NIST_ASSET_DIR}/rj45_socket.usd",
         rigid_props=ASSEMBLY_SOCKET_RIGID_BODY_PROPS_CFG,
         activate_contact_sensors=True,
         mass_props=sim_utils.MassPropertiesCfg(mass=0.05),
@@ -629,7 +630,7 @@ RJ45_SOCKET_CFG: RigidObjectCfg = RigidObjectCfg(
 RJ45_PLUG_CFG: RigidObjectCfg = RigidObjectCfg(
     prim_path="{ENV_REGEX_NS}/RJ45_PLUG",
     spawn=sim_utils.UsdFileCfg(
-        usd_path=f"{ASSET_DIR}/NIST/rj45_plug.usd",
+        usd_path=f"{NIST_ASSET_DIR}/rj45_plug.usd",
         rigid_props=ASSEMBLY_PLUG_RIGID_BODY_PROPS_CFG,
         activate_contact_sensors=True,
         mass_props=sim_utils.MassPropertiesCfg(mass=0.006),
