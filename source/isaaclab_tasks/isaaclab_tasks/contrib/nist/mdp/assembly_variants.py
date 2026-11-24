@@ -268,7 +268,7 @@ class AssemblyVariantContext(ManagerTermBase):
         """Derive reset and grasp frames from every complete insertion candidate, never only the first offset."""
         insertion = []
         keypoints = {name: [] for name in ("held_align", "held_grasp_point", "held_grasp_middle")}
-        axes, modes = [], []
+        axes, modes, success_modes = [], [], []
         for variant in ASSEMBLY_VARIANTS:
             poses = variant.insertion_keypoint.offsets_group()
             insertion.append(poses)
@@ -287,10 +287,13 @@ class AssemblyVariantContext(ManagerTermBase):
             axis, mode = insertion_axis_and_mode(variant.insertion_keypoint, len(poses))
             axes.append(axis)
             modes.append(mode)
+            # Nut completion ignores screw phase; observations and resets retain it.
+            success_modes.append(2 if variant.seating_face_height is not None else mode)
 
         tip = self._offsets[:, _OFFSET_NAMES.index("fixed_tip")]
         assembled = self._offsets[:, _OFFSET_NAMES.index("assembled")]
         self.insertion_geometry = pack_insertion_geometry(insertion, assembled, tip, axes, modes, device)
+        self._success_modes = wp.array(success_modes, dtype=wp.int32, device=device)
         self._keypoint_tables = {}
         for name, groups in keypoints.items():
             width = max(len(group) for group in groups)
@@ -299,7 +302,7 @@ class AssemblyVariantContext(ManagerTermBase):
             self._keypoint_tables[name] = poses.to(device), counts
 
     def closest_insertion(self) -> tuple[torch.Tensor, torch.Tensor]:
-        """Return the selected insertion position and angular error in the assembled frame."""
+        """Return insertion position and angular error for success, ignoring nut axial yaw."""
         wp.launch(
             _evaluate_insertion,
             dim=self.num_envs,
@@ -308,7 +311,8 @@ class AssemblyVariantContext(ManagerTermBase):
                 self.fixed_asset.data.body_link_pose_w.warp,
                 self.held_asset.data.body_link_pose_w.warp,
                 wp.vec2i(0, 0),
-                *self.insertion_geometry,
+                *self.insertion_geometry[:-1],
+                self._success_modes,
                 False,
             ],
             outputs=[None, self.insertion_progress],

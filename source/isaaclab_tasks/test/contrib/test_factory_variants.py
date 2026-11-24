@@ -148,20 +148,25 @@ def test_symmetric_insertion_uses_equivalent_keypoints_and_shared_success() -> N
     nut_xy = torch.tensor([[0.0, 0.0000455], [-0.0000155, 0.0000825], [-0.000014, 0.0001165], [0.0, 0.0]])
     for flipped in (False, True):
         phases = torch.deg2rad(torch.tensor([93.9, 251.5, 82.9, 57.3] if flipped else [-5.2, -19.0, -7.5, -3.0]))
-        for gap, lateral, tilt, expected in (
-            (0.0, 0.0, 0.0, True),
-            (0.00099, 0.00049, 0.024, True),
-            (-0.00049, 0.0, 0.0, True),
-            (0.00101, 0.0, 0.0, False),
-            (-0.00051, 0.0, 0.0, False),
-            (0.0, 0.00051, 0.0, False),
-            (0.0, 0.0, 0.026, False),
-            (0.0, 0.0, 0.0, True),
+        for gap, lateral, tilt, yaw, expected in (
+            (0.0, 0.0, 0.0, 0.0, True),
+            (0.00099, 0.00049, 0.024, 0.73, True),
+            (-0.00049, 0.0, 0.0, -1.2, True),
+            (0.00101, 0.0, 0.0, 0.73, False),
+            (-0.00051, 0.0, 0.0, 0.73, False),
+            (0.0, 0.00051, 0.0, 0.73, False),
+            (0.0, 0.0, 0.026, 0.73, False),
+            (0.0, 0.0, 0.0, 0.1, True),
+            (0.0005, 0.0, 0.0, np.pi / 2, True),
+            (0.0, 0.0, 0.024, np.pi - 0.005, True),
+            (0.0, 0.0, 0.024, np.pi, True),
+            (0.0, 0.0, 0.024, np.pi + 0.005, True),
+            (0.0, 0.0, 0.0, 3 * np.pi / 2, True),
         ):
             local_pos = torch.zeros(count, 3)
             local_quat = torch.tensor([[0.0, 0.0, 0.0, 1.0]]).repeat(count, 1)
             local_quat[:4] = math_utils.quat_from_euler_xyz(
-                torch.full((4,), (np.pi if flipped else 0.0) + tilt), torch.zeros(4), phases
+                torch.full((4,), (np.pi if flipped else 0.0) + tilt), torch.zeros(4), phases + yaw
             )
             face = torch.stack((torch.full((4,), lateral), torch.zeros(4), plane + gap), -1)
             face[:, :2] += bolt_xy
@@ -176,13 +181,13 @@ def test_symmetric_insertion_uses_equivalent_keypoints_and_shared_success() -> N
             torch.testing.assert_close(env.extras["successes"], progress.is_success)
             torch.testing.assert_close(progress.z_distance[:4], torch.full((4,), gap), atol=1e-7, rtol=0.0)
             torch.testing.assert_close(progress.xy_distance[:4], torch.full((4,), lateral), atol=1e-7, rtol=0.0)
-        # Correct axial seating does not make an arbitrary thread phase equivalent.
-        wrong_phase = math_utils.quat_from_euler_xyz(
-            torch.full((4,), np.pi if flipped else 0.0), torch.zeros(4), phases + 0.1
-        )
-        held_quat[:4] = math_utils.quat_mul(fixed_quat[:4], wrong_phase)
-        progress(env, **cfg.params)
-        assert not progress.is_success[:4].any()
+            # Completion ignores nut yaw, but the policy must still observe thread phase.
+            if yaw == 0.0:
+                seated_observation = observe(env, **obs_cfg.params)[:4].clone()
+            elif yaw == 0.1:
+                observation = observe(env, **obs_cfg.params)[:4]
+                angle = math_utils.quat_error_magnitude(observation[:, 3:], seated_observation[:, 3:])
+                torch.testing.assert_close(angle, torch.full((4,), yaw), atol=1e-6, rtol=0.0)
 
     # The square peg allows quarter turns. The rectangular peg and BNC allow half turns.
     assembled_pos, assembled_quat = context.apply("assembled", fixed)
