@@ -48,7 +48,7 @@ def test_bench_preview_accepts_procedural_cuboids():
 
     captured = []
     scene = SimpleNamespace(add_mesh_simple=lambda *args, **kwargs: captured.append((args, kwargs)))
-    viewer = SimpleNamespace(server=SimpleNamespace(scene=scene), handles=[])
+    viewer = SimpleNamespace(server=SimpleNamespace(scene=scene), handles=[], material_colors={})
     BoardViewer.add_asset(viewer, "mount", CuboidCfg(size=(0.9, 0.7, 0.01)), (0, 0, 0), (0, 0, 0, 1))
     vertices = captured[0][0][1]
     np.testing.assert_allclose(vertices.max(0) - vertices.min(0), (0.9, 0.7, 0.01))

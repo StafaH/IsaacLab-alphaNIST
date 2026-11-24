@@ -516,9 +516,10 @@ uv run --no-sync python -m alpha_nist_tools.board_viewer \
 Set `ISAACSIM_ASSET_ROOT` as for training, or pass `--asset-root`. Select a task
 recipe, asset class, and assembly. **As configured** displays the board and the
 selected fixture, including additional board attachments in static gear tasks.
-**Complete-board reference** adds inactive fixtures in blue-grey for comparison;
+**Complete-board reference** adds inactive fixtures for comparison;
 it does not modify training scenes. The optional held part uses its assembled
-pose. The viewer uses the registered configurations, reset attachment offsets,
+pose. All parts retain their configured or authored colors, without selection highlighting.
+The viewer uses the registered configurations, reset attachment offsets,
 and USD meshes, without running physics or loading a policy.
 
 The audit writes JSON and CSV for all assembly/task combinations. It checks the

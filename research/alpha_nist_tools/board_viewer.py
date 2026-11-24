@@ -239,11 +239,12 @@ class BoardViewer:
             item.camera.fov = 0.8
             item.camera.near = 0.001
 
-    def add_asset(self, prefix, spawn, position, quaternion, *, tint=None):
+    def add_asset(self, prefix, spawn, position, quaternion):
         rotation = Rotation.from_quat(quaternion)
         wxyz = rotation.as_quat()[[3, 0, 1, 2]]
         material = getattr(spawn, "visual_material", None)
-        override = getattr(material, "diffuse_color", None)
+        binding = getattr(spawn, "visual_material_bindings", {}).get("")
+        override = getattr(material, "diffuse_color", None) or self.material_colors.get(binding)
         from isaaclab.sim import CuboidCfg
 
         if isinstance(spawn, CuboidCfg):
@@ -254,7 +255,7 @@ class BoardViewer:
         else:
             meshes = read_meshes(spawn.usd_path)[0]
         for index, mesh in enumerate(meshes):
-            color = tint or override or mesh.color
+            color = override or mesh.color
             self.handles.append(
                 self.server.scene.add_mesh_simple(
                     f"/board/{prefix}/{index}",
@@ -278,6 +279,11 @@ class BoardViewer:
         variant = self.catalog.variants[name]
         scene, fixed, held = self.catalog.sources(self.task.value, name)
         board = scene.nistboard
+        self.material_colors = {
+            value.prim_path: value.spawn.diffuse_color
+            for value in vars(scene).values()
+            if getattr(getattr(value, "spawn", None), "diffuse_color", None) is not None
+        }
         position, rotation = np.asarray(board.init_state.pos), Rotation.from_quat(board.init_state.rot)
         self.center = position + rotation.apply(NIST_BOARD_CFG.nist_board_center.pos)
         self.add_asset("plate", board.spawn, position, rotation.as_quat())
@@ -296,7 +302,7 @@ class BoardViewer:
             root_p = position + rotation.apply(offset.pos)
             root_q = rotation * Rotation.from_quat(offset.quat)
             spawn = fixed if selected else item.fixed_asset.spawn
-            self.add_asset(item.name, spawn, root_p, root_q.as_quat(), tint=None if selected else (0.48, 0.60, 0.65))
+            self.add_asset(item.name, spawn, root_p, root_q.as_quat())
             if self.labels.value:
                 self.handles.append(
                     self.server.scene.add_label(
@@ -320,7 +326,7 @@ class BoardViewer:
             align_q = Rotation.from_quat(variant.held_align.quat)
             held_q = fixed_q * Rotation.from_quat(assembled.quat) * align_q.inv()
             held_p = fixed_p + fixed_q.apply(assembled.pos) - held_q.apply(variant.held_align.pos)
-            self.add_asset("held", held, held_p, held_q.as_quat(), tint=(0.84, 0.48, 0.17))
+            self.add_asset("held", held, held_p, held_q.as_quat())
         row = self.catalog.inspect(self.task.value, name)
         self.status.content = (
             f"**{name}**\n\nRecipe: `{self.task.value}`\n\n"
@@ -331,7 +337,7 @@ class BoardViewer:
             f"Board: `{Path(row['board_source']).name}`\n\nFixed: `{Path(row['fixed_source']).name}`\n\n"
             f"Held: `{Path(row['held_source']).name}`\n\n"
             "Nominal attachment poses, before reset randomization. The complete-board reference adds "
-            "blue-grey fixtures for comparison only. Training geometry is unchanged."
+            "inactive fixtures for comparison only. Training geometry is unchanged."
         )
 
     def tick(self):
