@@ -15,6 +15,7 @@ import warp as wp
 
 import isaaclab.utils.math as math_utils
 from isaaclab.managers import EventTermCfg, ManagerTermBase, SceneEntityCfg
+from isaaclab.utils.warp import ProxyArray
 
 from ..assembly_keypoints import KeyPointCfg, SymmetryOffsets
 from ..assembly_profile import AssemblyProfile
@@ -31,6 +32,28 @@ _RANGE_NAMES = ("grasped", "grasped_centered")
 _AXES = ("x", "y", "z", "roll", "pitch", "yaw")
 
 
+@wp.func
+def _success_rotation_score(q: wp.quatf, axis: wp.vec3f, free_twist: bool, included: wp.vec3f) -> float:
+    """Squared error of the selected roll/pitch/yaw coordinates after removing free axial twist."""
+    q = wp.normalize(q)
+    vector = wp.vec3f(q[0], q[1], q[2])
+    if free_twist:
+        axial = wp.dot(vector, axis)
+        twist_length = wp.sqrt(q[3] * q[3] + axial * axial)
+        if twist_length > 0.0:
+            vector = (q[3] * (vector - axial * axis) - axial * wp.cross(vector, axis)) / twist_length
+            q = wp.quatf(vector[0], vector[1], vector[2], twist_length)
+    x, y, z, w = q[0], q[1], q[2], q[3]
+    roll, pitch, yaw = float(0.0), float(0.0), float(0.0)
+    if included[0] != 0.0:
+        roll = wp.atan2(2.0 * (w * x + y * z), 1.0 - 2.0 * (x * x + y * y))
+    if included[1] != 0.0:
+        pitch = wp.asin(wp.clamp(2.0 * (w * y - z * x), -1.0, 1.0))
+    if included[2] != 0.0:
+        yaw = wp.atan2(2.0 * (w * z + x * y), 1.0 - 2.0 * (y * y + z * z))
+    return roll * roll + pitch * pitch + yaw * yaw
+
+
 @wp.kernel
 def _evaluate_insertion(
     variant_ids: wp.array(dtype=wp.int32),
@@ -43,6 +66,7 @@ def _evaluate_insertion(
     counts: wp.array(dtype=wp.int32),
     axes: wp.array(dtype=wp.vec3f),
     modes: wp.array(dtype=wp.int32),
+    success_axes: wp.array(dtype=wp.spatial_vectorf),
     observe: bool,
     observations: wp.array(dtype=wp.transformf),
     progress: wp.array(dtype=wp.vec4f),
@@ -61,18 +85,35 @@ def _evaluate_insertion(
     local_q = wp.quat_inverse(goal_q) * wp.transform_get_rotation(held_pose)
 
     axis = axes[variant]
+    position_axes = wp.vec3f(1.0)
+    rotation_axes = wp.vec3f(1.0)
+    if not observe:
+        included = success_axes[variant]
+        position_axes = wp.vec3f(included[0], included[1], included[2])
+        rotation_axes = wp.vec3f(included[3], included[4], included[5])
+    partial_rotation = wp.dot(rotation_axes, rotation_axes) < 3.0
     best = candidates[variant, 0]
     best_q = local_q * wp.transform_get_rotation(best)
     if mode > 0:
-        best_score = float(-2.0)
+        best_score = float(-1.0e30)
         for j in range(counts[variant]):
             candidate = candidates[variant, j]
             q = local_q * wp.transform_get_rotation(candidate)
-            # Rank equivalent unit rotations without computing inverse trigonometric functions.
-            score = wp.abs(q[3])
-            if mode >= 2:
-                score = wp.dot(wp.quat_rotate(q, axis), axis)
-            if score > best_score:
+            # Success may select a different equivalent pose from the observation.
+            score = float(0.0)
+            if partial_rotation:
+                score = -_success_rotation_score(q, axis, mode >= 2, rotation_axes)
+            else:
+                score = wp.abs(q[3])
+                if mode >= 2:
+                    score = wp.dot(wp.quat_rotate(q, axis), axis)
+            better = score > best_score
+            if not observe and wp.abs(score - best_score) <= 1.0e-12:
+                position = local_p + wp.quat_rotate(local_q, wp.transform_get_translation(candidate))
+                previous = local_p + wp.quat_rotate(local_q, wp.transform_get_translation(best))
+                position, previous = wp.cw_mul(position, position_axes), wp.cw_mul(previous, position_axes)
+                better = wp.dot(position, position) < wp.dot(previous, previous)
+            if better:
                 best_score = score
                 best = candidate
                 best_q = q
@@ -92,7 +133,9 @@ def _evaluate_insertion(
     else:
         error = float(0.0)
         x, y, z, w = best_q[0], best_q[1], best_q[2], best_q[3]
-        if mode <= 1:
+        if partial_rotation:
+            error = wp.sqrt(_success_rotation_score(best_q, axis, mode >= 2, rotation_axes))
+        elif mode <= 1:
             error = 2.0 * wp.atan2(wp.length(wp.vec3f(x, y, z)), wp.abs(w))
         else:
             rotated = wp.quat_rotate(best_q, axis)
@@ -268,7 +311,7 @@ class AssemblyVariantContext(ManagerTermBase):
         """Derive reset and grasp frames from every complete insertion candidate, never only the first offset."""
         insertion = []
         keypoints = {name: [] for name in ("held_align", "held_grasp_point", "held_grasp_middle")}
-        axes, modes, success_modes = [], [], []
+        axes, modes = [], []
         for variant in ASSEMBLY_VARIANTS:
             poses = variant.insertion_keypoint.offsets_group()
             insertion.append(poses)
@@ -287,13 +330,17 @@ class AssemblyVariantContext(ManagerTermBase):
             axis, mode = insertion_axis_and_mode(variant.insertion_keypoint, len(poses))
             axes.append(axis)
             modes.append(mode)
-            # Nut completion ignores screw phase; observations and resets retain it.
-            success_modes.append(2 if variant.seating_face_height is not None else mode)
 
         tip = self._offsets[:, _OFFSET_NAMES.index("fixed_tip")]
         assembled = self._offsets[:, _OFFSET_NAMES.index("assembled")]
         self.insertion_geometry = pack_insertion_geometry(insertion, assembled, tip, axes, modes, device)
-        self._success_modes = wp.array(success_modes, dtype=wp.int32, device=device)
+        self.success_axes = ProxyArray(
+            wp.array(
+                [[float(axis in v.success_axes) for axis in _AXES] for v in ASSEMBLY_VARIANTS],
+                dtype=wp.spatial_vectorf,
+                device=device,
+            )
+        )
         self._keypoint_tables = {}
         for name, groups in keypoints.items():
             width = max(len(group) for group in groups)
@@ -302,7 +349,7 @@ class AssemblyVariantContext(ManagerTermBase):
             self._keypoint_tables[name] = poses.to(device), counts
 
     def closest_insertion(self) -> tuple[torch.Tensor, torch.Tensor]:
-        """Return insertion position and angular error for success, ignoring nut axial yaw."""
+        """Return insertion position and angular error using each pair's selected success coordinates."""
         wp.launch(
             _evaluate_insertion,
             dim=self.num_envs,
@@ -311,8 +358,8 @@ class AssemblyVariantContext(ManagerTermBase):
                 self.fixed_asset.data.body_link_pose_w.warp,
                 self.held_asset.data.body_link_pose_w.warp,
                 wp.vec2i(0, 0),
-                *self.insertion_geometry[:-1],
-                self._success_modes,
+                *self.insertion_geometry,
+                self.success_axes.warp,
                 False,
             ],
             outputs=[None, self.insertion_progress],

@@ -145,6 +145,7 @@ class variant_progress_context(_ProgressContextBase):
             ],
             device=env.device,
         )
+        self.geometry = torch.cat((self.geometry, self.variants.success_axes.torch[:, :3]), dim=-1)
 
     def __call__(
         self,
@@ -155,10 +156,11 @@ class variant_progress_context(_ProgressContextBase):
         variant_context: str = "assembly_variants",
     ) -> torch.Tensor:
         selected_pos, error = self.variants.closest_insertion()
-        plane, lateral_limit, minimum_depth = self.geometry[self.variants.variant_ids.long()].unbind(-1)
+        geometry = self.geometry[self.variants.variant_ids.long()]
+        plane, lateral_limit, minimum_depth = geometry[:, :3].unbind(-1)
         self.euler_xy_diff.copy_(error)
-        self.xy_distance.copy_(selected_pos[:, :2].norm(dim=-1))
-        self.z_distance.copy_(selected_pos[:, 2] - plane)
+        self.xy_distance.copy_((selected_pos[:, :2] * geometry[:, 3:5]).norm(dim=-1))
+        self.z_distance.copy_((selected_pos[:, 2] - plane) * geometry[:, 5])
         bounded = minimum_depth.isfinite()
         self.orientation_aligned.copy_(torch.where(bounded, self.euler_xy_diff <= 0.025, self.euler_xy_diff < 0.025))
         self.position_centered.copy_(

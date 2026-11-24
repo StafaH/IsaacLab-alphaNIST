@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import inspect
 import re
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -101,8 +102,9 @@ def _variant_context() -> tuple[AssemblyVariantContext, _MeshAsset, _MeshAsset]:
 
 
 @pytest.mark.kitless
-def test_symmetric_insertion_uses_equivalent_keypoints_and_shared_success() -> None:
+def test_symmetric_insertion_uses_equivalent_keypoints_and_shared_success(monkeypatch) -> None:
     """Check both nut faces, seating limits and discrete peg yaw in real variant frames."""
+    import isaaclab_tasks.contrib.nist.mdp.assembly_variants as variant_runtime
     from isaaclab_tasks.contrib.nist.mdp.rewards import success_reward
     from isaaclab_tasks.contrib.nist.mdp.terminations import success_termination, variant_progress_context
     from isaaclab_tasks.utils import resolve_task_config
@@ -188,6 +190,42 @@ def test_symmetric_insertion_uses_equivalent_keypoints_and_shared_success() -> N
                 observation = observe(env, **obs_cfg.params)[:4]
                 angle = math_utils.quat_error_magnitude(observation[:, 3:], seated_observation[:, 3:])
                 torch.testing.assert_close(angle, torch.full((4,), yaw), atol=1e-6, rtol=0.0)
+
+    # Success coordinates are independent of seating geometry and apply equally to position and rotation.
+    with monkeypatch.context() as patch:
+        selected = (("x", "roll"), ("y", "pitch"), ("z", "yaw"), ())
+        patch.setattr(
+            variant_runtime,
+            "ASSEMBLY_VARIANTS",
+            tuple(replace(v, success_axes=selected[i]) if i < 4 else v for i, v in enumerate(ASSEMBLY_VARIANTS)),
+        )
+        selected_context, selected_fixed, selected_held = _variant_context()
+        selected_fixed.data, selected_held.data = fixed.data, held.data
+        patch.setattr(env.event_manager, "get_term_cfg", lambda _: SimpleNamespace(func=selected_context))
+        selected_progress = cfg.func(cfg, env)
+        for flipped in (False, True):
+            phases = torch.deg2rad(torch.tensor([93.9, 251.5, 82.9, 57.3] if flipped else [-5.2, -19.0, -7.5, -3.0]))
+            for coordinate, expected in enumerate(
+                ([False, True, True, True], [True, False, True, True], [True, True, False, True]) * 2
+            ):
+                delta = torch.zeros(4, 6)
+                delta[:, coordinate] = 0.003 if coordinate < 3 else 0.1
+                base_quat = math_utils.quat_from_euler_xyz(
+                    torch.full((4,), np.pi if flipped else 0.0), torch.zeros(4), phases
+                )
+                change = math_utils.quat_from_euler_xyz(delta[:, 3], delta[:, 4], delta[:, 5])
+                local_quat = math_utils.quat_mul(change, base_quat)
+                face = torch.cat((bolt_xy, plane[:, None]), dim=-1) + delta[:, :3]
+                offset = torch.cat((nut_xy, (upper if flipped else lower)[:, None]), dim=-1)
+                local_pos = face - math_utils.quat_apply(local_quat, offset)
+                position, rotation = math_utils.combine_frame_transforms(
+                    fixed_pos[:4], fixed_quat[:4], local_pos, local_quat
+                )
+                held_pos[:4], held_quat[:4] = position, rotation
+                selected_progress(env, **cfg.params)
+                assert selected_progress.is_success[:4].tolist() == expected, (flipped, coordinate)
+    with pytest.raises(ValueError, match="Unknown success axes"):
+        replace(ASSEMBLY_VARIANTS[0], success_axes=("typo",))
 
     # The square peg allows quarter turns. The rectangular peg and BNC allow half turns.
     assembled_pos, assembled_quat = context.apply("assembled", fixed)
@@ -350,7 +388,9 @@ def test_variant_configuration_has_one_owner() -> None:
     sampling = contrib_root / "nist" / "utils" / "sampling"
     assert not (sampling / "impl").exists()
     assert not (sampling / "state_layout.py").exists()
-    assert "grasp_keypoint" not in ASSEMBLY_VARIANTS[0].__dataclass_fields__
+    assert not {"grasp_keypoint", "success_ignore_yaw", "success_rotation_axes"}.intersection(
+        ASSEMBLY_VARIANTS[0].__dataclass_fields__
+    )
     source_root = contrib_root.parents[2]
     assert not (source_root / "isaaclab_newton" / "isaaclab_newton" / "physics" / "mjwarp_manager.py").exists()
 
