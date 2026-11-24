@@ -86,6 +86,7 @@ def _variant_context() -> tuple[AssemblyVariantContext, _MeshAsset, _MeshAsset]:
         scene={
             "fixed_asset": fixed,
             "held_asset": held,
+            "nistboard": _MeshAsset(ids),
         },
     )
     cfg = EventTermCfg(
@@ -383,13 +384,14 @@ def test_static_and_variant_event_compositions_remain_distinct() -> None:
         torch.testing.assert_close(quat, math_utils.default_orientation(32, "cpu"))
 
 
-def test_clone_strategy_only_emits_matching_pair_indices() -> None:
-    """Never seed Newton with a crossed fixed/held pair."""
+@pytest.mark.parametrize("axes", [2, 3])
+def test_clone_strategy_only_emits_matching_pair_indices(axes: int) -> None:
+    """Never seed Newton with crossed board/fixed/held geometry, including across catalog wraparound."""
     count = len(ASSEMBLY_VARIANTS)
-    chosen = _paired_clone_strategy(np.ones(count * count), 4)
-    fixed, held = np.divmod(chosen, count)
-    np.testing.assert_array_equal(fixed, held)
-    np.testing.assert_array_equal(fixed, np.arange(4))
+    chosen = _paired_clone_strategy(np.ones(count**axes), count + 3)
+    indices = np.unravel_index(chosen, (count,) * axes)
+    for asset_indices in indices:
+        np.testing.assert_array_equal(asset_indices, np.arange(count + 3) % count)
 
 
 def test_context_gathers_all_variant_geometry_from_mesh_ids() -> None:
@@ -445,6 +447,7 @@ def test_context_gathers_all_variant_geometry_from_mesh_ids() -> None:
     context.select(env_ids)
     torch.testing.assert_close(fixed.mesh_variant_ids.torch, prepared.to(torch.int32))
     torch.testing.assert_close(held.mesh_variant_ids.torch, prepared.to(torch.int32))
+    torch.testing.assert_close(context.board.mesh_variant_ids.torch, prepared.to(torch.int32))
 
 
 def test_context_defaults_selection_to_first_variant() -> None:

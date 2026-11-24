@@ -165,16 +165,18 @@ uv run --extra alphanist --extra ovrtx --with OpenEXR isaaclab train \
 
 ### Board and assembly finishes
 
-The taskboard has a satin off-white finish. Assembly pieces use steel finishes,
-and the plug receptacles use off-white plastic. These materials apply with all
+The taskboard has a satin off-white finish. Metal assembly pieces use steel finishes;
+the gear assembly and most plug receptacles use off-white plastic. The measured
+D-sub retains its authored black housing and blue riser, with metal overrides
+limited to the connector meshes. These materials apply with all
 lighting presets. OVRTX path-traced RGB shows the reflections. Warp uses the
 materials' base colors under its directional light.
 
 Each existing asset prototype samples up to 6% relative brightness variation
 and 0.025 absolute roughness variation through a `startup` event, using an
 independent stream initialized from the training seed.
-Environments that share a prototype share its finish. The board uses one
-prototype, so its finish varies across seeds. Resets and rendering reuse the
+Environments that share a prototype share its finish. The board variants reuse one
+shared material, so their finish varies across seeds. Resets and rendering reuse the
 sampled materials.
 
 ### Minimal lab appearance
@@ -516,12 +518,20 @@ uv run --no-sync python -m alpha_nist_tools.board_viewer \
 Set `ISAACSIM_ASSET_ROOT` as for training, or pass `--asset-root`. Select a task
 recipe, asset class, and assembly. **As configured** displays the board and the
 selected fixture, including additional board attachments in static gear tasks.
-**Complete-board reference** adds inactive fixtures for comparison;
-it does not modify training scenes. The optional held part uses its assembled
+All training recipes now include every fixed fixture station: inactive receptacles
+are welded into the taskboard, while the selected receptacle remains a separate
+rigid object for its existing task/contact handling. Variant resets switch the
+board, fixed part, and held part together, so the active station never acquires
+a duplicate collider. Gear tasks share one gear-base fixture. Camera recipes
+reuse the existing shared fixture materials and their modest startup variation.
+**Complete-board reference** adds any absent fixtures for comparison in custom
+recipes; it does not modify training scenes. For the complete training boards,
+it contains the same fixture stations as **As configured**. The optional held part uses its assembled
 pose. All parts use the resolved training material colors when configured, otherwise their
 authored USD colors. Inactive fixtures use the same material bank as the selected
 fixture; selection adds no color highlighting. Viser does not reproduce the
-training renderer's lighting or reflective finish.
+training renderer's lighting or reflective finish. Material base colors use the
+same linear-to-sRGB encoding as Newton.
 The viewer uses the registered configurations, reset attachment offsets,
 and USD meshes, without running physics or loading a policy.
 

@@ -60,6 +60,14 @@ class FactorySceneBase(InteractiveSceneCfg):
     robot: ArticulationCfg = RobotArticulationCfg()  # type: ignore
     dome_light = assets.DOMELIGHT_CFG
 
+    def __post_init__(self):
+        super().__post_init__()
+        from .board_fixtures import board_with_fixtures
+
+        fixed = getattr(self, "fixed_asset", None)
+        if fixed is not None:
+            self.nistboard = board_with_fixtures(self.nistboard, fixed)
+
 
 # ---------------------------------------------------------------------------
 # Nut threading (4 sizes)

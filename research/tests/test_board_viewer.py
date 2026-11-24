@@ -35,7 +35,7 @@ def test_usd_geometry_is_in_body_frame_and_excludes_hidden_colliders(tmp_path):
     assert len(meshes) == 1
     np.testing.assert_allclose(meshes[0].vertices, [(0.4, 0, 0), (0.5, 0, 0), (0.5, 0.1, 0), (0.4, 0.1, 0)], atol=1e-7)
     np.testing.assert_array_equal(meshes[0].faces, [(0, 1, 2), (0, 2, 3)])
-    np.testing.assert_allclose(meshes[0].color, (0.2, 0.4, 0.6))
+    np.testing.assert_allclose(meshes[0].color, (0.4845292, 0.6651851, 0.7977377), atol=1e-7)
 
     # The inspector must show the same configured material override as the training renderer.
     from types import SimpleNamespace
@@ -50,7 +50,11 @@ def test_usd_geometry_is_in_body_frame_and_excludes_hidden_colliders(tmp_path):
     for material in (None, PreviewSurfaceCfg(diffuse_color=(0.1, 0.1, 0.1))):
         spawn = UsdFileCfg(usd_path=str(path), visual_material=material)
         BoardViewer.add_asset(viewer, "part", spawn, (0, 0, 0), (0, 0, 0, 1))
-    assert [tuple(mesh["color"]) for mesh in captured] == [(51, 102, 153), (25, 25, 25)]
+    viewer.material_colors = {"/Looks/Calibrated": (0.1, 0.1, 0.1)}
+    for target in ("visible", "another_component"):
+        spawn = UsdFileCfg(usd_path=str(path), visual_material_bindings={target: "/Looks/Calibrated"})
+        BoardViewer.add_asset(viewer, "part", spawn, (0, 0, 0), (0, 0, 0, 1))
+    assert [tuple(mesh["color"]) for mesh in captured] == [(123, 169, 203), (89, 89, 89), (89, 89, 89), (123, 169, 203)]
 
 
 def test_bench_preview_accepts_procedural_cuboids():

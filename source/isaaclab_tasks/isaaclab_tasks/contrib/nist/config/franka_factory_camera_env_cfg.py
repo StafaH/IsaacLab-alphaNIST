@@ -65,7 +65,13 @@ from .camera_cfg import (
 )
 from .franka_factory_cfg import FrankaActionsCfg
 from .lab_bench_cfg import LAB_GROUND_CFG, LAB_LIGHTING_CFG, LAB_MOUNT_BOARD_CFG, LAB_TABLE_CFG, LAB_TASKBOARD_CENTER
-from .lab_material_cfg import BOARD_SURFACE, FIXED_ASSET_MATERIALS, STEEL_SURFACE
+from .lab_material_cfg import (
+    BOARD_SURFACE,
+    FIXED_ASSET_MATERIALS,
+    PLASTIC_SURFACE,
+    STEEL_SURFACE,
+    asset_material_bindings,
+)
 
 _VARIANT_SCENE = FactoryVariantSceneCfg()
 
@@ -159,7 +165,7 @@ class FrankaFactoryTrainingSceneCfg(FactoryVariantSceneCfg):
         channels=("color", "roughness"),
     )
     held_gear_mesh_small_material = VisualMaterialCfg(
-        prim_path="/World/AlphaNistHeld_gear_mesh_small", spawn=STEEL_SURFACE, channels=("color", "roughness")
+        prim_path="/World/AlphaNistHeld_gear_mesh_small", spawn=PLASTIC_SURFACE, channels=("color", "roughness")
     )
     fixed_gear_mesh_medium_material = VisualMaterialCfg(
         prim_path="/World/AlphaNistFixed_gear_mesh_medium",
@@ -167,7 +173,7 @@ class FrankaFactoryTrainingSceneCfg(FactoryVariantSceneCfg):
         channels=("color", "roughness"),
     )
     held_gear_mesh_medium_material = VisualMaterialCfg(
-        prim_path="/World/AlphaNistHeld_gear_mesh_medium", spawn=STEEL_SURFACE, channels=("color", "roughness")
+        prim_path="/World/AlphaNistHeld_gear_mesh_medium", spawn=PLASTIC_SURFACE, channels=("color", "roughness")
     )
     fixed_gear_mesh_large_material = VisualMaterialCfg(
         prim_path="/World/AlphaNistFixed_gear_mesh_large",
@@ -175,7 +181,7 @@ class FrankaFactoryTrainingSceneCfg(FactoryVariantSceneCfg):
         channels=("color", "roughness"),
     )
     held_gear_mesh_large_material = VisualMaterialCfg(
-        prim_path="/World/AlphaNistHeld_gear_mesh_large", spawn=STEEL_SURFACE, channels=("color", "roughness")
+        prim_path="/World/AlphaNistHeld_gear_mesh_large", spawn=PLASTIC_SURFACE, channels=("color", "roughness")
     )
     fixed_rod_insert_4mm_material = VisualMaterialCfg(
         prim_path="/World/AlphaNistFixed_rod_insert_4mm",
@@ -280,13 +286,26 @@ class FrankaFactoryTrainingSceneCfg(FactoryVariantSceneCfg):
     )
     nistboard = _VARIANT_SCENE.nistboard.replace(
         spawn=_VARIANT_SCENE.nistboard.spawn.replace(
-            visual_material=None, visual_material_bindings={"": "/World/AlphaNistBoard"}
+            assets_cfg=[
+                source.replace(
+                    visual_material=None,
+                    visual_material_bindings={"": "/World/AlphaNistBoard"},
+                    fixture_material_bindings={
+                        name: asset_material_bindings(name, f"/World/AlphaNistFixed_{name}")
+                        for name in ASSEMBLY_VARIANT_NAMES
+                    },
+                )
+                for source in _VARIANT_SCENE.nistboard.spawn.assets_cfg
+            ]
         )
     )
     fixed_asset = _VARIANT_SCENE.fixed_asset.replace(
         spawn=_VARIANT_SCENE.fixed_asset.spawn.replace(
             assets_cfg=[
-                source.replace(visual_material=None, visual_material_bindings={"": f"/World/AlphaNistFixed_{name}"})
+                source.replace(
+                    visual_material=None,
+                    visual_material_bindings=asset_material_bindings(name, f"/World/AlphaNistFixed_{name}"),
+                )
                 for name, source in zip(
                     ASSEMBLY_VARIANT_NAMES, _VARIANT_SCENE.fixed_asset.spawn.assets_cfg, strict=True
                 )
@@ -296,7 +315,10 @@ class FrankaFactoryTrainingSceneCfg(FactoryVariantSceneCfg):
     held_asset = _VARIANT_SCENE.held_asset.replace(
         spawn=_VARIANT_SCENE.held_asset.spawn.replace(
             assets_cfg=[
-                source.replace(visual_material=None, visual_material_bindings={"": f"/World/AlphaNistHeld_{name}"})
+                source.replace(
+                    visual_material=None,
+                    visual_material_bindings=asset_material_bindings(name, f"/World/AlphaNistHeld_{name}", held=True),
+                )
                 for name, source in zip(ASSEMBLY_VARIANT_NAMES, _VARIANT_SCENE.held_asset.spawn.assets_cfg, strict=True)
             ]
         )

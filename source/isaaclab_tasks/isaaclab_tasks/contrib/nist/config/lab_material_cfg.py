@@ -7,7 +7,8 @@
 
 from isaaclab.sim import PreviewSurfaceCfg
 
-BOARD_SURFACE = PreviewSurfaceCfg(diffuse_color=(0.62, 0.62, 0.59), roughness=0.34)
+BOARD_SURFACE = PreviewSurfaceCfg(diffuse_color=(0.86, 0.85, 0.81), roughness=0.34)
+PLASTIC_SURFACE = PreviewSurfaceCfg(diffuse_color=(0.86, 0.85, 0.81), roughness=0.42)
 SOCKET_SURFACE = PreviewSurfaceCfg(diffuse_color=(0.78, 0.75, 0.68), roughness=0.41)
 STEEL_SURFACE = PreviewSurfaceCfg(diffuse_color=(0.56, 0.58, 0.60), roughness=0.27, metallic=0.90)
 DARK_STEEL_SURFACE = PreviewSurfaceCfg(diffuse_color=(0.25, 0.25, 0.24), roughness=0.30, metallic=0.85)
@@ -18,9 +19,9 @@ FIXED_ASSET_MATERIALS = {
     "nut_thread_m8": DARK_STEEL_SURFACE,
     "nut_thread_m12": DARK_STEEL_SURFACE,
     "nut_thread_m16": DARK_STEEL_SURFACE,
-    "gear_mesh_small": STEEL_SURFACE,
-    "gear_mesh_medium": STEEL_SURFACE,
-    "gear_mesh_large": STEEL_SURFACE,
+    "gear_mesh_small": PLASTIC_SURFACE,
+    "gear_mesh_medium": PLASTIC_SURFACE,
+    "gear_mesh_large": PLASTIC_SURFACE,
     "rod_insert_4mm": STEEL_SURFACE,
     "rod_insert_8mm": STEEL_SURFACE,
     "rod_insert_12mm": STEEL_SURFACE,
@@ -32,6 +33,19 @@ FIXED_ASSET_MATERIALS = {
     "usba": SOCKET_SURFACE,
     "waterproof": SOCKET_SURFACE,
     "bnc": SOCKET_SURFACE,
-    "dsub": SOCKET_SURFACE,
+    "dsub": STEEL_SURFACE,
     "rj45": SOCKET_SURFACE,
 }
+
+
+def asset_material_bindings(name: str, material_path: str, *, held: bool = False) -> dict[str, str]:
+    """Calibrate metal meshes without overriding the measured D-sub housing and blue riser."""
+    if name != "dsub":
+        return {"": material_path}
+    if held:
+        parent = "connector/d_sub_male"
+        meshes = ("mesh99_0205", "mesh99_0204", "mesh99_0203", "mesh99_0202", "mesh99_0201")
+    else:
+        parent = "connector/d_sub_female_connector"
+        meshes = ("mesh793", "mesh792", "mesh791")
+    return {f"{parent}/{mesh}": material_path for mesh in meshes}
