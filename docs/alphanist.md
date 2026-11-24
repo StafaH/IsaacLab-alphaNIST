@@ -518,7 +518,7 @@ recipe, asset class, and assembly. **As configured** displays the board and the
 selected fixture, including additional board attachments in static gear tasks.
 **Complete-board reference** adds inactive fixtures for comparison;
 it does not modify training scenes. The optional held part uses its assembled
-pose. All parts retain their configured or authored colors, without selection highlighting.
+pose. All USD parts retain their authored colors, without training material overrides or selection highlighting.
 The viewer uses the registered configurations, reset attachment offsets,
 and USD meshes, without running physics or loading a policy.
 

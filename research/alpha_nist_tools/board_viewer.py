@@ -242,20 +242,18 @@ class BoardViewer:
     def add_asset(self, prefix, spawn, position, quaternion):
         rotation = Rotation.from_quat(quaternion)
         wxyz = rotation.as_quat()[[3, 0, 1, 2]]
-        material = getattr(spawn, "visual_material", None)
-        binding = getattr(spawn, "visual_material_bindings", {}).get("")
-        override = getattr(material, "diffuse_color", None) or self.material_colors.get(binding)
         from isaaclab.sim import CuboidCfg
 
         if isinstance(spawn, CuboidCfg):
             import trimesh
 
             box = trimesh.creation.box(extents=spawn.size)
-            meshes = (Mesh(box.vertices, box.faces, (0.4, 0.35, 0.3)),)
+            material = getattr(spawn, "visual_material", None)
+            color = getattr(material, "diffuse_color", None) or (0.4, 0.35, 0.3)
+            meshes = (Mesh(box.vertices, box.faces, color),)
         else:
             meshes = read_meshes(spawn.usd_path)[0]
         for index, mesh in enumerate(meshes):
-            color = override or mesh.color
             self.handles.append(
                 self.server.scene.add_mesh_simple(
                     f"/board/{prefix}/{index}",
@@ -263,7 +261,7 @@ class BoardViewer:
                     mesh.faces,
                     position=position,
                     wxyz=wxyz,
-                    color=tuple(np.clip(np.asarray(color) * 255, 0, 255).astype(np.uint8)),
+                    color=tuple(np.clip(np.asarray(mesh.color) * 255, 0, 255).astype(np.uint8)),
                     side="double",
                 )
             )
@@ -279,11 +277,6 @@ class BoardViewer:
         variant = self.catalog.variants[name]
         scene, fixed, held = self.catalog.sources(self.task.value, name)
         board = scene.nistboard
-        self.material_colors = {
-            value.prim_path: value.spawn.diffuse_color
-            for value in vars(scene).values()
-            if getattr(getattr(value, "spawn", None), "diffuse_color", None) is not None
-        }
         position, rotation = np.asarray(board.init_state.pos), Rotation.from_quat(board.init_state.rot)
         self.center = position + rotation.apply(NIST_BOARD_CFG.nist_board_center.pos)
         self.add_asset("plate", board.spawn, position, rotation.as_quat())
