@@ -971,26 +971,13 @@ def test_teacher_preserves_privileged_actor_and_visual_reset_distribution():
     default_spawn = UsdFileCfg(usd_path="unused.usd")
 
     assert type(teacher.scene.table.spawn.visual_material) is PreviewSurfaceCfg
-    assert teacher.scene.board_material.spawn.diffuse_color == (0.62, 0.62, 0.59)
+    # The same upstream-authored materials must reach teacher and visual recipes.
     for name in ("nistboard", "fixed_asset", "held_asset"):
-        spawn = getattr(teacher.scene, name).spawn
-        sources = spawn.assets_cfg if name in ("fixed_asset", "held_asset") else (spawn,)
-        for source in sources:
-            assert source.func == default_spawn.func and source.visual_material is None
-            assert source.visual_material_bindings[""].startswith("/World/AlphaNist")
-    for name in ASSEMBLY_VARIANT_NAMES:
-        material = getattr(teacher.scene, f"fixed_{name}_material").spawn
-        if name.startswith("nut_thread_"):
-            assert material.diffuse_color == (0.25, 0.25, 0.24) and material.metallic == 0.85
-        elif name in ("usba", "waterproof", "bnc", "dsub", "rj45"):
-            assert material.diffuse_color == (0.78, 0.75, 0.68) and material.metallic == 0.0
-        else:
-            assert material.diffuse_color == (0.56, 0.58, 0.60) and material.metallic == 0.90
-        held = getattr(teacher.scene, f"held_{name}_material").spawn
-        assert held.diffuse_color == (0.56, 0.58, 0.60) and held.roughness == 0.27 and held.metallic == 0.90
-    event = teacher.events.randomize_materials
-    assert event.mode == "startup" and len(event.params["materials"]) == 41
-    assert event.params["operation"] == {"color": "scale", "roughness": "add"}
+        for source in getattr(teacher.scene, name).spawn.assets_cfg:
+            assert source.visual_material is None
+            assert not source.visual_material_bindings
+            if name != "nistboard":
+                assert source.func == default_spawn.func
     assert teacher.scene.eye is None
     assert not hasattr(teacher.observations, "vision")
     assert not hasattr(teacher.actions, "gaze")
@@ -1020,7 +1007,6 @@ def test_installed_task_discovery_keeps_isaaclab_as_alphanist_owner():
     from isaaclab.cli import load_external_tasks
 
     from isaaclab_tasks.contrib.nist.config import franka_factory_camera_env_cfg as vision_cfg
-    from isaaclab_tasks.contrib.nist.config import lab_material_cfg
     from isaaclab_tasks.contrib.nist.config.franka_factory_camera_env_cfg import FactoryFoveatedOracleEnvCfg
     from isaaclab_tasks.contrib.nist.mdp import realistic_lighting
     from isaaclab_tasks.contrib.nist.renderers import lab_panorama
@@ -1032,10 +1018,6 @@ def test_installed_task_discovery_keeps_isaaclab_as_alphanist_owner():
     assert isinstance(cfg, FactoryFoveatedOracleEnvCfg)
     assert not hasattr(vision_cfg, "_with_measured_lab")
     assert not hasattr(vision_cfg, "_camera_presets")
-    assert not hasattr(lab_material_cfg, "LabSurfaceCfg")
-    assert not hasattr(lab_material_cfg, "spawn_lab_surface")
-    assert "brightness_variation" not in lab_material_cfg.STEEL_SURFACE.__dataclass_fields__
-    assert "roughness_variation" not in lab_material_cfg.STEEL_SURFACE.__dataclass_fields__
 
     assert not hasattr(realistic_lighting, "spawn_realistic_lab_lights")
     assert not hasattr(vision_cfg.FactoryCameraEventCfg(), "realistic_lab_lights")

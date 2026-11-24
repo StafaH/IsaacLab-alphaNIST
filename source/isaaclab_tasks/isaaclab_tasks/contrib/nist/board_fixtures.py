@@ -29,7 +29,6 @@ def fixture_sources(cfg):
         seen.add(source)
         if variant.name == cfg.active_fixture:
             continue
-        bindings = cfg.fixture_material_bindings.get(variant.name, {})
         spawn = variant.fixed_asset.spawn.replace(
             collision_props=cfg.fixture_collision_props,
             physics_material=cfg.fixture_physics_material,
@@ -38,8 +37,6 @@ def fixture_sources(cfg):
             articulation_props=None,
             activate_contact_sensors=False,
             make_uninstanceable=True,
-            visual_material=None,
-            visual_material_bindings=bindings,
         )
         yield variant.name, spawn, variant.board_offset
 
@@ -85,7 +82,6 @@ class BoardWithFixturesCfg(sim_utils.UsdFileCfg):
     active_fixture: str = ""
     fixture_collision_props: sim_utils.CollisionPropertiesCfg | None = None
     fixture_physics_material: sim_utils.RigidBodyMaterialCfg | None = None
-    fixture_material_bindings: dict[str, dict[str, str]] = {}
 
 
 def board_with_fixtures(board: RigidObjectCfg, active_fixed: RigidObjectCfg) -> RigidObjectCfg:

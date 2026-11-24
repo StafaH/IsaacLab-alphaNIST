@@ -9,7 +9,7 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from pxr import Gf, Usd, UsdGeom, UsdPhysics, UsdShade
+from pxr import Gf, Sdf, Usd, UsdGeom, UsdPhysics, UsdShade
 
 from isaaclab.assets import RigidObjectCfg
 from isaaclab.sim import UsdFileCfg, use_stage
@@ -35,6 +35,12 @@ def test_compound_board_keeps_inactive_collisions_without_duplicate_targets(tmp_
         shape = UsdGeom.Cube.Define(stage, "/Asset/Body/Shape")
         shape.CreateSizeAttr(0.01)
         UsdPhysics.CollisionAPI.Apply(shape.GetPrim())
+        material = UsdShade.Material.Define(stage, "/Asset/Looks/Finish")
+        shader = UsdShade.Shader.Define(stage, "/Asset/Looks/Finish/Shader")
+        shader.CreateIdAttr("UsdPreviewSurface")
+        shader.CreateInput("diffuseColor", Sdf.ValueTypeNames.Color3f).Set(Gf.Vec3f(0.2, 0.5, 0.9))
+        material.CreateSurfaceOutput().ConnectToSource(shader.ConnectableAPI(), "surface")
+        UsdShade.MaterialBindingAPI.Apply(shape.GetPrim()).Bind(material)
         stage.GetRootLayer().Save()
         return RigidObjectCfg(prim_path="/Unused", spawn=UsdFileCfg(usd_path=str(path)))
 
@@ -47,7 +53,7 @@ def test_compound_board_keeps_inactive_collisions_without_duplicate_targets(tmp_
     monkeypatch.setattr(catalog, "ASSEMBLY_VARIANTS", variants)
     stage = Usd.Stage.CreateInMemory()
     with use_stage(stage):
-        for name in ("Board", "Fixture"):
+        for name in ("Board",):
             UsdShade.Material.Define(stage, f"/Looks/{name}")
         for active, excluded, included, expected_x in (
             (first, "socket", "gear_small", 0.2),
@@ -55,7 +61,6 @@ def test_compound_board_keeps_inactive_collisions_without_duplicate_targets(tmp_
         ):
             spawn = board_with_fixtures(board, active).spawn.replace(
                 visual_material_bindings={"": "/Looks/Board"},
-                fixture_material_bindings={"socket": {"": "/Looks/Fixture"}, "gear_small": {"": "/Looks/Fixture"}},
             )
             root_path = f"/Board_{excluded}"
             root = spawn.func(root_path, spawn)
@@ -68,7 +73,7 @@ def test_compound_board_keeps_inactive_collisions_without_duplicate_targets(tmp_
             assert any(prim.HasAPI(UsdPhysics.CollisionAPI) for prim in Usd.PrimRange(fixture))
             fixture_shape = stage.GetPrimAtPath(f"{fixture.GetPath()}/Body/Shape")
             material, _ = UsdShade.MaterialBindingAPI(fixture_shape).ComputeBoundMaterial()
-            assert str(material.GetPath()) == "/Looks/Fixture"
+            assert str(material.GetPath()) == f"{fixture.GetPath()}/Looks/Finish"
             board_shape = stage.GetPrimAtPath(f"{root_path}/Body/Shape")
             material, _ = UsdShade.MaterialBindingAPI(board_shape).ComputeBoundMaterial()
             assert str(material.GetPath()) == "/Looks/Board"
