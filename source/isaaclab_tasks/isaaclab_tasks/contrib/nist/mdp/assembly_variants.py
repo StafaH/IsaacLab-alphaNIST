@@ -15,7 +15,6 @@ import warp as wp
 
 import isaaclab.utils.math as math_utils
 from isaaclab.managers import EventTermCfg, ManagerTermBase, SceneEntityCfg
-from isaaclab.utils.warp import ProxyArray
 
 from ..assembly_keypoints import KeyPointCfg, SymmetryOffsets
 from ..assembly_profile import AssemblyProfile
@@ -67,6 +66,7 @@ def _evaluate_insertion(
     axes: wp.array(dtype=wp.vec3f),
     modes: wp.array(dtype=wp.int32),
     success_axes: wp.array(dtype=wp.spatial_vectorf),
+    seating_planes: wp.array(dtype=float),
     observe: bool,
     observations: wp.array(dtype=wp.transformf),
     progress: wp.array(dtype=wp.vec4f),
@@ -87,10 +87,12 @@ def _evaluate_insertion(
     axis = axes[variant]
     position_axes = wp.vec3f(1.0)
     rotation_axes = wp.vec3f(1.0)
+    seating = wp.vec3f(0.0)
     if not observe:
         included = success_axes[variant]
         position_axes = wp.vec3f(included[0], included[1], included[2])
         rotation_axes = wp.vec3f(included[3], included[4], included[5])
+        seating = wp.vec3f(0.0, 0.0, seating_planes[variant])
     partial_rotation = wp.dot(rotation_axes, rotation_axes) < 3.0
     best = candidates[variant, 0]
     best_q = local_q * wp.transform_get_rotation(best)
@@ -111,7 +113,8 @@ def _evaluate_insertion(
             if not observe and wp.abs(score - best_score) <= 1.0e-12:
                 position = local_p + wp.quat_rotate(local_q, wp.transform_get_translation(candidate))
                 previous = local_p + wp.quat_rotate(local_q, wp.transform_get_translation(best))
-                position, previous = wp.cw_mul(position, position_axes), wp.cw_mul(previous, position_axes)
+                position = wp.cw_mul(position - seating, position_axes)
+                previous = wp.cw_mul(previous - seating, position_axes)
                 better = wp.dot(position, position) < wp.dot(previous, previous)
             if better:
                 best_score = score
@@ -140,6 +143,8 @@ def _evaluate_insertion(
         else:
             rotated = wp.quat_rotate(best_q, axis)
             error = wp.atan2(wp.length(wp.cross(rotated, axis)), wp.dot(rotated, axis))
+        # Apply each pair's selected coordinates here; termination consumes the resulting errors directly.
+        pos = wp.cw_mul(pos - seating, position_axes)
         progress[env_id] = wp.vec4f(pos[0], pos[1], pos[2], error)
 
 
@@ -243,6 +248,19 @@ class AssemblyVariantContext(ManagerTermBase):
             for variant in ASSEMBLY_VARIANTS
         )
         self._prepare_symmetry(env.device)
+        self.success_axes = wp.array(
+            [[float(axis in v.success_axes) for axis in _AXES] for v in ASSEMBLY_VARIANTS],
+            dtype=wp.spatial_vectorf,
+            device=env.device,
+        )
+        self.seating_planes = wp.array(
+            [
+                0.0 if v.seating_face_height is None else v.seating_face_height - v.held_align.pos[2]
+                for v in ASSEMBLY_VARIANTS
+            ],
+            dtype=float,
+            device=env.device,
+        )
         self.insertion_progress = wp.empty(env.num_envs, dtype=wp.vec4f, device=env.device)
         self.insertion_progress_torch = wp.to_torch(self.insertion_progress)
         self._next_variant_ids = torch.zeros(env.num_envs, dtype=torch.int32, device=env.device)
@@ -334,13 +352,6 @@ class AssemblyVariantContext(ManagerTermBase):
         tip = self._offsets[:, _OFFSET_NAMES.index("fixed_tip")]
         assembled = self._offsets[:, _OFFSET_NAMES.index("assembled")]
         self.insertion_geometry = pack_insertion_geometry(insertion, assembled, tip, axes, modes, device)
-        self.success_axes = ProxyArray(
-            wp.array(
-                [[float(axis in v.success_axes) for axis in _AXES] for v in ASSEMBLY_VARIANTS],
-                dtype=wp.spatial_vectorf,
-                device=device,
-            )
-        )
         self._keypoint_tables = {}
         for name, groups in keypoints.items():
             width = max(len(group) for group in groups)
@@ -348,8 +359,8 @@ class AssemblyVariantContext(ManagerTermBase):
             counts = torch.tensor([len(group) for group in groups], device=device)
             self._keypoint_tables[name] = poses.to(device), counts
 
-    def closest_insertion(self) -> tuple[torch.Tensor, torch.Tensor]:
-        """Return insertion position and angular error using each pair's selected success coordinates."""
+    def insertion_errors(self) -> tuple[torch.Tensor, torch.Tensor]:
+        """Return seating-relative position and angular errors over each pair's selected success coordinates."""
         wp.launch(
             _evaluate_insertion,
             dim=self.num_envs,
@@ -359,7 +370,8 @@ class AssemblyVariantContext(ManagerTermBase):
                 self.held_asset.data.body_link_pose_w.warp,
                 wp.vec2i(0, 0),
                 *self.insertion_geometry,
-                self.success_axes.warp,
+                self.success_axes,
+                self.seating_planes,
                 False,
             ],
             outputs=[None, self.insertion_progress],

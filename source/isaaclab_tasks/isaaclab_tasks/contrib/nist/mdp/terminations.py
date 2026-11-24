@@ -138,14 +138,11 @@ class variant_progress_context(_ProgressContextBase):
         self.variants = assembly_variant_context(env, cfg.params.get("variant_context", "assembly_variants"))
         self.geometry = torch.tensor(
             [
-                (0.0, 0.0025, -float("inf"))
-                if v.seating_face_height is None
-                else (v.seating_face_height - v.held_align.pos[2], 0.0005, -0.0005)
+                (0.0025, -float("inf")) if v.seating_face_height is None else (0.0005, -0.0005)
                 for v in ASSEMBLY_VARIANTS
             ],
             device=env.device,
         )
-        self.geometry = torch.cat((self.geometry, self.variants.success_axes.torch[:, :3]), dim=-1)
 
     def __call__(
         self,
@@ -155,12 +152,11 @@ class variant_progress_context(_ProgressContextBase):
         fixed_asset_cfg: SceneEntityCfg,
         variant_context: str = "assembly_variants",
     ) -> torch.Tensor:
-        selected_pos, error = self.variants.closest_insertion()
-        geometry = self.geometry[self.variants.variant_ids.long()]
-        plane, lateral_limit, minimum_depth = geometry[:, :3].unbind(-1)
+        position_error, error = self.variants.insertion_errors()
+        lateral_limit, minimum_depth = self.geometry[self.variants.variant_ids.long()].unbind(-1)
         self.euler_xy_diff.copy_(error)
-        self.xy_distance.copy_((selected_pos[:, :2] * geometry[:, 3:5]).norm(dim=-1))
-        self.z_distance.copy_((selected_pos[:, 2] - plane) * geometry[:, 5])
+        self.xy_distance.copy_(position_error[:, :2].norm(dim=-1))
+        self.z_distance.copy_(position_error[:, 2])
         bounded = minimum_depth.isfinite()
         self.orientation_aligned.copy_(torch.where(bounded, self.euler_xy_diff <= 0.025, self.euler_xy_diff < 0.025))
         self.position_centered.copy_(

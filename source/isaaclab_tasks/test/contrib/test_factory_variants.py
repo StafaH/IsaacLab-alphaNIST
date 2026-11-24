@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import inspect
 import re
-from dataclasses import replace
+from dataclasses import MISSING, replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -391,6 +391,9 @@ def test_variant_configuration_has_one_owner() -> None:
     assert not {"grasp_keypoint", "success_ignore_yaw", "success_rotation_axes"}.intersection(
         ASSEMBLY_VARIANTS[0].__dataclass_fields__
     )
+    assert factory_variants.AssemblyVariant.__dataclass_fields__["success_axes"].default is MISSING
+    axes_parameter = inspect.signature(factory_variants._make_variant).parameters["success_axes"]
+    assert axes_parameter.default is inspect.Parameter.empty
     source_root = contrib_root.parents[2]
     assert not (source_root / "isaaclab_newton" / "isaaclab_newton" / "physics" / "mjwarp_manager.py").exists()
 
