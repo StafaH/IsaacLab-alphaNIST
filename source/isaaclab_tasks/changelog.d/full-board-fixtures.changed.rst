@@ -5,5 +5,6 @@
   removed whole-asset palette overrides.
 * Matched the dark pegs and nuts, black USB-A, blue RJ45 socket, and light connector
   plug finishes to the measured board comparison.
+* Preserved startup board friction and restitution across variant switches and reset-bank restores.
 * Normalized assembly rigid-body roots without changing geometry or attachment frames, fixing
   OVRTX placement across the assembly catalog and updating contact sensor paths accordingly.

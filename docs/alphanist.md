@@ -189,10 +189,10 @@ uv run --extra alphanist-research python -m alpha_nist_tools.render_boards \
 These checks hide the robot, place the selected part at its assembled pose, and
 save RGB, albedo and instance masks. They reject missing parts, legacy yellow role
 colors, and silhouettes outside the camera projection of the authored geometry.
-Add `--complete-board --view top` instead of `--all` to inspect every held piece
+Use `--complete-board` in place of `--all` to inspect every held piece
 assembled together on one board, including all three gears. This display-only
-composition retains the training asset materials and attachment poses. The top
-view avoids occlusion of small pegs by the taller connectors in the calibrated
+composition retains the training asset materials and attachment poses. The default
+top view avoids occlusion of small pegs by the taller connectors in the calibrated
 camera view; images remain at the native 1920 × 1080 raster.
 `ALPHANIST_RENDER_TESTS=1` enables the paired GPU regression in
 `research/tests/test_board_rendering.py`. This validates posed previews;

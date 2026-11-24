@@ -50,9 +50,13 @@ def main():
     )
     parser.add_argument("--width", type=int, default=1920)
     parser.add_argument("--height", type=int, default=1080)
-    parser.add_argument("--view", choices=("calibrated", "top"), default="calibrated")
+    parser.add_argument(
+        "--view", choices=("calibrated", "top"), help="Defaults to top for the complete board and calibrated otherwise"
+    )
     add_launcher_args(parser)
     args = parser.parse_args()
+    if args.view is None:
+        args.view = "top" if args.complete_board else "calibrated"
     if args.all:
         args.assemblies = ASSEMBLY_VARIANT_NAMES
     if args.complete_board:

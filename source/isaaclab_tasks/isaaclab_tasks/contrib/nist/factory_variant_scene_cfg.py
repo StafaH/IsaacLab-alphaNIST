@@ -52,9 +52,10 @@ class FactoryVariantSceneCfg(InteractiveSceneCfg):
     ground = assets.GROUND_CFG
     table = assets.TABLE_CFG
     nistboard = assets.NISTBOARD_CFG.replace(
+        class_type="isaaclab_tasks.contrib.nist.variant_taskboard:VariantTaskboard",
         spawn=_variant_spawner(
             tuple(board_with_fixtures(assets.NISTBOARD_CFG, v.fixed_asset) for v in ASSEMBLY_VARIANTS)
-        )
+        ),
     )
     robot: ArticulationCfg = resolve_presets(RobotArticulationCfg(), selected=("newton_mjwarp",))  # type: ignore
     fixed_asset = RigidObjectCfg(
