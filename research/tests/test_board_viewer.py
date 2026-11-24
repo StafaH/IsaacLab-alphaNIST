@@ -36,3 +36,20 @@ def test_usd_geometry_is_in_body_frame_and_excludes_hidden_colliders(tmp_path):
     np.testing.assert_allclose(meshes[0].vertices, [(0.4, 0, 0), (0.5, 0, 0), (0.5, 0.1, 0), (0.4, 0.1, 0)], atol=1e-7)
     np.testing.assert_array_equal(meshes[0].faces, [(0, 1, 2), (0, 2, 3)])
     np.testing.assert_allclose(meshes[0].color, (0.2, 0.4, 0.6))
+
+
+def test_bench_preview_accepts_procedural_cuboids():
+    """The measured mounting board is a CuboidCfg, without USD-specific path or scale fields."""
+    from types import SimpleNamespace
+
+    from alpha_nist_tools.board_viewer import BoardViewer
+
+    from isaaclab.sim import CuboidCfg
+
+    captured = []
+    scene = SimpleNamespace(add_mesh_simple=lambda *args, **kwargs: captured.append((args, kwargs)))
+    viewer = SimpleNamespace(server=SimpleNamespace(scene=scene), handles=[])
+    BoardViewer.add_asset(viewer, "mount", CuboidCfg(size=(0.9, 0.7, 0.01)), (0, 0, 0), (0, 0, 0, 1))
+    vertices = captured[0][0][1]
+    np.testing.assert_allclose(vertices.max(0) - vertices.min(0), (0.9, 0.7, 0.01))
+    assert captured[0][1]["position"] == (0, 0, 0)

@@ -244,12 +244,21 @@ class BoardViewer:
         wxyz = rotation.as_quat()[[3, 0, 1, 2]]
         material = getattr(spawn, "visual_material", None)
         override = getattr(material, "diffuse_color", None)
-        for index, mesh in enumerate(read_meshes(spawn.usd_path)[0]):
+        from isaaclab.sim import CuboidCfg
+
+        if isinstance(spawn, CuboidCfg):
+            import trimesh
+
+            box = trimesh.creation.box(extents=spawn.size)
+            meshes = (Mesh(box.vertices, box.faces, (0.4, 0.35, 0.3)),)
+        else:
+            meshes = read_meshes(spawn.usd_path)[0]
+        for index, mesh in enumerate(meshes):
             color = tint or override or mesh.color
             self.handles.append(
                 self.server.scene.add_mesh_simple(
                     f"/board/{prefix}/{index}",
-                    mesh.vertices * np.asarray(spawn.scale or (1.0, 1.0, 1.0)),
+                    mesh.vertices * np.asarray(getattr(spawn, "scale", None) or (1.0, 1.0, 1.0)),
                     mesh.faces,
                     position=position,
                     wxyz=wxyz,
@@ -331,8 +340,14 @@ class BoardViewer:
             self.commands.get_nowait()
             changed = True
         if changed:
-            with self.server.atomic():
-                self.render()
+            try:
+                with self.server.atomic():
+                    self.render()
+            except Exception as error:
+                import logging
+
+                logging.getLogger(__name__).exception("Board preview failed")
+                self.status.content = f"Preview failed: {error}. Select another recipe or disable the last option."
 
 
 def main():
