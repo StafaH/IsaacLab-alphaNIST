@@ -518,7 +518,10 @@ recipe, asset class, and assembly. **As configured** displays the board and the
 selected fixture, including additional board attachments in static gear tasks.
 **Complete-board reference** adds inactive fixtures for comparison;
 it does not modify training scenes. The optional held part uses its assembled
-pose. All USD parts retain their authored colors, without training material overrides or selection highlighting.
+pose. All parts use the resolved training material colors when configured, otherwise their
+authored USD colors. Inactive fixtures use the same material bank as the selected
+fixture; selection adds no color highlighting. Viser does not reproduce the
+training renderer's lighting or reflective finish.
 The viewer uses the registered configurations, reset attachment offsets,
 and USD meshes, without running physics or loading a policy.
 

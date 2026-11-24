@@ -37,7 +37,7 @@ def test_usd_geometry_is_in_body_frame_and_excludes_hidden_colliders(tmp_path):
     np.testing.assert_array_equal(meshes[0].faces, [(0, 1, 2), (0, 2, 3)])
     np.testing.assert_allclose(meshes[0].color, (0.2, 0.4, 0.6))
 
-    # Selecting a training recipe must not recolor the authored USD mesh.
+    # The inspector must show the same configured material override as the training renderer.
     from types import SimpleNamespace
 
     from alpha_nist_tools.board_viewer import BoardViewer
@@ -46,11 +46,11 @@ def test_usd_geometry_is_in_body_frame_and_excludes_hidden_colliders(tmp_path):
 
     captured = []
     scene = SimpleNamespace(add_mesh_simple=lambda *args, **kwargs: captured.append(kwargs))
-    viewer = SimpleNamespace(server=SimpleNamespace(scene=scene), handles=[])
+    viewer = SimpleNamespace(server=SimpleNamespace(scene=scene), handles=[], material_colors={})
     for material in (None, PreviewSurfaceCfg(diffuse_color=(0.1, 0.1, 0.1))):
         spawn = UsdFileCfg(usd_path=str(path), visual_material=material)
         BoardViewer.add_asset(viewer, "part", spawn, (0, 0, 0), (0, 0, 0, 1))
-    assert [tuple(mesh["color"]) for mesh in captured] == [(51, 102, 153), (51, 102, 153)]
+    assert [tuple(mesh["color"]) for mesh in captured] == [(51, 102, 153), (25, 25, 25)]
 
 
 def test_bench_preview_accepts_procedural_cuboids():
@@ -63,7 +63,7 @@ def test_bench_preview_accepts_procedural_cuboids():
 
     captured = []
     scene = SimpleNamespace(add_mesh_simple=lambda *args, **kwargs: captured.append((args, kwargs)))
-    viewer = SimpleNamespace(server=SimpleNamespace(scene=scene), handles=[])
+    viewer = SimpleNamespace(server=SimpleNamespace(scene=scene), handles=[], material_colors={})
     BoardViewer.add_asset(viewer, "mount", CuboidCfg(size=(0.9, 0.7, 0.01)), (0, 0, 0), (0, 0, 0, 1))
     vertices = captured[0][0][1]
     np.testing.assert_allclose(vertices.max(0) - vertices.min(0), (0.9, 0.7, 0.01))
