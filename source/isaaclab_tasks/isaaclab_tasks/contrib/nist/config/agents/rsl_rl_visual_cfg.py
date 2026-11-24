@@ -215,6 +215,8 @@ class SharedDecoderPpoAlgorithmCfg(FactoryPpoAlgorithmCfg):
     """On-policy episode mixing with a cosine state-guidance schedule."""
 
     class_name: str = "isaaclab_tasks.contrib.nist.config.agents.ppo:SharedDecoderPPO"
+    rnd_cfg: dict | None = None
+    symmetry_cfg: dict | None = None
     state_rollout_prob: float = 0.5
     state_rollout_prob_final: float = 0.0
     schedule_start: int = 5000
