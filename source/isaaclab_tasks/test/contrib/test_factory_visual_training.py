@@ -1533,6 +1533,74 @@ def _collect_recurrent_depth(algorithm, obs, observations):
         algorithm.compute_returns(obs)
 
 
+@pytest.mark.kitless
+@pytest.mark.parametrize("sensor", ["rgb", "depth"])
+def test_auxiliary_losses_update_visual_features_without_policy_gradients(sensor):
+    """PPO can supervise perception with simulator labels, independently of the action path."""
+    from rsl_rl.models import MLPModel
+
+    from isaaclab_tasks.contrib.nist.config.agents.ppo import NistOraclePPO
+    from isaaclab_tasks.contrib.nist.config.agents.storage import RecurrentRolloutStorage
+
+    def observations(step):
+        obs = _observations(6) if sensor == "rgb" else _observations_shared_decoder(6, step)
+        obs["visual_targets"] = torch.tensor([[0.4, -0.2, 0.1, step]]).repeat(6, 1)
+        if sensor == "rgb":
+            obs["oracle"] = torch.zeros(6, 3)
+        return obs
+
+    obs = observations(0)
+    weights = {"object_position_loss_weight": 1.0, "task_index_loss_weight": 0.1}
+    options = dict(value_loss_coef=0, entropy_coef=0)
+    if sensor == "rgb":
+        actor = _model(obs, distribution_cfg={"class_name": "GaussianDistribution", "init_std": 0.3}, **weights)
+        critic = MLPModel(obs, {"critic": ["proprio"]}, "critic", 1, hidden_dims=[16])
+        storage = RecurrentRolloutStorage("rl", 6, 4, obs, [8], "cpu")
+        algorithm = NistOraclePPO(
+            actor,
+            critic,
+            storage,
+            device="cpu",
+            schedule="fixed",
+            num_mini_batches=1,
+            num_learning_epochs=1,
+            oracle_weight=0,
+            **options,
+        )
+        visual_encoder = actor.fusion
+    else:
+        algorithm, _ = _algorithm_shared_decoder(
+            steps=4, initial=obs, actor_overrides=weights, state_rollout_prob=1.0, alignment_coef=0.0, **options
+        )
+        actor = algorithm.actor
+        visual_encoder = actor.encoders
+
+    with torch.inference_mode():
+        clean_actions = actor(obs.exclude("visual_targets"))
+        actor.reset()
+        torch.testing.assert_close(actor(obs), clean_actions)
+        actor.reset()
+        for step in range(4):
+            algorithm.act(obs)
+            obs = observations(step + 1)
+            dones = torch.tensor([step == 0, step == 1, step == 2, False, False, False])
+            algorithm.process_env_step(obs, torch.zeros(6), dones, {})
+        algorithm.compute_returns(obs)
+    algorithm.storage.advantages = torch.zeros_like(algorithm.storage.advantages)
+    modules = (visual_encoder, actor.auxiliary_heads.position, actor.auxiliary_heads.task, actor.mlp)
+    before = [[param.detach().clone() for param in module.parameters()] for module in modules]
+    losses = algorithm.update()
+
+    assert losses["object_position"] > 0
+    assert losses["object_position_error_m"] > 0
+    assert losses["task_index"] > 0
+    assert 0 <= losses["task_index_accuracy"] <= 1
+    for original, module in zip(before[:-1], modules[:-1], strict=True):
+        assert any(not torch.equal(old, new) for old, new in zip(original, module.parameters(), strict=True))
+    for old, new in zip(before[-1], actor.mlp.parameters(), strict=True):
+        torch.testing.assert_close(old, new, rtol=0, atol=0)
+
+
 @pytest.mark.parametrize("timeout", [True, False])
 @pytest.mark.kitless
 def test_timeout_bootstrap_uses_shipped_ppo_value_from_the_generating_branch(timeout):

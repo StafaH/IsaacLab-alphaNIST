@@ -74,7 +74,14 @@ class NistVisualPPO(PPO):
         super().__init__(*args, **kwargs)
 
     def compute_auxiliary_loss(self, batch: RolloutStorage.Batch) -> tuple[torch.Tensor, dict[str, float]]:
-        return self.actor.output_mean.new_zeros(()), {}
+        actor = self._raw_actor
+        if actor.auxiliary_heads is None:
+            return self.actor.output_mean.new_zeros(()), {}
+        features = actor.auxiliary_features
+        actor.auxiliary_features = None
+        assert features is not None
+        loss, metrics = actor.auxiliary_heads.loss(features, batch.observations, batch.masks)
+        return loss, {name: value.item() for name, value in metrics.items()}
 
     def update(self) -> dict[str, float]:
         losses = self._update()
@@ -88,7 +95,7 @@ class NistVisualPPO(PPO):
         return losses
 
     def _update(self) -> dict[str, float]:
-        """Preserve the pinned PPO update while adding the gaze objective."""
+        """Preserve the pinned PPO update while adding visual objectives."""
         losses = dict(value=0.0, surrogate=0.0, entropy=0.0)
         if self.actor.is_recurrent or self.critic.is_recurrent:
             generator = self.storage.recurrent_mini_batch_generator(self.num_mini_batches, self.num_learning_epochs)
@@ -165,6 +172,7 @@ class NistOraclePPO(NistVisualPPO):
         self.oracle_std = oracle_std
 
     def compute_auxiliary_loss(self, batch: RolloutStorage.Batch) -> tuple[torch.Tensor, dict[str, float]]:
+        visual_loss, metrics = super().compute_auxiliary_loss(batch)
         labels = batch.observations["oracle"]
         if batch.masks is not None:
             labels = unpad_trajectories(labels, batch.masks)
@@ -175,10 +183,9 @@ class NistOraclePPO(NistVisualPPO):
             labels,
             self.oracle_std,
         )
-        return self.oracle_weight * loss, {
-            "oracle": loss.detach().item(),
-            "oracle_valid": (labels[:, 2] > 0.5).float().mean().item(),
-        }
+        metrics["oracle"] = loss.detach().item()
+        metrics["oracle_valid"] = (labels[:, 2] > 0.5).float().mean().item()
+        return visual_loss + self.oracle_weight * loss, metrics
 
 
 STATE_LATENT_TARGET = "shared_decoder_target"
@@ -304,6 +311,8 @@ class SharedDecoderPPO(PPO):
 
     def _update(self) -> dict[str, float]:
         metrics = torch.zeros(9, device=self.device)
+        auxiliary_metrics = {}
+        auxiliary_heads = self._raw_actor.auxiliary_heads
         alignment_weight = self.alignment_coef * (self.schedule_weight if self.alignment_decay else 1.0)
         state_weight = self.state_rollout_prob / max(self.state_rollout_prob_initial, 1e-8)
         branch_weights = torch.tensor([1.0, state_weight], device=self.device)
@@ -355,6 +364,11 @@ class SharedDecoderPPO(PPO):
             loss = policy_loss + self.value_loss_coef * value_loss - self.entropy_coef * entropy_loss
             if alignment_weight:
                 loss = loss + alignment_weight * alignment
+            if auxiliary_heads is not None:
+                auxiliary, scores = auxiliary_heads.loss(self._raw_actor.visual_latent, obs, batch.masks)
+                loss = loss + auxiliary
+                for name, score in scores.items():
+                    auxiliary_metrics[name] = auxiliary_metrics.get(name, 0.0) + score
 
             self.optimizer.zero_grad()
             loss.backward()
@@ -377,6 +391,8 @@ class SharedDecoderPPO(PPO):
                 )
             )
 
+        if auxiliary_metrics:
+            metrics = torch.cat((metrics, torch.stack(tuple(auxiliary_metrics.values()))))
         metrics /= self.num_learning_epochs * self.num_mini_batches
         counts = self._episode_counts.clone()
         if self.is_multi_gpu:
@@ -393,6 +409,7 @@ class SharedDecoderPPO(PPO):
             "visual_surrogate",
             "state_surrogate",
             "clip_fraction",
+            *auxiliary_metrics,
         ]
         result = dict(zip(names, metrics.tolist(), strict=True))
         for branch, name in enumerate(("visual", "state")):

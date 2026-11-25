@@ -38,6 +38,8 @@ class VisualRecurrentModelCfg:
     obs_normalization: bool = True
     use_mixed_precision: bool = False
     distribution_cfg: RslRlMLPModelCfg.GaussianDistributionCfg | None = None
+    object_position_loss_weight: float = 0.0
+    task_index_loss_weight: float = 0.0
 
 
 @configclass
@@ -199,6 +201,8 @@ class SharedDecoderActorCfg:
     fusion_queries: int = 8
     action_history_length: int = 5
     temporal_mode: str = "legacy"
+    object_position_loss_weight: float = 0.0
+    task_index_loss_weight: float = 0.0
 
 
 @configclass

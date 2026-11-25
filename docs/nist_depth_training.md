@@ -198,3 +198,25 @@ retains the existing privileged critic, state-episode routing, and latent
 alignment. The legacy actor and observation layout remain the defaults.
 
 Use the same preset, temporal mode, and history length for native playback.
+
+### Visual auxiliary objectives
+
+Append `visual_auxiliary` to the presets for foveated RGB PPO or
+`IsaacContrib-Factory-SharedDecoder-Franka`. The following actor overrides
+enable both heads.
+
+```text
+agent.actor.object_position_loss_weight=1.0 agent.actor.task_index_loss_weight=0.1
+```
+
+The weights default to zero. A linear head predicts the movable part's XYZ root
+position in the robot base frame, in meters, using Smooth L1 loss with a 5 cm
+transition. A second head uses cross-entropy to classify the active assembly
+variant. It distinguishes sizes within a task family. Both heads supervise the
+visual embedding before the temporal core. The depth heads use the visual
+embedding even when the state policy controls the episode. Simulator labels are
+kept out of the actor and critic inputs.
+
+PPO logs each active loss alongside mean Euclidean position error in meters or
+top-1 task accuracy. For checkpoint resume or native playback, specify the same
+preset and head weights to reconstruct the trained model.

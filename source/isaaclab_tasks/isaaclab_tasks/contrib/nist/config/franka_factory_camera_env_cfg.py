@@ -42,6 +42,7 @@ from ..mdp.gaze import (
     motor_last_action,
 )
 from ..mdp.grasp import GraspFixationContext, update_grasp_fixation
+from ..mdp.observations import visual_auxiliary_targets
 from ..mdp.realistic_lighting import RandomizeRealisticLabLights
 from ..mdp.vision import GraspGatedDinoTokens, UniformDinoTokens, factory_depth_image, grasp_gated_gaze_angles
 from ..renderers.lab_panorama import (
@@ -91,6 +92,13 @@ class FactoryGazeControllerFramesCfg(FactoryControllerFramesCfg):
 
 
 @configclass
+class FactoryVisualTargetsCfg(ObsGroup):
+    """Clean simulator labels for the visual PPO objectives."""
+
+    targets = ObsTerm(func=visual_auxiliary_targets, params={"robot_cfg": SceneEntityCfg("robot")})
+
+
+@configclass
 class FrankaFactoryDepthSceneCfg(FactoryVariantSceneCfg):
     """Full-range Factory scene with two hand-mounted depth cameras."""
 
@@ -124,6 +132,7 @@ class FactoryDepthObservationsCfg(FactoryVariantObservationsCfg):
 
     proprio: ProprioCfg = ProprioCfg()
     controller_frames = preset(default=None, controller_history=FactoryControllerFramesCfg())
+    visual_targets = preset(default=None, visual_auxiliary=FactoryVisualTargetsCfg())
     wrist_depth_1: WristDepth1Cfg = WristDepth1Cfg()
     wrist_depth_2: WristDepth2Cfg = WristDepth2Cfg()
 
@@ -321,6 +330,7 @@ class FactoryCameraObservationsCfg(FactoryVariantObservationsCfg):
 
     vision: VisionCfg = VisionCfg()
     proprio: ProprioCfg = ProprioCfg()
+    visual_targets = preset(default=None, visual_auxiliary=FactoryVisualTargetsCfg())
 
 
 @configclass

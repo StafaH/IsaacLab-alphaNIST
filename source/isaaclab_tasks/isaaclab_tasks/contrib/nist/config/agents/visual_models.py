@@ -18,8 +18,10 @@ from rsl_rl.modules import RNN, HiddenState
 from rsl_rl.utils import unpad_trajectories
 from tensordict import TensorDict
 from torch import nn
+from torch.nn import functional as F
 from torch.utils.checkpoint import checkpoint
 
+from isaaclab_tasks.contrib.nist.assembly_variants import ASSEMBLY_VARIANT_NAMES
 from isaaclab_tasks.contrib.nist.config.agents.models import SimBaModel, SimBaNetwork
 from isaaclab_tasks.contrib.nist.mdp.controller_history import CONTROLLER_STEP_PERIOD, valid_controller_frames
 
@@ -189,6 +191,63 @@ def _recurrent_latent(
     return recurrent(padded, masks, hidden_state)
 
 
+class VisualAuxiliaryHeads(nn.Module):
+    """Read position and task identity from the current visual embedding."""
+
+    def __init__(self, dim: int, position_weight: float, task_weight: float) -> None:
+        super().__init__()
+        self.position_weight = position_weight
+        self.task_weight = task_weight
+        self.position = nn.Linear(dim, 3) if position_weight else None
+        self.task = nn.Linear(dim, len(ASSEMBLY_VARIANT_NAMES)) if task_weight else None
+
+    @classmethod
+    def optional(
+        cls,
+        obs: TensorDict,
+        obs_groups: dict[str, list[str]],
+        dim: int,
+        position_weight: float,
+        task_weight: float,
+    ) -> VisualAuxiliaryHeads | None:
+        if any("visual_targets" in groups for groups in obs_groups.values()):
+            raise ValueError("Visual auxiliary labels must remain excluded from model inputs.")
+        if any(not math.isfinite(weight) or weight < 0 for weight in (position_weight, task_weight)):
+            raise ValueError("Visual auxiliary loss weights must be finite and nonnegative.")
+        if not (position_weight or task_weight):
+            return None
+        if "visual_targets" not in obs or obs["visual_targets"].shape[-1] != 4:
+            raise ValueError("Enable the visual_auxiliary preset to train the visual auxiliary heads.")
+        return cls(dim, position_weight, task_weight)
+
+    def loss(
+        self, features: torch.Tensor, observations: TensorDict, masks: torch.Tensor | None
+    ) -> tuple[torch.Tensor, dict[str, torch.Tensor]]:
+        """Score only real frames, in the same order used by visual fusion."""
+        labels = observations["visual_targets"]
+        if masks is not None:
+            labels = labels[masks]
+        labels = labels.detach()
+        features = features.float()
+        total = features.new_zeros(())
+        metrics = {}
+        if self.position is not None:
+            target = labels[..., :3]
+            prediction = self.position(features)
+            loss = F.smooth_l1_loss(prediction, target, beta=0.05)
+            total = total + self.position_weight * loss
+            metrics["object_position"] = loss.detach()
+            metrics["object_position_error_m"] = (prediction.detach() - target).norm(dim=-1).mean()
+        if self.task is not None:
+            target = labels[..., 3].long()
+            logits = self.task(features)
+            loss = F.cross_entropy(logits, target)
+            total = total + self.task_weight * loss
+            metrics["task_index"] = loss.detach()
+            metrics["task_index_accuracy"] = (logits.detach().argmax(dim=-1) == target).float().mean()
+        return total, metrics
+
+
 class VisualRecurrentModel(RNNModel):
     """Frozen DINO tokens, trainable fusion, GRU memory and a SimBa action head.
 
@@ -219,6 +278,8 @@ class VisualRecurrentModel(RNNModel):
         obs_normalization: bool = True,
         use_mixed_precision: bool = False,
         distribution_cfg: dict | None = None,
+        object_position_loss_weight: float = 0.0,
+        task_index_loss_weight: float = 0.0,
     ) -> None:
         if rnn_type not in ("gru", "lstm"):
             raise ValueError("rnn_type must be gru or lstm.")
@@ -275,6 +336,14 @@ class VisualRecurrentModel(RNNModel):
         self.mlp = SimBaNetwork(rnn_hidden_dim, head_dim, rnn_hidden_dim, simba_blocks, expansion_factor, "swish")
         if self.distribution is not None:
             self.distribution.init_mlp_weights(self.mlp)
+        self.auxiliary_heads = VisualAuxiliaryHeads.optional(
+            obs,
+            obs_groups,
+            temporal_dim if self.tokenize_proprio else fusion_dim,
+            object_position_loss_weight,
+            task_index_loss_weight,
+        )
+        self.auxiliary_features: torch.Tensor | None = None
 
     @property
     def output_std(self) -> torch.Tensor:
@@ -312,6 +381,8 @@ class VisualRecurrentModel(RNNModel):
                 visual = self.fusion(vision, proprio, frame_valid)
             else:
                 visual = self.fusion(vision)
+            if self.auxiliary_heads is not None and torch.is_grad_enabled():
+                self.auxiliary_features = visual
             latent = visual if self.tokenize_proprio else torch.cat((proprio, visual), dim=-1)
             if self.rnn is not None:
                 result = _recurrent_latent(self.rnn, latent, masks, hidden_state)
@@ -450,6 +521,8 @@ class SharedDecoderActor(SimBaModel):
         fusion_queries: int = 8,
         action_history_length: int = 5,
         temporal_mode: str = "legacy",
+        object_position_loss_weight: float = 0.0,
+        task_index_loss_weight: float = 0.0,
     ) -> None:
         """Build modality encoders, a normalized bottleneck and a distribution head.
 
@@ -474,6 +547,8 @@ class SharedDecoderActor(SimBaModel):
             fusion_queries: Number of learned pooling queries.
             action_history_length: Number of previous motor-command frames in proprioception.
             temporal_mode: Use the legacy input, a one-frame GRU, or a projection over controller tokens.
+            object_position_loss_weight: Weight of robot-frame object position supervision.
+            task_index_loss_weight: Weight of assembly variant classification.
         """
         if latent_dim < 1:
             raise ValueError("latent_dim must be positive.")
@@ -540,6 +615,9 @@ class SharedDecoderActor(SimBaModel):
         self.latent_normalizer = nn.LayerNorm(latent_dim, elementwise_affine=False)
         self.visual_latent: torch.Tensor | None = None
         self.state_latent: torch.Tensor | None = None
+        self.auxiliary_heads = VisualAuxiliaryHeads.optional(
+            obs, obs_groups, latent_dim, object_position_loss_weight, task_index_loss_weight
+        )
 
     def _get_latent_dim(self) -> int:
         return self.rnn_hidden_dim or self.obs_dim + self.latent_dim
