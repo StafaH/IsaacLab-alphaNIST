@@ -783,6 +783,40 @@ def test_articulation_mesh_queries_resolve_clone_sources(monkeypatch) -> None:
     assert resolved_paths == [body_path, body_path]
 
 
+@pytest.mark.kitless
+def test_reset_collision_mesh_preserves_polygon_faces() -> None:
+    """Preserve each face when converting a mixed polygon collider for reset distance queries."""
+    from pxr import Usd, UsdGeom
+
+    from isaaclab_tasks.contrib.nist.utils.mesh_ops import prim_to_warp_mesh
+
+    stage = Usd.Stage.CreateInMemory()
+    mesh = UsdGeom.Mesh.Define(stage, "/socket")
+    mesh.CreatePointsAttr([(0, 0, 0), (1, 0, 0), (0, 1, 0), (2, 0, 0), (3, 0, 0), (3, 1, 0), (2, 1, 0)])
+    mesh.CreateFaceVertexCountsAttr([3, 4])
+    mesh.CreateFaceVertexIndicesAttr(list(range(7)))
+
+    converted = prim_to_warp_mesh(mesh.GetPrim(), device="cpu")
+
+    np.testing.assert_array_equal(converted.indices.numpy(), [0, 1, 2, 3, 4, 5, 3, 5, 6])
+
+
+@pytest.mark.kitless
+def test_pickup_board_collider_spans_table_surface() -> None:
+    """Extend the pickup support to the table while preserving the assembly surface."""
+    from pxr import Usd, UsdGeom
+
+    board = FactoryVariantSceneCfg().nistboard
+    stage = Usd.Stage.Open(board.spawn.assets_cfg[0].usd_path)
+    plate = UsdGeom.Mesh(stage.GetPrimAtPath("/nistboard/collisions/plate"))
+    points = torch.as_tensor(np.asarray(plate.GetPointsAttr().Get()).copy())
+    points = math_utils.quat_apply(torch.tensor(board.init_state.rot).expand(len(points), -1), points)
+    heights = points[:, 2] + board.init_state.pos[2]
+
+    assert heights.max().item() == pytest.approx(0.0303, abs=1e-6)
+    assert heights.min().item() <= -0.01 + 1e-6
+
+
 def test_velocity_observation_caches_resolved_assets() -> None:
     """Resolve velocity observation inputs once without changing its output."""
     half_sqrt_two = 0.5**0.5
@@ -889,8 +923,11 @@ def test_reset_state_restores_mesh_before_pose() -> None:
     torch.testing.assert_close(asset.mesh_variant_ids.torch, torch.tensor([4, 9], dtype=torch.int32))
 
 
+@pytest.mark.kitless
 def test_settled_pose_bank_steps_only_during_bootstrap(monkeypatch) -> None:
-    """Replace live-reset stepping with a temporary per-variant pose bank."""
+    """Collect camera pickup poses with the complete fixture layout and reuse the bank without stepping."""
+    from isaaclab_tasks.contrib.nist.config.franka_factory_camera_env_cfg import FrankaFactoryStateTeacherEnvCfg
+
     monkeypatch.setattr(factory_events, "apply_variant_asset_properties", lambda *args, **kwargs: None)
     poses = torch.zeros((4, 7))
     poses[:, 6] = 1.0
@@ -914,6 +951,22 @@ def test_settled_pose_bank_steps_only_during_bootstrap(monkeypatch) -> None:
             velocities[env_ids] = velocity
 
     held_asset = Asset()
+    board_pose = poses.clone()
+    fixture_pose = poses.clone()
+    fixture_pose[:, 2] = 0.05
+
+    def fixed_support(pose):
+        return SimpleNamespace(
+            data=SimpleNamespace(
+                root_link_pose_w=SimpleNamespace(torch=pose),
+                root_com_vel_w=SimpleNamespace(torch=torch.zeros_like(velocities)),
+            ),
+            write_root_link_pose_to_sim=lambda updated, env_ids: pose.index_copy_(0, env_ids, updated),
+            write_root_com_velocity_to_sim=lambda velocity, env_ids: None,
+        )
+
+    board = fixed_support(board_pose)
+    fixture = fixed_support(fixture_pose)
 
     def drop(_env, env_ids: torch.Tensor) -> None:
         ids = held_asset.mesh_variant_ids.torch[env_ids].float()
@@ -922,7 +975,7 @@ def test_settled_pose_bank_steps_only_during_bootstrap(monkeypatch) -> None:
 
     class Scene(dict):
         _articulations = {}
-        _rigid_objects = {"held_asset": held_asset}
+        _rigid_objects = {"held_asset": held_asset, "nistboard": board, "fixed_asset": fixture}
         env_origins = torch.zeros((4, 3))
         env_origins[:, 0] = torch.arange(4, dtype=torch.float32)
 
@@ -935,23 +988,25 @@ def test_settled_pose_bank_steps_only_during_bootstrap(monkeypatch) -> None:
 
         def step(self, render: bool) -> None:
             self.steps += 1
+            torch.testing.assert_close(board_pose[:, 2], torch.zeros(4))
+            torch.testing.assert_close(fixture_pose[:, 2], torch.full((4,), 0.05))
             poses[:, 2] -= 0.01
 
     env = SimpleNamespace(
         num_envs=4,
         device="cpu",
-        scene=Scene(held_asset=held_asset),
+        scene=Scene(held_asset=held_asset, nistboard=board, fixed_asset=fixture),
         sim=Sim(),
         cfg=SimpleNamespace(decimation=4),
         step_dt=0.04,
     )
-    cfg = EventTermCfg(
-        func=factory_events.sample_settled_asset_pose,
-        mode="reset",
+    reset = FrankaFactoryStateTeacherEnvCfg().events.reset_strategies.params["reset_term"]
+    start_pick = reset.params["terms"]["reset_strategies"].params["terms"]["start_pick"]
+    pickup = start_pick.params["terms"]["reset_held_asset"]
+    cfg = pickup.replace(
         params={
-            "held_asset_cfg": SceneEntityCfg("held_asset"),
+            **pickup.params,
             "drop_term": EventTermCfg(func=drop, mode="reset"),
-            "scene_assets": ["held_asset"],
             "num_steps": 2,
         },
     )

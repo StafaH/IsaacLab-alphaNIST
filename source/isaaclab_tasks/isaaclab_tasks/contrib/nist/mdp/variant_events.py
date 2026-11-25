@@ -212,8 +212,7 @@ class sample_settled_asset_pose(ManagerTermBase):
         snapshot = reset_state.get_reset_state(env, all_env_ids, banked, is_relative=True)
         settled_poses = torch.empty((num_poses, 7), device=env.device)
 
-        # Leave only the table in the settling scene so the poses remain valid when the board and
-        # fixed asset are randomized later.
+        # Park only configured assets so pickup poses can settle on fixed supports that remain in place.
         for name in banked:
             if name == self.cfg.params["held_asset_cfg"].name:
                 continue
