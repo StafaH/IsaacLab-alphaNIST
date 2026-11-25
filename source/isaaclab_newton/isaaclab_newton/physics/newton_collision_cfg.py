@@ -199,6 +199,9 @@ class NewtonCollisionPipelineCfg:
     Defaults to ``True`` (same as Newton's default).
     """
 
+    include_static_kinematic_pairs: bool = True
+    """Generate static-kinematic and kinematic-kinematic pairs, matching Newton by default."""
+
     rigid_contact_max: int | None = None
     """Maximum number of rigid contacts to allocate.
 

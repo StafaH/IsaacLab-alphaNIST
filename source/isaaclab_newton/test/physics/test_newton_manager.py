@@ -108,6 +108,37 @@ def test_collision_cfg_leaves_max_triangle_pairs_to_newton():
     assert NewtonCollisionPipelineCfg().to_pipeline_args()["max_triangle_pairs"] is None
 
 
+@pytest.mark.kitless
+def test_collision_cfg_filters_only_immovable_pairs():
+    """Disabling immovable pairs preserves dynamic contacts and leaves the default behavior intact."""
+    builder = newton.ModelBuilder()
+    builder.add_ground_plane()
+    builder.begin_world()
+    for position, kinematic in (((0, 0, 0.05), True), ((0.05, 0, 0.05), True), ((0, 0, 0.08), False)):
+        body = builder.add_body(xform=wp.transform(position, wp.quat_identity()), mass=1.0, is_kinematic=kinematic)
+        builder.add_shape_box(body=body, hx=0.1, hy=0.1, hz=0.1)
+    builder.end_world()
+    model = builder.finalize(device="cpu")
+    state = model.state()
+    bodies = model.shape_body.numpy()
+    pairs = {}
+    for name, cfg in (
+        ("default", NewtonCollisionPipelineCfg(broad_phase="sap")),
+        ("filtered", NewtonCollisionPipelineCfg(broad_phase="sap", include_static_kinematic_pairs=False)),
+    ):
+        pipeline = newton.CollisionPipeline(model, **cfg.to_pipeline_args())
+        contacts = pipeline.contacts()
+        pipeline.collide(state, contacts)
+        count = int(contacts.rigid_contact_count.numpy()[0])
+        shapes0 = contacts.rigid_contact_shape0.numpy()[:count]
+        shapes1 = contacts.rigid_contact_shape1.numpy()[:count]
+        pairs[name] = {tuple(sorted((int(bodies[a]), int(bodies[b])))) for a, b in zip(shapes0, shapes1)}
+
+    assert {(-1, 0), (-1, 1), (0, 1)} <= pairs["default"]
+    assert {(-1, 2), (0, 2), (1, 2)} <= pairs["default"]
+    assert pairs["filtered"] == {(-1, 2), (0, 2), (1, 2)}
+
+
 def test_explicit_collision_capacity_reaches_the_solver_before_construction():
     """A configured pipeline capacity must also size solver scratch allocated at construction."""
 
