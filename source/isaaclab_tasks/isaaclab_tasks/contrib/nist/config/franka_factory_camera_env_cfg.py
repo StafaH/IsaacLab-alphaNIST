@@ -169,8 +169,10 @@ class FrankaFactoryStateTeacherEnvCfg(FactoryVariantEnvCfg):
             if held is None:
                 continue
             if name == "start_pick":
-                # Leave the fixed board in place while the collector parks the other scene assets.
-                held.params["scene_assets"] = [asset for asset in held.params["scene_assets"] if asset != "nistboard"]
+                # The board holds the inactive fixtures. Retain the separate active fixture as well.
+                held.params["scene_assets"] = [
+                    asset for asset in held.params["scene_assets"] if asset not in {"nistboard", "fixed_asset"}
+                ]
             params = held.params.get("drop_term", held).params
             if "pose_range" in params:
                 params["pose_range"].update(x=(0.48, 0.8), y=(-0.15, 0.15), z=(0.035, 0.15))

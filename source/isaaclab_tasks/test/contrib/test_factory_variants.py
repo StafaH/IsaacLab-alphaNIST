@@ -925,7 +925,7 @@ def test_reset_state_restores_mesh_before_pose() -> None:
 
 @pytest.mark.kitless
 def test_settled_pose_bank_steps_only_during_bootstrap(monkeypatch) -> None:
-    """Collect camera pickup poses with board support and reuse the bank without stepping."""
+    """Collect camera pickup poses with the complete fixture layout and reuse the bank without stepping."""
     from isaaclab_tasks.contrib.nist.config.franka_factory_camera_env_cfg import FrankaFactoryStateTeacherEnvCfg
 
     monkeypatch.setattr(factory_events, "apply_variant_asset_properties", lambda *args, **kwargs: None)
@@ -952,14 +952,21 @@ def test_settled_pose_bank_steps_only_during_bootstrap(monkeypatch) -> None:
 
     held_asset = Asset()
     board_pose = poses.clone()
-    board = SimpleNamespace(
-        data=SimpleNamespace(
-            root_link_pose_w=SimpleNamespace(torch=board_pose),
-            root_com_vel_w=SimpleNamespace(torch=torch.zeros_like(velocities)),
-        ),
-        write_root_link_pose_to_sim=lambda pose, env_ids: board_pose.copy_(pose),
-        write_root_com_velocity_to_sim=lambda velocity, env_ids: None,
-    )
+    fixture_pose = poses.clone()
+    fixture_pose[:, 2] = 0.05
+
+    def fixed_support(pose):
+        return SimpleNamespace(
+            data=SimpleNamespace(
+                root_link_pose_w=SimpleNamespace(torch=pose),
+                root_com_vel_w=SimpleNamespace(torch=torch.zeros_like(velocities)),
+            ),
+            write_root_link_pose_to_sim=lambda updated, env_ids: pose.index_copy_(0, env_ids, updated),
+            write_root_com_velocity_to_sim=lambda velocity, env_ids: None,
+        )
+
+    board = fixed_support(board_pose)
+    fixture = fixed_support(fixture_pose)
 
     def drop(_env, env_ids: torch.Tensor) -> None:
         ids = held_asset.mesh_variant_ids.torch[env_ids].float()
@@ -968,7 +975,7 @@ def test_settled_pose_bank_steps_only_during_bootstrap(monkeypatch) -> None:
 
     class Scene(dict):
         _articulations = {}
-        _rigid_objects = {"held_asset": held_asset, "nistboard": board}
+        _rigid_objects = {"held_asset": held_asset, "nistboard": board, "fixed_asset": fixture}
         env_origins = torch.zeros((4, 3))
         env_origins[:, 0] = torch.arange(4, dtype=torch.float32)
 
@@ -982,12 +989,13 @@ def test_settled_pose_bank_steps_only_during_bootstrap(monkeypatch) -> None:
         def step(self, render: bool) -> None:
             self.steps += 1
             torch.testing.assert_close(board_pose[:, 2], torch.zeros(4))
+            torch.testing.assert_close(fixture_pose[:, 2], torch.full((4,), 0.05))
             poses[:, 2] -= 0.01
 
     env = SimpleNamespace(
         num_envs=4,
         device="cpu",
-        scene=Scene(held_asset=held_asset, nistboard=board),
+        scene=Scene(held_asset=held_asset, nistboard=board, fixed_asset=fixture),
         sim=Sim(),
         cfg=SimpleNamespace(decimation=4),
         step_dt=0.04,
