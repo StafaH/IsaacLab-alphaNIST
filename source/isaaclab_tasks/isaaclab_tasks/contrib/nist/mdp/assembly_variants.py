@@ -53,6 +53,28 @@ def _success_rotation_score(q: wp.quatf, axis: wp.vec3f, free_twist: bool, inclu
     return roll * roll + pitch * pitch + yaw * yaw
 
 
+@wp.func
+def _insertion_angular_error(
+    q: wp.quatf, axis: wp.vec3f, mode: int, partial_rotation: bool, rotation_axes: wp.vec3f
+) -> float:
+    if partial_rotation:
+        return wp.sqrt(_success_rotation_score(q, axis, mode >= 2, rotation_axes))
+    if mode <= 1:
+        return 2.0 * wp.atan2(wp.length(wp.vec3f(q[0], q[1], q[2])), wp.abs(q[3]))
+    rotated = wp.quat_rotate(q, axis)
+    return wp.atan2(wp.length(wp.cross(rotated, axis)), wp.dot(rotated, axis))
+
+
+@wp.func
+def _within_seating_limits(
+    position: wp.vec3f, lateral_limit: float, minimum_depth: float, maximum_depth: float
+) -> bool:
+    lateral_error = wp.length(wp.vec2f(position[0], position[1]))
+    if wp.isfinite(minimum_depth):
+        return lateral_error <= lateral_limit and minimum_depth <= position[2] and position[2] <= maximum_depth
+    return lateral_error < lateral_limit and position[2] < maximum_depth
+
+
 @wp.kernel
 def _evaluate_insertion(
     variant_ids: wp.array(dtype=wp.int32),
@@ -66,7 +88,9 @@ def _evaluate_insertion(
     axes: wp.array(dtype=wp.vec3f),
     modes: wp.array(dtype=wp.int32),
     success_axes: wp.array(dtype=wp.spatial_vectorf),
-    seating_planes: wp.array(dtype=float),
+    seating_limits: wp.array(dtype=wp.vec3f),
+    maximum_depth: float,
+    angular_limit: float,
     observe: bool,
     observations: wp.array(dtype=wp.transformf),
     progress: wp.array(dtype=wp.vec4f),
@@ -88,16 +112,20 @@ def _evaluate_insertion(
     position_axes = wp.vec3f(1.0)
     rotation_axes = wp.vec3f(1.0)
     seating = wp.vec3f(0.0)
+    limits = wp.vec3f(0.0)
     if not observe:
         included = success_axes[variant]
         position_axes = wp.vec3f(included[0], included[1], included[2])
         rotation_axes = wp.vec3f(included[3], included[4], included[5])
-        seating = wp.vec3f(0.0, 0.0, seating_planes[variant])
+        limits = seating_limits[variant]
+        seating = wp.vec3f(0.0, 0.0, limits[0])
     partial_rotation = wp.dot(rotation_axes, rotation_axes) < 3.0
     best = candidates[variant, 0]
     best_q = local_q * wp.transform_get_rotation(best)
     if mode > 0:
         best_score = float(-1.0e30)
+        best_distance = float(1.0e30)
+        best_passes = bool(False)
         for j in range(counts[variant]):
             candidate = candidates[variant, j]
             q = local_q * wp.transform_get_rotation(candidate)
@@ -110,14 +138,27 @@ def _evaluate_insertion(
                 if mode >= 2:
                     score = wp.dot(wp.quat_rotate(q, axis), axis)
             better = score > best_score
-            if not observe and wp.abs(score - best_score) <= 1.0e-12:
+            passes = bool(False)
+            distance = float(0.0)
+            if not observe:
                 position = local_p + wp.quat_rotate(local_q, wp.transform_get_translation(candidate))
-                previous = local_p + wp.quat_rotate(local_q, wp.transform_get_translation(best))
                 position = wp.cw_mul(position - seating, position_axes)
-                previous = wp.cw_mul(previous - seating, position_axes)
-                better = wp.dot(position, position) < wp.dot(previous, previous)
+                distance = wp.dot(position, position)
+                if _within_seating_limits(position, limits[1], limits[2], maximum_depth):
+                    angle = (
+                        wp.sqrt(-score)
+                        if partial_rotation
+                        else _insertion_angular_error(q, axis, mode, False, rotation_axes)
+                    )
+                    passes = angle <= angular_limit if wp.isfinite(limits[2]) else angle < angular_limit
+                if passes != best_passes:
+                    better = passes
+                elif wp.abs(score - best_score) <= 1.0e-12:
+                    better = distance < best_distance
             if better:
                 best_score = score
+                best_distance = distance
+                best_passes = passes
                 best = candidate
                 best_q = q
     pos = local_p + wp.quat_rotate(local_q, wp.transform_get_translation(best))
@@ -134,15 +175,7 @@ def _evaluate_insertion(
             q = -q
         observations[env_id] = wp.transformf(wp.transform_get_translation(pose), q)
     else:
-        error = float(0.0)
-        x, y, z, w = best_q[0], best_q[1], best_q[2], best_q[3]
-        if partial_rotation:
-            error = wp.sqrt(_success_rotation_score(best_q, axis, mode >= 2, rotation_axes))
-        elif mode <= 1:
-            error = 2.0 * wp.atan2(wp.length(wp.vec3f(x, y, z)), wp.abs(w))
-        else:
-            rotated = wp.quat_rotate(best_q, axis)
-            error = wp.atan2(wp.length(wp.cross(rotated, axis)), wp.dot(rotated, axis))
+        error = _insertion_angular_error(best_q, axis, mode, partial_rotation, rotation_axes)
         # Apply each pair's selected coordinates here; termination consumes the resulting errors directly.
         pos = wp.cw_mul(pos - seating, position_axes)
         progress[env_id] = wp.vec4f(pos[0], pos[1], pos[2], error)
@@ -253,14 +286,17 @@ class AssemblyVariantContext(ManagerTermBase):
             dtype=wp.spatial_vectorf,
             device=env.device,
         )
-        self.seating_planes = wp.array(
+        self.seating_limits = torch.tensor(
             [
-                0.0 if v.seating_face_height is None else v.seating_face_height - v.held_align.pos[2]
+                (0.0, 0.0025, -float("inf"))
+                if v.seating_face_height is None
+                else (v.seating_face_height - v.held_align.pos[2], 0.0005, -0.0005)
                 for v in ASSEMBLY_VARIANTS
             ],
-            dtype=float,
+            dtype=torch.float32,
             device=env.device,
         )
+        self._seating_limits_warp = wp.from_torch(self.seating_limits, dtype=wp.vec3f)
         self.insertion_progress = wp.empty(env.num_envs, dtype=wp.vec4f, device=env.device)
         self.insertion_progress_torch = wp.to_torch(self.insertion_progress)
         self._next_variant_ids = torch.zeros(env.num_envs, dtype=torch.int32, device=env.device)
@@ -359,7 +395,7 @@ class AssemblyVariantContext(ManagerTermBase):
             counts = torch.tensor([len(group) for group in groups], device=device)
             self._keypoint_tables[name] = poses.to(device), counts
 
-    def insertion_errors(self) -> tuple[torch.Tensor, torch.Tensor]:
+    def insertion_errors(self, maximum_depth: float, angular_limit: float) -> tuple[torch.Tensor, torch.Tensor]:
         """Return seating-relative position and angular errors over each pair's selected success coordinates."""
         wp.launch(
             _evaluate_insertion,
@@ -371,7 +407,9 @@ class AssemblyVariantContext(ManagerTermBase):
                 wp.vec2i(0, 0),
                 *self.insertion_geometry,
                 self.success_axes,
-                self.seating_planes,
+                self._seating_limits_warp,
+                maximum_depth,
+                angular_limit,
                 False,
             ],
             outputs=[None, self.insertion_progress],

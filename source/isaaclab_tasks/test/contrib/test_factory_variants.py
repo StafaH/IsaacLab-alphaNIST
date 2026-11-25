@@ -193,16 +193,22 @@ def test_symmetric_insertion_uses_equivalent_keypoints_and_shared_success(monkey
 
     # Success coordinates are independent of seating geometry and apply equally to position and rotation.
     with monkeypatch.context() as patch:
-        selected = (("x", "roll"), ("y", "pitch"), ("z", "yaw"), ())
-        patch.setattr(
-            variant_runtime,
-            "ASSEMBLY_VARIANTS",
-            tuple(replace(v, success_axes=selected[i]) if i < 4 else v for i, v in enumerate(ASSEMBLY_VARIANTS)),
-        )
-        selected_context, selected_fixed, selected_held = _variant_context()
-        selected_fixed.data, selected_held.data = fixed.data, held.data
-        patch.setattr(env.event_manager, "get_term_cfg", lambda _: SimpleNamespace(func=selected_context))
-        selected_progress = cfg.func(cfg, env)
+
+        def progress_with_axes(selected):
+            patch.setattr(
+                variant_runtime,
+                "ASSEMBLY_VARIANTS",
+                tuple(
+                    replace(v, success_axes=selected[i]) if i < len(selected) else v
+                    for i, v in enumerate(ASSEMBLY_VARIANTS)
+                ),
+            )
+            selected_context, selected_fixed, selected_held = _variant_context()
+            selected_fixed.data, selected_held.data = fixed.data, held.data
+            patch.setattr(env.event_manager, "get_term_cfg", lambda _: SimpleNamespace(func=selected_context))
+            return cfg.func(cfg, env)
+
+        selected_progress = progress_with_axes((("x", "roll"), ("y", "pitch"), ("z", "yaw"), ()))
         for flipped in (False, True):
             phases = torch.deg2rad(torch.tensor([93.9, 251.5, 82.9, 57.3] if flipped else [-5.2, -19.0, -7.5, -3.0]))
             for coordinate, expected in enumerate(
@@ -224,6 +230,20 @@ def test_symmetric_insertion_uses_equivalent_keypoints_and_shared_success(monkey
                 held_pos[:4], held_quat[:4] = position, rotation
                 selected_progress(env, **cfg.params)
                 assert selected_progress.is_success[:4].tolist() == expected, (flipped, coordinate)
+
+        # Tilt the M4 so the nearer face is 0.60 mm below the seat and the other is 0.90 mm above it.
+        depth_only = progress_with_axes((("z",),))
+        roll = (0.0015 / (upper[:1] - lower[:1])).acos()
+        local_quat = math_utils.quat_from_euler_xyz(roll, torch.zeros_like(roll), torch.zeros_like(roll))
+        face = torch.cat((bolt_xy[:1], (plane[:1] - 0.0006)[:, None]), dim=-1)
+        offset = torch.cat((nut_xy[:1], lower[:1, None]), dim=-1)
+        local_pos = face - math_utils.quat_apply(local_quat, offset)
+        held_pos[:1], held_quat[:1] = math_utils.combine_frame_transforms(
+            fixed_pos[:1], fixed_quat[:1], local_pos, local_quat
+        )
+        depth_only(env, **cfg.params)
+        assert depth_only.is_success[0]
+        torch.testing.assert_close(depth_only.z_distance[:1], torch.tensor([0.0009]), atol=1e-7, rtol=0.0)
     with pytest.raises(ValueError, match="Unknown success axes"):
         replace(ASSEMBLY_VARIANTS[0], success_axes=("typo",))
 

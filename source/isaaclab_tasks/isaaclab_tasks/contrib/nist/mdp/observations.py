@@ -307,6 +307,8 @@ class target_asset_pose_in_root_asset_frame(ManagerTermBase):
                 *self._geometry,
                 None,
                 None,
+                0.0,
+                0.0,
                 True,
             ],
             outputs=self._kernel_outputs,
