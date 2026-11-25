@@ -307,7 +307,7 @@ def prim_to_warp_mesh(prim, device, relative_to_world=False) -> wp.Mesh:
     if prim.GetTypeName() == "Mesh":
         mesh_prim = UsdGeom.Mesh(prim)
         points = np.asarray(mesh_prim.GetPointsAttr().Get(), dtype=np.float32)
-        indices = np.asarray(mesh_prim.GetFaceVertexIndicesAttr().Get(), dtype=np.int32)
+        indices = _triangulate_faces(prim)
     else:
         mesh = create_primitive_mesh(prim)
         points = mesh.vertices.astype(np.float32)
