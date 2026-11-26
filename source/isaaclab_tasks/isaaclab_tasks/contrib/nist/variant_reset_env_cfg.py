@@ -314,7 +314,7 @@ VARIANT_ACCUMULATOR_RESET = EventTerm(
         "reset_assets": RESET_ASSETS,
         "acceptance_conditions": {
             "object_collision_free": mdp.CollisionAnalyzerCfg(
-                num_points=256,
+                num_points=16384,
                 max_dist=0.5,
                 min_dist=-0.0005,
                 asset_cfg=SceneEntityCfg("held_asset"),
@@ -326,12 +326,18 @@ VARIANT_ACCUMULATOR_RESET = EventTerm(
                 ],
             ),
             "robot_collision_free": mdp.CollisionAnalyzerCfg(
-                num_points=1024,
+                num_points=8192,
                 max_dist=0.5,
-                min_dist=-0.002,
-                asset_cfg=SceneEntityCfg("robot", body_names="panda_link[2-7]|panda_hand|panda_(left|right)finger"),
+                min_dist=0.001,
+                asset_cfg=SceneEntityCfg("robot", body_names="panda_link[1-7]|panda_hand|panda_(left|right)finger"),
+                obstacle_cfgs=[SceneEntityCfg("table")],
+            ),
+            "robot_board_collision_free": mdp.CollisionAnalyzerCfg(
+                num_points=8192,
+                max_dist=0.5,
+                min_dist=0.001,
+                asset_cfg=SceneEntityCfg("robot"),
                 obstacle_cfgs=[
-                    SceneEntityCfg("table"),
                     SceneEntityCfg("nistboard"),
                     SceneEntityCfg("fixed_asset"),
                 ],
@@ -344,13 +350,13 @@ VARIANT_ACCUMULATOR_RESET = EventTerm(
                 },
             ),
         },
-        "state_table_size": 32760,
+        "state_table_size": 8192,
         "state_tag_term": "reset_strategies",
         "variant_context": "assembly_variants",
         "success_monitor_cfg": SuccessMonitorCfg(monitored_history_len=50),
         "sampling": SamplerCfg(
             strategies=[BetaSamplingStrategyCfg(target=0.66, kappa=1.0, weight=1.0)],
-            eps=1e-4,
+            eps=1e-3,
         ),
         "reset_term": SCENE_RESET,
         "report": True,

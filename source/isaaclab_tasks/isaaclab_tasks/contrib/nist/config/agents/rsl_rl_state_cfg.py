@@ -27,7 +27,6 @@ class FactoryStatePPORunnerCfg(FactoryVariantPPORunnerCfg):
 
     experiment_name = "factory_state_decision_ppo"
     max_iterations = 50000
-    save_interval = 500
     seed = 42
     clip_actions = None
     actor = FactoryVariantPPORunnerCfg().actor.replace(

@@ -63,18 +63,23 @@ class FactoryPPORunnerCfg(RslRlOnPolicyRunnerCfg):
 
 @configclass
 class FactoryVariantPPORunnerCfg(FactoryPPORunnerCfg):
-    """SimBa/point-cloud PPO; select bounded exploration with ``presets=state_dependent_std``."""
+    """SimBa/point-cloud PPO with bounded state-dependent exploration."""
 
+    max_iterations = 50000
+    save_interval = 500
     obs_groups = preset(
         default={"actor": ["policy", "perception"], "critic": ["policy", "perception"]},
         actor_critic={"actor": ["policy", "perception"], "critic": ["policy", "perception"]},
     )  # type: ignore
     actor = SimBaModelCfg(
         distribution_cfg=preset(
-            default=RslRlMLPModelCfg.GaussianDistributionCfg(init_std=1.0, std_type="scalar"),
+            default=RslRlMLPModelCfg.HeteroscedasticGaussianDistributionCfg(
+                init_std=1.0, std_type="log", std_range=(0.05, 2.0)
+            ),
             state_dependent_std=RslRlMLPModelCfg.HeteroscedasticGaussianDistributionCfg(
                 init_std=1.0, std_type="log", std_range=(0.05, 2.0)
             ),
+            scalar_std=RslRlMLPModelCfg.GaussianDistributionCfg(init_std=1.0, std_type="scalar"),
         ),
         obs_normalization=True,
         hidden_dim=256,
@@ -108,4 +113,3 @@ class FactoryStateTeacherPPORunnerCfg(FactoryVariantPPORunnerCfg):
     logger = "wandb"
     wandb_project = "fovi-alpha-nist"
     experiment_name = "nist_state_teacher_ppo"
-    save_interval = 100

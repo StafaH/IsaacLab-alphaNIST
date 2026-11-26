@@ -13,7 +13,7 @@ from isaaclab_rl.rsl_rl import (
     RslRlMLPModelCfg,
 )
 
-from isaaclab_tasks.utils import PresetCfg, preset
+from isaaclab_tasks.utils import PresetCfg
 
 from .models import SimBaModelCfg
 from .rsl_rl_ppo_cfg import FactoryPpoAlgorithmCfg, FactoryVariantPPORunnerCfg
@@ -70,12 +70,7 @@ class FactoryVisualPPORunnerCfg(FactoryVariantPPORunnerCfg):
     obs_groups = {"actor": ["proprio", "vision"], "critic": ["policy", "perception"]}
     actor = VisualRecurrentModelCfg(
         use_mixed_precision=True,
-        distribution_cfg=preset(
-            default=RslRlMLPModelCfg.GaussianDistributionCfg(init_std=0.3, std_type="scalar"),
-            state_dependent_std=RslRlMLPModelCfg.HeteroscedasticGaussianDistributionCfg(
-                init_std=0.3, std_type="log", std_range=(0.05, 2.0)
-            ),
-        ),
+        distribution_cfg=FactoryVariantPPORunnerCfg().actor.distribution_cfg,
     )
 
 
@@ -163,7 +158,7 @@ class DepthActorCfg(SimBaModelCfg):
     activation: str = "swish"
     obs_normalization: bool = True
     encoder_cfg = {"wrist_depth_1": DepthEncoderCfg(), "wrist_depth_2": DepthEncoderCfg()}
-    distribution_cfg = RslRlMLPModelCfg.GaussianDistributionCfg(init_std=1.0, std_type="scalar")
+    distribution_cfg = FactoryVariantPPORunnerCfg().actor.distribution_cfg
 
 
 @configclass
@@ -182,7 +177,7 @@ class SharedDecoderActorCfg:
     class_name: str = "isaaclab_tasks.contrib.nist.config.agents.visual_models:SharedDecoderActor"
     visual_model_cfg: SimBaModelCfg = DepthActorCfg()
     state_model_cfg: SimBaModelCfg = FactoryVariantPPORunnerCfg().actor
-    distribution_cfg = RslRlMLPModelCfg.GaussianDistributionCfg(init_std=1.0, std_type="scalar")
+    distribution_cfg = FactoryVariantPPORunnerCfg().actor.distribution_cfg
     latent_dim: int = 64
     hidden_dim: int = 256
     num_blocks: int = 2
@@ -222,7 +217,6 @@ class FactorySharedDecoderPPORunnerCfg(FactoryDepthPPORunnerCfg):
 
     experiment_name = "factory_shared_decoder_ppo"
     max_iterations = 50000
-    save_interval = 500
     seed = 42
     obs_groups = {
         "actor": ["proprio", "wrist_depth_1", "wrist_depth_2"],

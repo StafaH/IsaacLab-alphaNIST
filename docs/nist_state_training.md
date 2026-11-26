@@ -30,7 +30,7 @@ observations, standard actions and rewards, Newton/MuJoCo Warp physics, and
 SimBa/Gaussian PPO. Both use the shared symmetry definitions for observations,
 reset geometry, and success evaluation. StateTeacher differs in these ways:
 
-- **Reset bank:** 2,000 stored states instead of 32,760.
+- **Reset bank:** inherits the shared 8,192-state bank.
 - **Layout and appearance:** centers the board at `(0.65, 0, NIST_BOARD_TOP_HEIGHT)`
   metres, where the current height is `0.0305`, removes fixed-asset x/y/yaw reset
   perturbations, and configures board/part materials with startup randomization.
@@ -39,10 +39,9 @@ reset geometry, and success evaluation. StateTeacher differs in these ways:
   and tightens reset-bank workspace acceptance bounds.
 - **Grasp tracking:** adds left/right fingertip contact sensors and grasp-fixation
   tracking for visual/gaze workflows. The tracking term does not end episodes.
-- **Launch/logging defaults:** 64 environments instead of 4,096; W&B logging,
-  experiment `nist_state_teacher_ppo`, and checkpoint interval 100 instead of
-  200 updates. The helper above explicitly sets the environment count, logger,
-  and W&B project.
+- **Launch/logging defaults:** 64 environments instead of 4,096; W&B logging
+  and experiment `nist_state_teacher_ppo`. The helper above explicitly sets the
+  environment count, logger, and W&B project.
 
 The teacher recipe is declared in
 [`franka_factory_camera_env_cfg.py`](../source/isaaclab_tasks/isaaclab_tasks/contrib/nist/config/franka_factory_camera_env_cfg.py),
@@ -55,8 +54,9 @@ used by the camera recipes; selecting StateTeacher does not enable a camera.
 train_state --task IsaacContrib-Factory-Variant-Franka
 ```
 
-Uses 20 assemblies, seven reset phases, a 32,760-state bank, and Newton/MuJoCo
-Warp. Symmetry is already enabled through the shared assembly declarations;
+Uses 20 assemblies, seven reset phases, an 8,192-state bank, and Newton/MuJoCo
+Warp. PPO defaults to 50,000 updates and checkpoints every 500 updates. Symmetry
+is already enabled through the shared assembly declarations;
 there is no separate success-term override to add.
 
 ## 2. Rate-limited gripper and arm clipping
@@ -78,8 +78,8 @@ train_state --task IsaacContrib-Factory-ControllerAware-Franka
 
 Includes the actions from §2, normalized joint-velocity and gripper-controller
 observations, clipped arm-command history, arm-only action costs, and an
-accepted-gripper-switch penalty. Exploration remains the default global-std
-Gaussian policy.
+accepted-gripper-switch penalty. Exploration uses the default bounded
+state-dependent Gaussian policy.
 
 ## 4. State-dependent exploration
 
@@ -88,15 +88,15 @@ train_state --task IsaacContrib-Factory-Variant-Franka \
   presets=state_dependent_std
 ```
 
-Selects the native heteroscedastic Gaussian distribution in the ordinary
-variant runner. It predicts bounded log standard deviations, giving action
-standard deviations in `[0.05, 2.0]`, and retains the state recipe's initial
-noise of `1.0`. It does not select controller-aware observations, rewards,
+Explicitly selects the default native heteroscedastic Gaussian distribution
+in the ordinary variant runner. It predicts bounded log standard deviations,
+giving action standard deviations in `[0.05, 2.0]`, with initial noise of `1.0`.
+It does not select controller-aware observations, rewards,
 gripper decision masking, or arm clipping.
 
-The same preset works with the existing visual PPO tasks, retaining their
-initial noise of `0.3`. Their camera and environment configurations are unchanged
-by the exploration preset.
+Use `presets=scalar_std` for the previous global-standard-deviation Gaussian.
+State, recurrent vision, depth, and shared-decoder PPO tasks share these noise
+defaults and presets, including the initial standard deviation of `1.0`.
 
 ## 5. Combine controller awareness and state-dependent exploration
 
@@ -119,7 +119,7 @@ not an alias for the generic exploration preset above.
 ## Sampling and reset defaults
 
 Factory-Variant samples its reset bank using the configured beta success-guided
-strategy (`target=0.66`, `kappa=1.0`) with `eps=1e-4` as a soft probability floor.
+strategy (`target=0.66`, `kappa=1.0`) with `eps=1e-3` as a soft probability floor.
 That floor is not a fixed 20% uniform mixture over populated assembly/phase cells.
 The proposed `uniform_cell_mix` option is not on `main`.
 

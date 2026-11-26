@@ -985,6 +985,7 @@ def test_teacher_preserves_privileged_actor_and_visual_reset_distribution():
     assert teacher.observations.to_dict().keys() == {"policy", "perception"}
     assert teacher.scene.nistboard.to_dict() == visual.scene.nistboard.to_dict()
     assert teacher.events.reset_strategies.to_dict() == visual.events.reset_strategies.to_dict()
+    assert teacher.events.reset_strategies.params["state_table_size"] == 8192
     assert teacher.terminations.to_dict() == visual.terminations.to_dict()
     assert (
         teacher.terminations.progress_context.to_dict()
@@ -995,7 +996,7 @@ def test_teacher_preserves_privileged_actor_and_visual_reset_distribution():
     assert agent.critic.to_dict() == original.critic.to_dict()
     assert agent.algorithm.to_dict() == original.algorithm.to_dict()
     assert agent.num_steps_per_env == 32
-    assert agent.max_iterations == 15000
+    assert agent.max_iterations == 50000
 
 
 def test_installed_task_discovery_keeps_isaaclab_as_alphanist_owner():
@@ -1056,18 +1057,18 @@ def test_camera_training_presets_preserve_registered_recipes(variant, historical
         assert not env.compute_final_obs
         assert env.to_dict() == expected_env.to_dict()
         assert agent.to_dict() == expected_agent.to_dict()
-        state_std_env, state_std_agent = resolve_task_config(
+        scalar_env, scalar_agent = resolve_task_config(
             "IsaacContrib-Factory-Variant-Camera-Franka",
             "rsl_rl_cfg_entry_point",
-            overrides=[f"presets={variant}{appearance},state_dependent_std"],
+            overrides=[f"presets={variant}{appearance},scalar_std"],
         )
-        assert state_std_env.to_dict() == env.to_dict()
-        distribution = state_std_agent.actor.distribution_cfg
-        assert distribution.class_name == "HeteroscedasticGaussianDistribution"
-        assert distribution.init_std == agent.actor.distribution_cfg.init_std == 0.3
-        assert distribution.std_type == "log" and distribution.std_range == (0.05, 2.0)
-        state_std_agent.actor.distribution_cfg = agent.actor.distribution_cfg
-        assert state_std_agent.to_dict() == agent.to_dict()
+        assert scalar_env.to_dict() == env.to_dict()
+        assert agent.actor.distribution_cfg.class_name == "HeteroscedasticGaussianDistribution"
+        assert agent.actor.distribution_cfg.init_std == 1.0
+        assert agent.actor.distribution_cfg.std_type == "log"
+        assert agent.actor.distribution_cfg.std_range == (0.05, 2.0)
+        assert scalar_agent.actor.distribution_cfg.class_name == "GaussianDistribution"
+        assert scalar_agent.actor.distribution_cfg.init_std == 1.0
     assert "rsl_rl_dagger_cfg_entry_point" not in gym.spec("IsaacContrib-Factory-Variant-Camera-Franka").kwargs
 
 
@@ -1225,6 +1226,10 @@ def test_registered_depth_actor_uses_both_views_without_privileged_inputs():
     )
     assert type(env).__name__ == "FrankaFactoryDepthEnvCfg"
     assert not env.compute_final_obs
+    assert runner.actor.distribution_cfg.class_name == "HeteroscedasticGaussianDistribution"
+    assert runner.actor.distribution_cfg.init_std == 1.0
+    assert runner.actor.distribution_cfg.std_type == "log"
+    assert runner.actor.distribution_cfg.std_range == (0.05, 2.0)
     for module in (
         "factory_depth_env_cfg",
         "mdp.depth",
@@ -1278,7 +1283,7 @@ def shared_decoder_models():
     }
 
     def build(cfg, obs_set, output_dim):
-        kwargs = cfg.to_dict()
+        kwargs = resolve_presets(cfg).to_dict()
         cls = resolve_callable(kwargs.pop("class_name"))
         return cls(obs, groups, obs_set, output_dim, **kwargs)
 
@@ -1385,7 +1390,7 @@ def _observations_shared_decoder(num_envs=6, step=0):
 def _algorithm_shared_decoder(num_envs=6, steps=2, initial=None, multi_gpu=None, **options):
     """Use the actual runner's construction path, with small networks for CPU checks."""
     torch.manual_seed(42)
-    runner = FactorySharedDecoderPPORunnerCfg()
+    runner = resolve_presets(FactorySharedDecoderPPORunnerCfg())
     runner.num_steps_per_env = steps
     runner.actor.latent_dim = 8
     runner.actor.hidden_dim = 16
@@ -1562,6 +1567,10 @@ def test_registered_shared_recipe_disables_final_observations():
         "IsaacContrib-Factory-SharedDecoder-Franka", "rsl_rl_cfg_entry_point", overrides=[]
     )
     assert not env.compute_final_obs
+    assert runner.actor.distribution_cfg.class_name == "HeteroscedasticGaussianDistribution"
+    assert runner.actor.distribution_cfg.init_std == 1.0
+    assert runner.actor.distribution_cfg.std_type == "log"
+    assert runner.actor.distribution_cfg.std_range == (0.05, 2.0)
     # Exercise construction using the resolved launch configuration, not a duplicate runner fixture.
     runner.num_steps_per_env = 1
     cfg = runner.to_dict()

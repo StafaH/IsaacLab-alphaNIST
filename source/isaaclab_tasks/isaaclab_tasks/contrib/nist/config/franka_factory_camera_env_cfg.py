@@ -160,7 +160,6 @@ class FrankaFactoryStateTeacherEnvCfg(FactoryVariantEnvCfg):
         center_offset = Rotation.from_quat(board.init_state.rot).apply(NIST_BOARD_CFG.nist_board_center.pos)
         board.init_state.pos = tuple(np.asarray((0.65, 0.0, NIST_BOARD_TOP_HEIGHT)) - center_offset)
         reset = self.events.reset_strategies.params
-        reset["state_table_size"] = 2000
         terms = reset["reset_term"].params["terms"]
         # Zero perturbation preserves the nominal central board pose for every variant.
         terms["reset_fixed_asset"].params["pose_range"] = {}
