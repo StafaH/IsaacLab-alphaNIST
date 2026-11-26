@@ -183,8 +183,13 @@ class variant_reset_accumulator(ManagerTermBase):
         pbar = tqdm(total=capacity, desc="reset_accumulator")
         while state_size < capacity:
             counts = torch.bincount(self.state_cell_indices[:state_size], minlength=self._num_cells)
-            cell_weights = counts.float().add_(1.0).reciprocal_()
-            planned_cells = torch.multinomial(cell_weights, env.num_envs, replacement=True)
+            missing_cells = (counts == 0).nonzero().flatten()
+            if missing_cells.numel():
+                shuffled = missing_cells[torch.randperm(len(missing_cells), device=env.device)]
+                planned_cells = shuffled[all_env_ids % len(shuffled)]
+            else:
+                cell_weights = counts.float().add_(1.0).reciprocal_()
+                planned_cells = torch.multinomial(cell_weights, env.num_envs, replacement=True)
             tag_choice.prepare(torch.div(planned_cells, self._num_variants, rounding_mode="floor"))
             variants.prepare(planned_cells % self._num_variants)
 
@@ -203,6 +208,11 @@ class variant_reset_accumulator(ManagerTermBase):
             tags = all_tag_indices[valid_env_ids].long()
             variant_ids = self._variant_ids[valid_env_ids].long()
             cells = tags * self._num_variants + variant_ids
+            if missing_cells.numel():
+                order = torch.argsort(cells, stable=True)
+                unique = torch.ones_like(order, dtype=torch.bool)
+                unique[1:] = cells[order[1:]] != cells[order[:-1]]
+                valid_env_ids, cells = valid_env_ids[order[unique]], cells[order[unique]]
 
             count = min(valid_env_ids.numel(), capacity - state_size)
             selected_env_ids = valid_env_ids[:count]
@@ -219,6 +229,8 @@ class variant_reset_accumulator(ManagerTermBase):
         self.state_data = self.state_data[order].contiguous()
         self.state_cell_indices = self.state_cell_indices[order].contiguous()
         counts = torch.bincount(self.state_cell_indices, minlength=self._num_cells)
+        if (counts == 0).any():
+            raise RuntimeError("Reset-state collection did not populate every reset-label and assembly-variant cell.")
         populated_counts = counts[counts > 0]
         print(
             f"[reset_accumulator] joint cells: {int((counts > 0).sum())}/{self._num_cells}, "

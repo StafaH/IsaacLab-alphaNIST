@@ -18,6 +18,10 @@ from isaaclab_tasks.utils import PresetCfg, preset
 from .models import SimBaModelCfg
 from .rsl_rl_ppo_cfg import FactoryPpoAlgorithmCfg, FactoryVariantPPORunnerCfg
 
+_VISUAL_GAUSSIAN = RslRlMLPModelCfg.HeteroscedasticGaussianDistributionCfg(
+    init_std=0.3, std_type="log", std_range=(0.05, 2.0)
+)
+
 
 @configclass
 class VisualRecurrentModelCfg:
@@ -71,10 +75,9 @@ class FactoryVisualPPORunnerCfg(FactoryVariantPPORunnerCfg):
     actor = VisualRecurrentModelCfg(
         use_mixed_precision=True,
         distribution_cfg=preset(
-            default=RslRlMLPModelCfg.GaussianDistributionCfg(init_std=0.3, std_type="scalar"),
-            state_dependent_std=RslRlMLPModelCfg.HeteroscedasticGaussianDistributionCfg(
-                init_std=0.3, std_type="log", std_range=(0.05, 2.0)
-            ),
+            default=_VISUAL_GAUSSIAN,
+            state_dependent_std=_VISUAL_GAUSSIAN,
+            scalar_std=RslRlMLPModelCfg.GaussianDistributionCfg(init_std=0.3, std_type="scalar"),
         ),
     )
 

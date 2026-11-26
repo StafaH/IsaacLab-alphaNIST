@@ -1048,6 +1048,16 @@ def test_reset_table_tiles_the_label_asset_grid() -> None:
     start_pick = reset_choice.params["terms"]["start_pick"]
     num_cells = len(reset_choice.params["terms"]) * len(ASSEMBLY_VARIANTS)
     assert VARIANT_ACCUMULATOR_RESET.params["state_table_size"] >= num_cells
+    assert VARIANT_ACCUMULATOR_RESET.params["state_table_size"] == 8192
+    assert VARIANT_ACCUMULATOR_RESET.params["sampling"].eps == 1e-3
+    conditions = VARIANT_ACCUMULATOR_RESET.params["acceptance_conditions"]
+    assert conditions["object_collision_free"].num_points == 16384
+    assert conditions["robot_collision_free"].num_points == 8192
+    assert conditions["robot_collision_free"].min_dist == 0.001
+    robot_bodies = conditions["robot_collision_free"].asset_cfg.body_names
+    assert robot_bodies == "panda_link[1-7]|panda_hand|panda_(left|right)finger"
+    assert conditions["robot_board_collision_free"].num_points == 8192
+    assert conditions["robot_board_collision_free"].asset_cfg.body_names is None
     assert set(reset_choice.params) == {"terms"}
     assert "settling_term" not in VARIANT_ACCUMULATOR_RESET.params
     assert start_pick.params["terms"]["reset_held_asset"].func is factory_events.sample_settled_asset_pose
@@ -1078,8 +1088,8 @@ def test_accumulator_starts_without_an_assigned_slot() -> None:
     assert torch.all(accumulator.sampled_slots == -1)
 
 
-def test_accumulator_soft_balances_and_removes_precollection_terms(monkeypatch) -> None:
-    """Bias collection toward sparse cells, then discard the one-shot term tree."""
+def test_accumulator_covers_cells_then_soft_balances_and_removes_precollection_terms(monkeypatch) -> None:
+    """Fill each cell first, then bias collection toward sparse cells."""
 
     class Variants:
         variant_names = ("asset_a", "asset_b")
@@ -1110,17 +1120,17 @@ def test_accumulator_soft_balances_and_removes_precollection_terms(monkeypatch) 
     accumulator = variant_reset_accumulator.__new__(variant_reset_accumulator)
     accumulator._variant_context_name = "assembly_variants"
     accumulator._tag_term_name = "reset_strategies"
-    accumulator._state_target_size = 3
+    accumulator._state_target_size = 4
     accumulator.cfg = SimpleNamespace(params={"reset_term": reset_term})
     accumulator.acceptance_conditions = {}
     accumulator.reset_assets = []
     accumulator.state_tag_names = []
     accumulator.variant_names = ()
-    accumulator.state_data = torch.zeros((3, 1))
-    accumulator.state_cell_indices = torch.full((3,), -1, dtype=torch.long)
+    accumulator.state_data = torch.zeros((4, 1))
+    accumulator.state_cell_indices = torch.full((4,), -1, dtype=torch.long)
     accumulator.precollecting_phase = True
 
-    planned_cells = iter((0, 1, 0))
+    planned_cells = iter((0, 1))
     sampling_weights = []
 
     def sample(weights: torch.Tensor, num_samples: int, replacement: bool) -> torch.Tensor:
@@ -1133,7 +1143,8 @@ def test_accumulator_soft_balances_and_removes_precollection_terms(monkeypatch) 
     monkeypatch.setattr(reset_state, "get_reset_state", lambda *args, **kwargs: torch.ones((1, 1)))
     accumulator._precollect(env, reset_term)
 
-    torch.testing.assert_close(sampling_weights[0], torch.ones(2))
+    assert set(accumulator.state_cell_indices.tolist()) == {0, 1}
+    torch.testing.assert_close(sampling_weights[0], torch.full((2,), 0.5))
     assert 0.0 < sampling_weights[1][0] < sampling_weights[1][1]
     assert "reset_term" not in accumulator.cfg.params
     assert inspect.signature(variant_reset_accumulator.__call__).parameters["reset_term"].default is None
@@ -1401,19 +1412,18 @@ def test_training_composition_keeps_state_and_backend_independent_of_vision():
             env, agent = resolve_task_config(
                 "IsaacContrib-Factory-ControllerAware-Franka", "rsl_rl_cfg_entry_point", overrides=[]
             )
-            assert agent.actor.distribution_cfg.std_type == "scalar"
+            assert agent.actor.distribution_cfg.class_name == "HeteroscedasticGaussianDistribution"
+            assert agent.actor.distribution_cfg.std_type == "log"
             assert not hasattr(env.observations, "vision")
-            state_env, state_agent = resolve_task_config(
+            scalar_env, scalar_agent = resolve_task_config(
                 "IsaacContrib-Factory-ControllerAware-Franka",
-                "rsl_rl_cfg_entry_point", overrides=["presets=state_dependent_std"]
+                "rsl_rl_cfg_entry_point", overrides=["presets=scalar_std"]
             )
-            distribution = state_agent.actor.distribution_cfg
-            assert distribution.class_name == "HeteroscedasticGaussianDistribution"
+            distribution = scalar_agent.actor.distribution_cfg
+            assert distribution.class_name == "GaussianDistribution"
             assert distribution.init_std == agent.actor.distribution_cfg.init_std == 1.0
-            assert distribution.std_type == "log" and distribution.std_range == (0.05, 2.0)
-            assert state_env.to_dict() == env.to_dict()
-            state_agent.actor.distribution_cfg = agent.actor.distribution_cfg
-            assert state_agent.to_dict() == agent.to_dict()
+            assert distribution.std_type == "scalar"
+            assert scalar_env.to_dict() == env.to_dict()
         """),
         ],
         capture_output=True,

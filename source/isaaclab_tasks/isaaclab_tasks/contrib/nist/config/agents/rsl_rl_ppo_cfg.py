@@ -11,6 +11,10 @@ from isaaclab_tasks.utils import PresetCfg, preset
 
 from .models import SimBaModelCfg
 
+_STATE_GAUSSIAN = RslRlMLPModelCfg.HeteroscedasticGaussianDistributionCfg(
+    init_std=1.0, std_type="log", std_range=(0.05, 2.0)
+)
+
 
 @configclass
 class FactoryPpoAlgorithmCfg:
@@ -63,18 +67,19 @@ class FactoryPPORunnerCfg(RslRlOnPolicyRunnerCfg):
 
 @configclass
 class FactoryVariantPPORunnerCfg(FactoryPPORunnerCfg):
-    """SimBa/point-cloud PPO; select bounded exploration with ``presets=state_dependent_std``."""
+    """SimBa/point-cloud PPO with bounded state-dependent exploration."""
 
+    max_iterations = 50000
+    save_interval = 64
     obs_groups = preset(
         default={"actor": ["policy", "perception"], "critic": ["policy", "perception"]},
         actor_critic={"actor": ["policy", "perception"], "critic": ["policy", "perception"]},
     )  # type: ignore
     actor = SimBaModelCfg(
         distribution_cfg=preset(
-            default=RslRlMLPModelCfg.GaussianDistributionCfg(init_std=1.0, std_type="scalar"),
-            state_dependent_std=RslRlMLPModelCfg.HeteroscedasticGaussianDistributionCfg(
-                init_std=1.0, std_type="log", std_range=(0.05, 2.0)
-            ),
+            default=_STATE_GAUSSIAN,
+            state_dependent_std=_STATE_GAUSSIAN,
+            scalar_std=RslRlMLPModelCfg.GaussianDistributionCfg(init_std=1.0, std_type="scalar"),
         ),
         obs_normalization=True,
         hidden_dim=256,
