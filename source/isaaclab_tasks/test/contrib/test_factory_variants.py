@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import ast
 import inspect
 import re
 from pathlib import Path
@@ -353,6 +354,16 @@ def test_variant_configuration_has_one_owner() -> None:
     assert [path.relative_to(contrib_root).as_posix() for path in contrib_root.rglob("factory_variant_env_cfg.py")] == [
         "nist/factory_variant_env_cfg.py"
     ]
+
+    # Keep small exploration definitions inline on actor fields, without module-level templates.
+    for filename in ("rsl_rl_ppo_cfg.py", "rsl_rl_visual_cfg.py"):
+        tree = ast.parse((contrib_root / "nist/config/agents" / filename).read_text())
+        for node in tree.body:
+            if not isinstance(node, ast.Assign) or not isinstance(node.value, ast.Call):
+                continue
+            assert not (
+                isinstance(node.value.func, ast.Attribute) and node.value.func.attr.endswith("GaussianDistributionCfg")
+            ), "Declare Gaussian settings directly in the actor configuration."
 
 
 def test_static_and_variant_event_compositions_remain_distinct() -> None:
@@ -1291,7 +1302,6 @@ def test_accumulator_exposes_only_the_requested_metric_schema() -> None:
 @pytest.mark.kitless
 def test_training_composition_keeps_state_and_backend_independent_of_vision():
     """Controller-aware state recipes stay independent of vision; backends cannot depend on task recipes."""
-    import ast
     import subprocess
     import sys
     import textwrap

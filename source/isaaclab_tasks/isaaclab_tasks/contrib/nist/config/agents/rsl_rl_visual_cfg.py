@@ -13,14 +13,10 @@ from isaaclab_rl.rsl_rl import (
     RslRlMLPModelCfg,
 )
 
-from isaaclab_tasks.utils import PresetCfg, preset
+from isaaclab_tasks.utils import PresetCfg
 
 from .models import SimBaModelCfg
 from .rsl_rl_ppo_cfg import FactoryPpoAlgorithmCfg, FactoryVariantPPORunnerCfg
-
-_VISUAL_GAUSSIAN = RslRlMLPModelCfg.HeteroscedasticGaussianDistributionCfg(
-    init_std=0.3, std_type="log", std_range=(0.05, 2.0)
-)
 
 
 @configclass
@@ -74,11 +70,7 @@ class FactoryVisualPPORunnerCfg(FactoryVariantPPORunnerCfg):
     obs_groups = {"actor": ["proprio", "vision"], "critic": ["policy", "perception"]}
     actor = VisualRecurrentModelCfg(
         use_mixed_precision=True,
-        distribution_cfg=preset(
-            default=_VISUAL_GAUSSIAN,
-            state_dependent_std=_VISUAL_GAUSSIAN,
-            scalar_std=RslRlMLPModelCfg.GaussianDistributionCfg(init_std=0.3, std_type="scalar"),
-        ),
+        distribution_cfg=FactoryVariantPPORunnerCfg().actor.distribution_cfg,
     )
 
 
@@ -166,7 +158,7 @@ class DepthActorCfg(SimBaModelCfg):
     activation: str = "swish"
     obs_normalization: bool = True
     encoder_cfg = {"wrist_depth_1": DepthEncoderCfg(), "wrist_depth_2": DepthEncoderCfg()}
-    distribution_cfg = RslRlMLPModelCfg.GaussianDistributionCfg(init_std=1.0, std_type="scalar")
+    distribution_cfg = FactoryVariantPPORunnerCfg().actor.distribution_cfg
 
 
 @configclass
@@ -185,7 +177,7 @@ class SharedDecoderActorCfg:
     class_name: str = "isaaclab_tasks.contrib.nist.config.agents.visual_models:SharedDecoderActor"
     visual_model_cfg: SimBaModelCfg = DepthActorCfg()
     state_model_cfg: SimBaModelCfg = FactoryVariantPPORunnerCfg().actor
-    distribution_cfg = RslRlMLPModelCfg.GaussianDistributionCfg(init_std=1.0, std_type="scalar")
+    distribution_cfg = FactoryVariantPPORunnerCfg().actor.distribution_cfg
     latent_dim: int = 64
     hidden_dim: int = 256
     num_blocks: int = 2

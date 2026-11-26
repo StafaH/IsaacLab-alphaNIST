@@ -11,10 +11,6 @@ from isaaclab_tasks.utils import PresetCfg, preset
 
 from .models import SimBaModelCfg
 
-_STATE_GAUSSIAN = RslRlMLPModelCfg.HeteroscedasticGaussianDistributionCfg(
-    init_std=1.0, std_type="log", std_range=(0.05, 2.0)
-)
-
 
 @configclass
 class FactoryPpoAlgorithmCfg:
@@ -77,8 +73,12 @@ class FactoryVariantPPORunnerCfg(FactoryPPORunnerCfg):
     )  # type: ignore
     actor = SimBaModelCfg(
         distribution_cfg=preset(
-            default=_STATE_GAUSSIAN,
-            state_dependent_std=_STATE_GAUSSIAN,
+            default=RslRlMLPModelCfg.HeteroscedasticGaussianDistributionCfg(
+                init_std=1.0, std_type="log", std_range=(0.05, 2.0)
+            ),
+            state_dependent_std=RslRlMLPModelCfg.HeteroscedasticGaussianDistributionCfg(
+                init_std=1.0, std_type="log", std_range=(0.05, 2.0)
+            ),
             scalar_std=RslRlMLPModelCfg.GaussianDistributionCfg(init_std=1.0, std_type="scalar"),
         ),
         obs_normalization=True,

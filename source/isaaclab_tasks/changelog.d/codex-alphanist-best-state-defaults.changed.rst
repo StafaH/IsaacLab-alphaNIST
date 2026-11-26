@@ -1,1 +1,1 @@
-* Changed the Factory variant defaults to the best AlphaNIST state run's reset bank, collision screening, sampler, bounded exploration, and PPO duration. Existing scalar-Gaussian checkpoints required ``presets=scalar_std``.
+* Changed the Factory variant defaults to the best AlphaNIST state run's reset bank, collision screening, sampler, bounded state-dependent exploration, and PPO duration. State and vision PPO tasks share the exploration settings. Existing scalar-Gaussian checkpoints require ``presets=scalar_std``.

@@ -1064,9 +1064,11 @@ def test_camera_training_presets_preserve_registered_recipes(variant, historical
         )
         assert scalar_env.to_dict() == env.to_dict()
         assert agent.actor.distribution_cfg.class_name == "HeteroscedasticGaussianDistribution"
-        assert agent.actor.distribution_cfg.init_std == 0.3
+        assert agent.actor.distribution_cfg.init_std == 1.0
+        assert agent.actor.distribution_cfg.std_type == "log"
+        assert agent.actor.distribution_cfg.std_range == (0.05, 2.0)
         assert scalar_agent.actor.distribution_cfg.class_name == "GaussianDistribution"
-        assert scalar_agent.actor.distribution_cfg.init_std == 0.3
+        assert scalar_agent.actor.distribution_cfg.init_std == 1.0
     assert "rsl_rl_dagger_cfg_entry_point" not in gym.spec("IsaacContrib-Factory-Variant-Camera-Franka").kwargs
 
 
@@ -1224,6 +1226,10 @@ def test_registered_depth_actor_uses_both_views_without_privileged_inputs():
     )
     assert type(env).__name__ == "FrankaFactoryDepthEnvCfg"
     assert not env.compute_final_obs
+    assert runner.actor.distribution_cfg.class_name == "HeteroscedasticGaussianDistribution"
+    assert runner.actor.distribution_cfg.init_std == 1.0
+    assert runner.actor.distribution_cfg.std_type == "log"
+    assert runner.actor.distribution_cfg.std_range == (0.05, 2.0)
     for module in (
         "factory_depth_env_cfg",
         "mdp.depth",
@@ -1277,7 +1283,7 @@ def shared_decoder_models():
     }
 
     def build(cfg, obs_set, output_dim):
-        kwargs = cfg.to_dict()
+        kwargs = resolve_presets(cfg).to_dict()
         cls = resolve_callable(kwargs.pop("class_name"))
         return cls(obs, groups, obs_set, output_dim, **kwargs)
 
@@ -1384,7 +1390,7 @@ def _observations_shared_decoder(num_envs=6, step=0):
 def _algorithm_shared_decoder(num_envs=6, steps=2, initial=None, multi_gpu=None, **options):
     """Use the actual runner's construction path, with small networks for CPU checks."""
     torch.manual_seed(42)
-    runner = FactorySharedDecoderPPORunnerCfg()
+    runner = resolve_presets(FactorySharedDecoderPPORunnerCfg())
     runner.num_steps_per_env = steps
     runner.actor.latent_dim = 8
     runner.actor.hidden_dim = 16
@@ -1561,6 +1567,10 @@ def test_registered_shared_recipe_disables_final_observations():
         "IsaacContrib-Factory-SharedDecoder-Franka", "rsl_rl_cfg_entry_point", overrides=[]
     )
     assert not env.compute_final_obs
+    assert runner.actor.distribution_cfg.class_name == "HeteroscedasticGaussianDistribution"
+    assert runner.actor.distribution_cfg.init_std == 1.0
+    assert runner.actor.distribution_cfg.std_type == "log"
+    assert runner.actor.distribution_cfg.std_range == (0.05, 2.0)
     # Exercise construction using the resolved launch configuration, not a duplicate runner fixture.
     runner.num_steps_per_env = 1
     cfg = runner.to_dict()
