@@ -66,7 +66,7 @@ class FactoryVariantPPORunnerCfg(FactoryPPORunnerCfg):
     """SimBa/point-cloud PPO with bounded state-dependent exploration."""
 
     max_iterations = 50000
-    save_interval = 64
+    save_interval = 500
     obs_groups = preset(
         default={"actor": ["policy", "perception"], "critic": ["policy", "perception"]},
         actor_critic={"actor": ["policy", "perception"], "critic": ["policy", "perception"]},
@@ -113,4 +113,3 @@ class FactoryStateTeacherPPORunnerCfg(FactoryVariantPPORunnerCfg):
     logger = "wandb"
     wandb_project = "fovi-alpha-nist"
     experiment_name = "nist_state_teacher_ppo"
-    save_interval = 100

@@ -217,7 +217,6 @@ class FactorySharedDecoderPPORunnerCfg(FactoryDepthPPORunnerCfg):
 
     experiment_name = "factory_shared_decoder_ppo"
     max_iterations = 50000
-    save_interval = 500
     seed = 42
     obs_groups = {
         "actor": ["proprio", "wrist_depth_1", "wrist_depth_2"],

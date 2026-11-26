@@ -39,10 +39,9 @@ reset geometry, and success evaluation. StateTeacher differs in these ways:
   and tightens reset-bank workspace acceptance bounds.
 - **Grasp tracking:** adds left/right fingertip contact sensors and grasp-fixation
   tracking for visual/gaze workflows. The tracking term does not end episodes.
-- **Launch/logging defaults:** 64 environments instead of 4,096; W&B logging,
-  experiment `nist_state_teacher_ppo`, and checkpoint interval 100 instead of
-  64 updates. The helper above explicitly sets the environment count, logger,
-  and W&B project.
+- **Launch/logging defaults:** 64 environments instead of 4,096; W&B logging
+  and experiment `nist_state_teacher_ppo`. The helper above explicitly sets the
+  environment count, logger, and W&B project.
 
 The teacher recipe is declared in
 [`franka_factory_camera_env_cfg.py`](../source/isaaclab_tasks/isaaclab_tasks/contrib/nist/config/franka_factory_camera_env_cfg.py),
@@ -56,7 +55,7 @@ train_state --task IsaacContrib-Factory-Variant-Franka
 ```
 
 Uses 20 assemblies, seven reset phases, an 8,192-state bank, and Newton/MuJoCo
-Warp. PPO defaults to 50,000 updates and checkpoints every 64 updates. Symmetry
+Warp. PPO defaults to 50,000 updates and checkpoints every 500 updates. Symmetry
 is already enabled through the shared assembly declarations;
 there is no separate success-term override to add.
 
