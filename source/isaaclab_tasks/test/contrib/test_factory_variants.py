@@ -1481,6 +1481,37 @@ def test_articulation_point_cloud_excludes_nested_rigid_bodies(monkeypatch) -> N
     assert clouds[2][..., 2].max() > 1.0
 
 
+@pytest.mark.kitless
+def test_reset_assets_retain_full_arm_colliders_and_thick_board_support() -> None:
+    """The shipped assets must protect every arm link and extend board collision down to the table."""
+    from pxr import Usd, UsdPhysics
+
+    from isaaclab_tasks.contrib.nist.factory_assets_cfg import NISTBOARD_CFG
+
+    asset_dir = Path(factory_events.__file__).parent.parent / "assets"
+    stage = Usd.Stage.Open(str(asset_dir / "FrankaEmika/franka_panda_alphanist.usda"))
+    for index in range(8):
+        body = next(prim for prim in stage.Traverse() if prim.GetName() == f"panda_link{index}")
+        owned = []
+        for prim in Usd.PrimRange(body, Usd.TraverseInstanceProxies()):
+            if not prim.HasAPI(UsdPhysics.CollisionAPI):
+                continue
+            owner = prim
+            while owner != body and not owner.HasAPI(UsdPhysics.RigidBodyAPI):
+                owner = owner.GetParent()
+            if owner == body and UsdPhysics.CollisionAPI(prim).GetCollisionEnabledAttr().Get():
+                owned.append(prim)
+        assert owned, body.GetPath()
+
+    board_stage = Usd.Stage.Open(NISTBOARD_CFG.spawn.usd_path)
+    plate = board_stage.GetPrimAtPath("/nistboard/collisions/plate")
+    points = torch.from_numpy(factory_mesh_ops.prim_to_warp_mesh(plate, device="cpu").points.numpy())
+    world = math_utils.quat_apply(torch.tensor(NISTBOARD_CFG.init_state.rot).expand(len(points), -1), points)
+    world += torch.tensor(NISTBOARD_CFG.init_state.pos)
+    assert world[:, 2].max().item() == pytest.approx(0.0303, abs=1e-6)
+    assert world[:, 2].min().item() <= -0.01 + 1e-6
+
+
 def test_grasp_reset_fits_shifted_rotated_geometry_within_joint_limits() -> None:
     """A nominal diameter cannot clear a shifted part or its rotated wider face."""
     wrist = torch.tensor([[0.2, -0.1, 0.4, 0.0, 0.0, 0.0, 1.0]]).repeat(3, 1)
