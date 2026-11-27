@@ -14,7 +14,14 @@ from isaaclab_tasks.utils.success_monitor import SuccessMonitorCfg
 
 from . import mdp
 from .assembly_profile_cfg import UniformPoseNoiseCfg
-from .factory_presets import EndEffectorBodyCfg, GripperGraspOffsetCfg, GripperJointNamesCfg, IKJointNamesCfg
+from .factory_presets import (
+    EndEffectorBodyCfg,
+    GripperGraspOffsetCfg,
+    GripperJointNamesCfg,
+    GripperKinematicsCfg,
+    IKJointNamesCfg,
+    RobotCollisionBodyNamesCfg,
+)
 from .utils import (
     BetaSamplingStrategyCfg,
     SamplerCfg,
@@ -78,7 +85,8 @@ START_RANDOM = EventTerm(
                 func=mdp.grasp_variant_held_asset,
                 mode="reset",
                 params={
-                    "robot_cfg": SceneEntityCfg("robot", joint_names=GripperJointNamesCfg()),
+                    "robot_cfg": SceneEntityCfg("robot", joint_names=GripperJointNamesCfg(), preserve_order=True),
+                    "gripper_kinematics": GripperKinematicsCfg(),
                 },
             ),
         }
@@ -139,7 +147,8 @@ START_ASSEMBLED = EventTerm(
                 func=mdp.grasp_variant_held_asset,
                 mode="reset",
                 params={
-                    "robot_cfg": SceneEntityCfg("robot", joint_names=GripperJointNamesCfg()),
+                    "robot_cfg": SceneEntityCfg("robot", joint_names=GripperJointNamesCfg(), preserve_order=True),
+                    "gripper_kinematics": GripperKinematicsCfg(),
                 },
             ),
         }
@@ -213,7 +222,8 @@ start_near_grasped = EventTerm(
                 func=mdp.grasp_variant_held_asset,
                 mode="reset",
                 params={
-                    "robot_cfg": SceneEntityCfg("robot", joint_names=GripperJointNamesCfg()),
+                    "robot_cfg": SceneEntityCfg("robot", joint_names=GripperJointNamesCfg(), preserve_order=True),
+                    "gripper_kinematics": GripperKinematicsCfg(),
                     "flexible_angle": True,
                 },
             ),
@@ -329,7 +339,7 @@ VARIANT_ACCUMULATOR_RESET = EventTerm(
                 num_points=8192,
                 max_dist=0.5,
                 min_dist=0.001,
-                asset_cfg=SceneEntityCfg("robot", body_names="panda_link[1-7]|panda_hand|panda_(left|right)finger"),
+                asset_cfg=SceneEntityCfg("robot", body_names=RobotCollisionBodyNamesCfg()),
                 obstacle_cfgs=[SceneEntityCfg("table")],
             ),
             "robot_board_collision_free": mdp.CollisionAnalyzerCfg(

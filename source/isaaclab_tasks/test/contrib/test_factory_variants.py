@@ -71,7 +71,6 @@ from isaaclab_tasks.contrib.nist.utils.variant_event_combinators import (
     PreparedTermChoice,
     variant_reset_accumulator,
 )
-from isaaclab_tasks.contrib.nist.variant_reset_env_cfg import VARIANT_ACCUMULATOR_RESET
 from isaaclab_tasks.utils.success_monitor import SuccessMonitorCfg
 
 
@@ -554,7 +553,9 @@ def test_pose_observation_uses_static_assembly_symmetry_and_directed_body_frames
 
 def test_policy_observes_scene_geometry_and_symmetric_mating_pose() -> None:
     """Combine scene geometry with one symmetry-aware mating-frame observation."""
-    observations = FactoryVariantObservationsCfg()
+    from isaaclab_tasks.utils import resolve_presets
+
+    observations = resolve_presets(FactoryVariantObservationsCfg())
     policy = observations.policy
     perception = observations.perception
 
@@ -1064,13 +1065,17 @@ def test_settled_pose_bank_steps_only_during_bootstrap(monkeypatch) -> None:
 
 def test_reset_table_tiles_the_label_asset_grid() -> None:
     """Keep enough production states to cover every reset-label and asset cell."""
-    reset_choice = VARIANT_ACCUMULATOR_RESET.params["reset_term"].params["terms"]["reset_strategies"]
+    from isaaclab_tasks.utils import resolve_task_config
+
+    env_cfg, _ = resolve_task_config("IsaacContrib-Factory-Variant-Franka", None, overrides=[])
+    reset = env_cfg.events.reset_strategies
+    reset_choice = reset.params["reset_term"].params["terms"]["reset_strategies"]
     start_pick = reset_choice.params["terms"]["start_pick"]
     num_cells = len(reset_choice.params["terms"]) * len(ASSEMBLY_VARIANTS)
-    assert VARIANT_ACCUMULATOR_RESET.params["state_table_size"] >= num_cells
-    assert VARIANT_ACCUMULATOR_RESET.params["state_table_size"] == 8192
-    assert VARIANT_ACCUMULATOR_RESET.params["sampling"].eps == 1e-3
-    conditions = VARIANT_ACCUMULATOR_RESET.params["acceptance_conditions"]
+    assert reset.params["state_table_size"] >= num_cells
+    assert reset.params["state_table_size"] == 8192
+    assert reset.params["sampling"].eps == 1e-3
+    conditions = reset.params["acceptance_conditions"]
     assert conditions["object_collision_free"].num_points == 16384
     assert conditions["robot_collision_free"].num_points == 8192
     assert conditions["robot_collision_free"].min_dist == 0.001
@@ -1079,13 +1084,13 @@ def test_reset_table_tiles_the_label_asset_grid() -> None:
     assert conditions["robot_board_collision_free"].num_points == 8192
     assert conditions["robot_board_collision_free"].asset_cfg.body_names is None
     assert set(reset_choice.params) == {"terms"}
-    assert "settling_term" not in VARIANT_ACCUMULATOR_RESET.params
+    assert "settling_term" not in reset.params
     assert start_pick.params["terms"]["reset_held_asset"].func is factory_events.sample_settled_asset_pose
     assert not {
         "state_tag_names_bind",
         "state_tag_indices_bind",
         "state_tag_weight_bind",
-    }.intersection(VARIANT_ACCUMULATOR_RESET.params)
+    }.intersection(reset.params)
 
 
 def test_accumulator_starts_without_an_assigned_slot() -> None:
@@ -1340,6 +1345,12 @@ def test_training_composition_keeps_state_and_backend_independent_of_vision():
     assert isinstance(franka_s002_calibrated_cfg.FRANKA_CALIBRATED_ACTUATORS_CFG["panda_arm"], ActuatorBaseCfg)
     task_root = Path(nist.__file__).parent
     robot_root = task_root / "robots"
+    assert (task_root / "config/flexiv_factory_cfg.py").is_file()
+    # Shared MDP owns reset/observation/reward behavior; embodiment imports stay at the composition root.
+    for filename in ("events.py", "variant_events.py", "observations.py", "rewards.py", "terminations.py"):
+        for node in ast.walk(ast.parse((task_root / "mdp" / filename).read_text())):
+            if isinstance(node, ast.ImportFrom):
+                assert "flexiv" not in (node.module or "").lower()
     assert isinstance(flexiv_nominal_cfg.FLEXIV_RIZON4S_GN01_CFG, ArticulationCfg)
     assert isinstance(flexiv_nov19_calibrated_cfg.FLEXIV_RIZON4S_CALIBRATED_CFG, ArticulationCfg)
     assert isinstance(flexiv_nov19_calibrated_cfg.FLEXIV_CALIBRATED_ACTUATORS_CFG["arm"], ActuatorBaseCfg)
@@ -1390,6 +1401,7 @@ def test_training_composition_keeps_state_and_backend_independent_of_vision():
     assert not (task_root.parents[4] / "scripts/sysid/franka_s002_calibrated.json").exists()
     assert franka_factory_cfg.RobotActionsCfg.__module__ == franka_factory_cfg.__name__
     assert not hasattr(factory_presets, "RobotActionsCfg")
+    assert "panda_" not in (task_root / "factory_presets.py").read_text()
     assert not hasattr(franka_factory_cfg, "FrankaRateLimitedActionsCfg")
     # Controller-aware recipes have an explicit owner; extend the existing test suites.
     assert (task_root / "factory_controller_aware_env_cfg.py").is_file()
@@ -1480,6 +1492,41 @@ def test_articulation_point_cloud_excludes_nested_rigid_bodies(monkeypatch) -> N
     assert clouds[1].abs().max() <= 0.1 + 1e-6
     assert clouds[2][..., 2].max() > 1.0
 
+    # Empty tool frames must not abort full-robot checking or hide the elbow's collision.
+    UsdPhysics.RigidBodyAPI.Apply(UsdGeom.Xform.Define(stage, "/Robot/flange").GetPrim())
+    obstacle_prim = UsdGeom.Cube.Define(stage, "/Obstacle")
+    obstacle_prim.CreateSizeAttr(0.3)
+    UsdPhysics.RigidBodyAPI.Apply(obstacle_prim.GetPrim())
+    UsdPhysics.CollisionAPI.Apply(obstacle_prim.GetPrim())
+    robot = SimpleNamespace(
+        cfg=SimpleNamespace(prim_path="/Robot"),
+        body_names=["base", "elbow", "flange"],
+        data=SimpleNamespace(
+            body_link_pos_w=wp.array([[[0, 0, 0], [0, 0, 1], [0, 0, 0]]], dtype=wp.vec3, device="cpu"),
+            body_link_quat_w=wp.array([[[0, 0, 0, 1]] * 3], dtype=wp.quat, device="cpu"),
+        ),
+    )
+    obstacle = SimpleNamespace(
+        cfg=SimpleNamespace(prim_path="/Obstacle"),
+        body_names=["Obstacle"],
+        data=SimpleNamespace(
+            root_pos_w=wp.array([[0, 0, 1]], dtype=wp.vec3, device="cpu"),
+            root_quat_w=wp.array([[0, 0, 0, 1]], dtype=wp.quat, device="cpu"),
+        ),
+    )
+    env = SimpleNamespace(num_envs=1, device="cpu", scene={"robot": robot, "obstacle": obstacle})
+    monkeypatch.setattr(
+        factory_rigid_object_hasher.SimulationContext, "instance", lambda: SimpleNamespace(get_clone_plan=lambda: None)
+    )
+    from isaaclab_tasks.contrib.nist.utils.collision_analyzer_cfg import CollisionAnalyzerCfg
+
+    cfg = CollisionAnalyzerCfg(asset_cfg=SceneEntityCfg("robot"), obstacle_cfgs=[SceneEntityCfg("obstacle")])
+    with use_stage(stage):
+        analyzer = factory_collision_analyzer.CollisionAnalyzer(cfg, env)
+        assert not analyzer(env, torch.tensor([0])).item()
+        obstacle.data.root_pos_w.assign([[0, 0, 3]])
+        assert analyzer(env, torch.tensor([0])).item()
+
 
 @pytest.mark.kitless
 def test_reset_assets_retain_full_arm_colliders_and_thick_board_support() -> None:
@@ -1512,7 +1559,8 @@ def test_reset_assets_retain_full_arm_colliders_and_thick_board_support() -> Non
     assert world[:, 2].min().item() <= -0.01 + 1e-6
 
 
-def test_grasp_reset_fits_shifted_rotated_geometry_within_joint_limits() -> None:
+@pytest.mark.parametrize("linked", [False, True])
+def test_grasp_reset_fits_shifted_rotated_geometry_within_joint_limits(linked: bool) -> None:
     """A nominal diameter cannot clear a shifted part or its rotated wider face."""
     wrist = torch.tensor([[0.2, -0.1, 0.4, 0.0, 0.0, 0.0, 1.0]]).repeat(3, 1)
     grasp_offset = Offset(pos=(0.0, 0.0, 0.1), quat=(0.0, 1.0, 0.0, 0.0))
@@ -1542,12 +1590,36 @@ def test_grasp_reset_fits_shifted_rotated_geometry_within_joint_limits() -> None
     ids = torch.tensor([2, 0, 1])
     cfg = SceneEntityCfg("robot", joint_ids=[0, 1], body_ids=[0])
     expected = torch.tensor([[0.04, 0.04], [0.0084, 0.0084], [0.0105, 0.0105]])
-    factory_events.grasp_variant_held_asset(env, ids, cfg, collision, grasp_offset, flexible_angle=False)
-    torch.testing.assert_close(written[0][0], expected, atol=1e-6, rtol=0)
-    torch.testing.assert_close(written[0][1], ids)
-    factory_events.grasp_variant_held_asset(env, ids, cfg, collision, grasp_offset, flexible_angle=True)
-    assert torch.all(written[1][0] >= expected - 1e-6)
-    assert torch.all(written[1][0] <= 0.04)
+    kinematics = None
+    if linked:
+        from isaaclab_tasks.contrib.nist.assembly_keypoints import GN01
+
+        kinematics = GN01.joint_kinematics
+        # The negative mimic joints have reversed limits, rather than independent jaw positions.
+        bounds = torch.tensor([[-0.155, 0.7854], [-0.7854, 0.155], *([[-0.155, 0.7854]] * 3), [-0.7854, 0.155]])
+        robot.data.joint_pos_limits.torch = bounds.expand(3, 6, 2)
+        cfg.joint_ids = list(range(6))
+        expected = torch.tensor([0.05001227, 0.0084, 0.0105])
+    for flexible in (False, True):
+        factory_events.grasp_variant_held_asset(
+            env, ids, cfg, collision, grasp_offset, flexible_angle=flexible, gripper_kinematics=kinematics
+        )
+        positions, written_ids = written[-1]
+        torch.testing.assert_close(written_ids, ids)
+        if linked:
+            # Check in physical jaw coordinates, independently of the reset's inverse mapping.
+            measured = 0.009 + 0.058 * positions[:, 0].sin()
+            torch.testing.assert_close(positions[:, [1, 5]], -positions[:, [0, 0]])
+            torch.testing.assert_close(positions[:, [2, 3, 4]], positions[:, [0, 0, 0]])
+            assert torch.all(positions >= bounds[:, 0] - 1e-6)
+            assert torch.all(positions <= bounds[:, 1] + 1e-6)
+        else:
+            measured = positions
+            assert torch.all(positions <= 0.04)
+        if flexible:
+            assert torch.all(measured >= expected - 1e-6)
+        else:
+            torch.testing.assert_close(measured, expected, atol=1e-6, rtol=0)
 
 
 @wp.kernel
@@ -1570,18 +1642,19 @@ def _query_reset_collider(
     )
 
 
-def test_collision_distance_pruning_preserves_scaled_and_moving_obstacles() -> None:
+@pytest.mark.parametrize("authored_units", [1.0, 1000.0])
+def test_collision_distance_pruning_preserves_scaled_and_moving_obstacles(authored_units: float) -> None:
     """Keep deep interior points and clearance distances when bounding boxes prune queries."""
     from pxr import Usd, UsdGeom
 
     stage = Usd.Stage.CreateInMemory()
     cube = UsdGeom.Cube.Define(stage, "/Cube")
-    cube.CreateSizeAttr(2.0)
+    cube.CreateSizeAttr(2.0 * authored_units)
     mesh = factory_mesh_ops.prim_to_warp_mesh(cube.GetPrim(), "cpu", relative_to_world=False)
     rel_mat = np.array([[1, 0, 0], [0, 0, -1], [0, 1, 0]], dtype=np.float32)
-    root_mat = np.array([[0, -0.5, 0], [2, 0, 0], [0, 0, 1.5]], dtype=np.float32)
+    root_mat = np.array([[0, -0.5, 0], [2, 0, 0], [0, 0, 1.5]], dtype=np.float32) / authored_units
     root_pos = np.array([1, 2, -0.3], dtype=np.float32)
-    rel_pos = np.array([0.4, -0.25, 0.1], dtype=np.float32)
+    rel_pos = np.array([0.4, -0.25, 0.1], dtype=np.float32) * authored_units
     center = np.array([1.125, 2.8, -0.15], dtype=np.float32)
     offsets = np.array(
         [[0, 0, 0], [0.49, 0, 0], [0.501, 0, 0], [0, 2.2, 0], [0, 0, 1.7], [1, 3, 0], [0, 1.5, 0]], dtype=np.float32
@@ -1595,8 +1668,8 @@ def test_collision_distance_pruning_preserves_scaled_and_moving_obstacles() -> N
             wp.array([rel_pos], dtype=wp.vec3, device="cpu"),
             wp.array([rel_mat], dtype=wp.mat33, device="cpu"),
             wp.array([rel_mat.T.copy()], dtype=wp.mat33, device="cpu"),
-            wp.array([[-1, -1, -1]], dtype=wp.vec3, device="cpu"),
-            wp.array([[1, 1, 1]], dtype=wp.vec3, device="cpu"),
+            wp.array([[-authored_units] * 3], dtype=wp.vec3, device="cpu"),
+            wp.array([[authored_units] * 3], dtype=wp.vec3, device="cpu"),
         ],
         outputs=[colliders],
         device="cpu",
@@ -1633,7 +1706,7 @@ def test_collision_distance_pruning_preserves_scaled_and_moving_obstacles() -> N
             wp.zeros(1, dtype=wp.int32, device="cpu"),
             wp.zeros(1, dtype=wp.int32, device="cpu"),
             wp.array([[0.8, -0.125, 0.15]], dtype=wp.vec3, device="cpu"),
-            wp.array([np.diag([2, 0.5, 1.5]) @ rel_mat], dtype=wp.mat33, device="cpu"),
+            wp.array([np.diag([2, 0.5, 1.5]) @ rel_mat / authored_units], dtype=wp.mat33, device="cpu"),
         ],
         outputs=[colliders],
         device="cpu",

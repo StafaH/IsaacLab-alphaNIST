@@ -85,6 +85,8 @@ class CollisionAnalyzer:
                     expected_num_matches=1,
                 )[0]
                 asset_hasher = RigidObjectHasher(env.num_envs, prim_path, device=device, compact_sources=True)
+                if asset_hasher.num_root == 0:
+                    continue  # Links such as a tool flange can have no collision surfaces of their own.
                 if asset_hasher.num_root != 1:
                     raise ValueError(f"Collision query asset '{prim_path}' must have one clone source.")
                 local_pts = _mesh_ops.sample_object_point_cloud(
