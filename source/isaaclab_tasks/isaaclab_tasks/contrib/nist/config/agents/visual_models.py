@@ -199,11 +199,12 @@ class SpatialSoftmax2d(nn.Module):
 class DepthEncoder(nn.Module):
     """Encode ``[N, H, W, 1]`` normalized depth without a validity-mask channel."""
 
-    def __init__(self, input_shape: tuple[int, ...], output_dim: int = 128) -> None:
+    def __init__(self, input_shape: tuple[int, ...], output_dim: int = 128, use_mixed_precision: bool = False) -> None:
         super().__init__()
         if len(input_shape) != 3 or input_shape[-1] != 1 or min(input_shape) < 1:
             raise ValueError(f"DepthEncoder expects [H, W, 1], received {input_shape}.")
         self.output_dim = output_dim
+        self.use_mixed_precision = use_mixed_precision
         self.cnn = nn.Sequential(
             nn.Conv2d(1, 16, kernel_size=5, stride=2, padding=2),
             nn.ELU(),
@@ -217,6 +218,9 @@ class DepthEncoder(nn.Module):
         )
 
     def forward(self, image: torch.Tensor) -> torch.Tensor:
+        if self.use_mixed_precision and image.is_cuda:
+            with torch.autocast("cuda", dtype=torch.bfloat16):
+                return self.cnn(image.permute(0, 3, 1, 2)).float()
         return self.cnn(image.permute(0, 3, 1, 2))
 
 

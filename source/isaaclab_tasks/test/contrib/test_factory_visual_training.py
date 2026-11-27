@@ -1246,7 +1246,10 @@ def test_spatial_softmax_preserves_image_coordinate_convention():
 
 
 @pytest.mark.kitless
-def test_registered_depth_actor_uses_both_views_without_privileged_inputs():
+@pytest.mark.parametrize("device", ["cpu", "cuda"])
+def test_registered_depth_actor_uses_both_views_without_privileged_inputs(device):
+    if device == "cuda" and not torch.cuda.is_available():
+        pytest.skip("CUDA is required for compiled BF16 depth encoding.")
     env, runner = resolve_task_config(
         "IsaacContrib-Factory-Variant-Depth-Franka", "rsl_rl_cfg_entry_point", overrides=[]
     )
@@ -1275,16 +1278,27 @@ def test_registered_depth_actor_uses_both_views_without_privileged_inputs():
             "wrist_depth_2": torch.rand(2, 128, 128, 1),
         },
         batch_size=[2],
+        device=device,
     ).requires_grad_()
     cfg = runner.actor.to_dict()
     cfg.pop("class_name")
-    actor = SimBaModel(observations, runner.obs_groups, "actor", 8, **cfg)
+    for encoder_cfg in cfg["encoder_cfg"].values():
+        encoder_cfg["use_mixed_precision"] = True
+    actor = SimBaModel(observations, runner.obs_groups, "actor", 8, **cfg).to(device)
     actions = actor(observations)
     assert actions.shape == (2, 8)
     assert torch.isfinite(actions).all()
     actions.square().sum().backward()
     for name in ("wrist_depth_1", "wrist_depth_2"):
         assert observations[name].grad.abs().sum() > 0
+    assert all(parameter.grad is None or torch.isfinite(parameter.grad).all() for parameter in actor.parameters())
+    assert actions.dtype == torch.float32
+    # Execution precision and compilation must not change the saved model schema.
+    for encoder_cfg in cfg["encoder_cfg"].values():
+        encoder_cfg.update(compile=False, use_mixed_precision=False)
+    reference = SimBaModel(observations, runner.obs_groups, "actor", 8, **cfg).to(device)
+    reference.load_state_dict(actor.state_dict(), strict=True)
+    torch.testing.assert_close(actions, reference(observations), rtol=0.02, atol=0.01)
     assert "policy" not in observations and "perception" not in observations
 
 

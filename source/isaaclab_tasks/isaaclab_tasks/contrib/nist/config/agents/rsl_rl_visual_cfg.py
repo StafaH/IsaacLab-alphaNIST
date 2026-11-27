@@ -150,6 +150,7 @@ class DepthEncoderCfg(SimBaModelCfg.EncoderCfg):
     class_name: str = "isaaclab_tasks.contrib.nist.config.agents.visual_models:DepthEncoder"
     output_dim: int = 128
     compile: bool = True
+    use_mixed_precision: bool = False
 
 
 @configclass
