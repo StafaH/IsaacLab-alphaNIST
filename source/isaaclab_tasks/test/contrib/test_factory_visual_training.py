@@ -1282,8 +1282,6 @@ def test_registered_depth_actor_uses_both_views_without_privileged_inputs(device
     ).requires_grad_()
     cfg = runner.actor.to_dict()
     cfg.pop("class_name")
-    for encoder_cfg in cfg["encoder_cfg"].values():
-        encoder_cfg["use_mixed_precision"] = True
     actor = SimBaModel(observations, runner.obs_groups, "actor", 8, **cfg).to(device)
     actions = actor(observations)
     assert actions.shape == (2, 8)
