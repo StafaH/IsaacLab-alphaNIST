@@ -186,15 +186,18 @@ def test_version_single_source_matches_literal_pins(source_checkout_root: Path):
     for package in ("torch", "torchvision"):
         assert f"{package}=={versions[package]}" in dependencies
 
-    # Newton source and wheel installations use the locked commit until its next release.
+    # Physics source and wheel installations must use the same locked revisions.
     lock = tomllib.loads((source_checkout_root / "uv.lock").read_text(encoding="utf-8"))
-    newton = next(package for package in lock["package"] if package["name"] == "newton")
-    assert newton["version"] == versions["newton"]
-    commit = newton["source"]["git"].rsplit("#", 1)[1]
-    newton_spec = f"newton[sim] @ git+https://github.com/newton-physics/newton.git@{commit}"
-    assert newton_spec in dependencies
-    assert f"{newton_spec} ; extra != 'optix'" in overrides
-    assert f"{newton_spec.replace('[sim]', '[sim,optix]')} ; extra == 'optix'" in overrides
+    for name, extras in (("newton", "[sim]"), ("mujoco-warp", "")):
+        package = next(package for package in lock["package"] if package["name"] == name)
+        if name in versions:
+            assert package["version"] == versions[name]
+        commit = package["source"]["git"].rsplit("#", 1)[1]
+        source = pyproject["tool"]["uv"]["sources"][name]
+        assert source["rev"] == commit
+        requirement = f"{name}{extras} @ git+{source['git']}@{commit}"
+        assert requirement in dependencies
+        assert requirement in overrides
 
     # warp-lang is a core dependency whose table value may be an exact pin
     # ("1.2.3" -> ``==``) or a range (">=1.2.3" -> mirrored verbatim).
