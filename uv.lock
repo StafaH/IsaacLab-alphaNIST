@@ -22,7 +22,7 @@ overrides = [
     { name = "mujoco", specifier = ">=4.0.0,<4.1", index = "https://py.mujoco.org/" },
     { name = "mujoco-core", specifier = ">=4.0.0,<4.1", index = "https://py.mujoco.org/" },
     { name = "mujoco-usd-converter", specifier = "==0.7.0" },
-    { name = "mujoco-warp", git = "https://github.com/google-deepmind/mujoco_warp.git?rev=18daa9abc88ec2b11c1676e93ab030e2defb9943" },
+    { name = "mujoco-warp", git = "https://github.com/ooctipus/Mujoco-warp-alphaNIST.git?rev=266aabc9ef876359ba4dea9c2a73c625654f2eba" },
     { name = "newton", extras = ["sim"], git = "https://github.com/ooctipus/Newton-alphaNIST.git?rev=29720d2c3ba07ca3b5828eeb414ccaf1fd6f8956" },
     { name = "newton-usd-schemas", specifier = ">=0.5.0" },
     { name = "numpy", specifier = ">=2,<2.5" },
@@ -1983,6 +1983,7 @@ dependencies = [
     { name = "lazy-loader", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux') or (platform_machine == 'AMD64' and sys_platform == 'win32')" },
     { name = "matplotlib", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux') or (platform_machine == 'AMD64' and sys_platform == 'win32')" },
     { name = "meshio", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux') or (platform_machine == 'AMD64' and sys_platform == 'win32')" },
+    { name = "mujoco-warp", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux') or (platform_machine == 'AMD64' and sys_platform == 'win32')" },
     { name = "newton", extra = ["sim"], marker = "(platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux') or (platform_machine == 'AMD64' and sys_platform == 'win32')" },
     { name = "newton-usd-schemas", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux') or (platform_machine == 'AMD64' and sys_platform == 'win32')" },
     { name = "numba", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux') or (platform_machine == 'AMD64' and sys_platform == 'win32')" },
@@ -2229,6 +2230,7 @@ requires-dist = [
     { name = "matplotlib", specifier = ">=3.10.3" },
     { name = "meshio", specifier = ">=5.3.5" },
     { name = "moviepy", marker = "extra == 'video'", specifier = ">=1.0.3,<2.0.0.dev0" },
+    { name = "mujoco-warp", git = "https://github.com/ooctipus/Mujoco-warp-alphaNIST.git?rev=266aabc9ef876359ba4dea9c2a73c625654f2eba" },
     { name = "myst-parser", marker = "extra == 'dev'" },
     { name = "newton", extras = ["sim"], git = "https://github.com/ooctipus/Newton-alphaNIST.git?rev=29720d2c3ba07ca3b5828eeb414ccaf1fd6f8956" },
     { name = "newton-usd-schemas", specifier = ">=0.5.0" },
@@ -3584,7 +3586,7 @@ wheels = [
 [[package]]
 name = "mujoco-warp"
 version = "4.0.1"
-source = { git = "https://github.com/google-deepmind/mujoco_warp.git?rev=18daa9abc88ec2b11c1676e93ab030e2defb9943#18daa9abc88ec2b11c1676e93ab030e2defb9943" }
+source = { git = "https://github.com/ooctipus/Mujoco-warp-alphaNIST.git?rev=266aabc9ef876359ba4dea9c2a73c625654f2eba#266aabc9ef876359ba4dea9c2a73c625654f2eba" }
 dependencies = [
     { name = "absl-py", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux') or (platform_machine == 'AMD64' and sys_platform == 'win32')" },
     { name = "etils", extra = ["epath"], marker = "(platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux') or (platform_machine == 'AMD64' and sys_platform == 'win32')" },
