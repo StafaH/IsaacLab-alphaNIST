@@ -14,8 +14,7 @@ import torch
 import warp as wp
 from newton import ModelFlags
 
-from isaaclab.controllers import DifferentialIKControllerCfg
-from isaaclab.envs.mdp.actions.actions_cfg import DifferentialInverseKinematicsActionCfg
+from isaaclab.controllers import DifferentialIKController, DifferentialIKControllerCfg
 from isaaclab.managers import EventTermCfg, ManagerTermBase, SceneEntityCfg
 from isaaclab.utils import math as math_utils
 
@@ -28,9 +27,9 @@ from .assembly_variants import assembly_variant_context
 if TYPE_CHECKING:
     from isaaclab.assets import Articulation, RigidObject
     from isaaclab.envs import ManagerBasedRLEnv
-    from isaaclab.envs.mdp.actions.task_space_actions import DifferentialInverseKinematicsAction
 
     from ..assembly_keypoints import Offset
+    from ..utils.collision_analyzer_cfg import CollisionAnalyzerCfg
 
 
 def reset_variant_fixed_asset_uniform(
@@ -286,19 +285,29 @@ def grasp_variant_held_asset(
     env: ManagerBasedRLEnv,
     env_ids: torch.Tensor,
     robot_cfg: SceneEntityCfg,
+    collision_cfg: CollisionAnalyzerCfg,
+    gripper_grasp_offset: Offset,
     flexible_angle: bool = True,
-    variant_context: str = "assembly_variants",
 ) -> None:
+    """Fit the jaws around the sampled part, including its actual orientation and lateral offset."""
     robot: Articulation = env.scene[robot_cfg.name]
-    joint_pos = wp.to_torch(robot.data.joint_pos)[:, robot_cfg.joint_ids][env_ids].clone()
-    min_angle = assembly_variant_context(env, variant_context).grasp_diameter(env_ids) / 2 * 1.05
-    if flexible_angle:
-        max_angle = wp.to_torch(robot.data.joint_pos_limits)[0, robot_cfg.joint_ids[0], 1]
-        joint_pos[:] = (torch.rand((len(env_ids),), device=env.device) * (max_angle - min_angle) + min_angle).unsqueeze(
-            1
-        )
-    else:
-        joint_pos[:] = min_angle.unsqueeze(1)
+    collision = collision_cfg.func
+    held = collision.asset
+    wrist = robot.data.body_link_pose_w.torch[env_ids][:, robot_cfg.body_ids].view(-1, 7)
+    grasp_pos, grasp_quat = gripper_grasp_offset.combine(wrist[:, :3], wrist[:, 3:])
+    held_pos, held_quat = math_utils.subtract_frame_transforms(
+        grasp_pos, grasp_quat, held.data.root_link_pos_w.torch[env_ids], held.data.root_link_quat_w.torch[env_ids]
+    )
+    points = collision.local_pts[held.mesh_variant_ids.torch[env_ids].long(), 0]
+    points = math_utils.transform_points(points, held_pos, held_quat)
+    aperture = points[:, :, 1].abs().amax(dim=1, keepdim=True) * 1.05
+    limits = robot.data.joint_pos_limits.torch[env_ids][:, robot_cfg.joint_ids]
+    minimum = aperture.clamp(min=limits[:, :, 0], max=limits[:, :, 1])
+    joint_pos = (
+        torch.lerp(minimum, limits[:, :, 1], torch.rand((len(env_ids), 1), device=env.device))
+        if flexible_angle
+        else minimum
+    )
 
     robot.write_joint_position_to_sim(joint_pos, robot_cfg.joint_ids, env_ids)  # type: ignore
 
@@ -324,23 +333,22 @@ class reset_variant_end_effector_around_asset(ManagerTermBase):
             if isinstance(pose_range_b, str)
             else [pose_range_b.get(key, (0.0, 0.0)) for key in ["x", "y", "z", "roll", "pitch", "yaw"]]
         )
-        self.wrist_idx = 6
         self.ranges = pose_range_b if range_list is None else torch.tensor(range_list, device=env.device)
         self.fixed_asset: Articulation | RigidObject = env.scene[fixed_asset_cfg.name]
         self.fixed_asset_offset = fixed_asset_offset
         self.robot: Articulation = env.scene[robot_ik_cfg.name]
         self.robot_ik_body_offset: Offset = robot_ik_body_offset
-        self.joint_ids: list[int] | slice = robot_ik_cfg.joint_ids
-
-        self.robot_ik_solver_cfg = DifferentialInverseKinematicsActionCfg(
-            asset_name=robot_ik_cfg.name,
-            joint_names=robot_ik_cfg.joint_names,  # type: ignore
-            body_name=robot_ik_cfg.body_names,  # type: ignore
-            controller=DifferentialIKControllerCfg(command_type="pose", use_relative_mode=False, ik_method="dls"),
-            scale=1.0,
+        self.joint_ids = (
+            list(range(self.robot.num_joints))[robot_ik_cfg.joint_ids]
+            if isinstance(robot_ik_cfg.joint_ids, slice)
+            else robot_ik_cfg.joint_ids
         )
-        self.solver: DifferentialInverseKinematicsAction = None  # type: ignore
-        self.grasp_angle_range = (0.3, 0.7)
+        if len(robot_ik_cfg.body_ids) != 1:
+            raise ValueError("Reset IK requires exactly one end-effector body.")
+        self.body_id = robot_ik_cfg.body_ids[0]
+        self.jacobian_body_id = self.body_id - 1 if self.robot.is_fixed_base else self.body_id
+        self.jacobian_joint_ids = [joint + self.robot.num_base_dofs for joint in self.joint_ids]
+        self.ik_cfg = DifferentialIKControllerCfg(command_type="pose", use_relative_mode=False, ik_method="dls")
         self.is_physx = "physx" in type(env.sim.physics_manager).__name__.lower()
         self.is_valid = torch.ones(env.num_envs, dtype=torch.bool, device=env.device)
         """Whether the last solve for each env reached its target within ``pose_tolerance``."""
@@ -378,22 +386,17 @@ class reset_variant_end_effector_around_asset(ManagerTermBase):
                 reported through :attr:`is_valid` as having missed. ``None`` reports every solve as
                 valid, keeping whatever pose the iteration budget reached.
         """
-        if self.solver is None:
-            self.solver = self.robot_ik_solver_cfg.class_type(self.robot_ik_solver_cfg, env)
         fixed_keypoint_pos_w, fixed_keypoint_quat_w = self.variants.apply(
             self.fixed_asset_offset, self.fixed_asset, env_ids
         )
         ranges = self.variants.pose_range(self.ranges, env_ids) if isinstance(self.ranges, str) else self.ranges
         samples = math_utils.sample_uniform(ranges[..., 0], ranges[..., 1], (len(env_ids), 6), device=env.device)
-        pos_b, quat_b = self.solver._compute_frame_pose()
         robot_root_pos_w = wp.to_torch(self.robot.data.root_link_pos_w)[env_ids]
         robot_root_quat_w = wp.to_torch(self.robot.data.root_link_quat_w)[env_ids]
         if self.fixed_asset_offset == "held_grasp_middle" and not upright_gripper:
-            _, gripper_quat_w = math_utils.combine_frame_transforms(
-                robot_root_pos_w, robot_root_quat_w, pos_b[env_ids], quat_b[env_ids]
-            )
             gripper_quat_w = math_utils.quat_mul(
-                gripper_quat_w, self.robot_ik_body_offset.quat_t(gripper_quat_w.device).expand_as(gripper_quat_w)
+                self.robot.data.body_link_quat_w.torch[env_ids, self.body_id],
+                self.robot_ik_body_offset.quat_t(env.device).expand(len(env_ids), -1),
             )
             fixed_keypoint_pos_w, fixed_keypoint_quat_w = self.variants.closest_grasp_middle(gripper_quat_w, env_ids)
         grasp_reference_quat_w = fixed_keypoint_quat_w
@@ -423,13 +426,13 @@ class reset_variant_end_effector_around_asset(ManagerTermBase):
         )
         body_pos_w, body_quat_w = self.robot_ik_body_offset.subtract(grasp_pos_w, grasp_quat_w)
 
-        pos_b[env_ids], quat_b[env_ids] = math_utils.subtract_frame_transforms(
-            robot_root_pos_w,
-            robot_root_quat_w,
-            body_pos_w,
-            body_quat_w,
+        pos_b, quat_b = math_utils.subtract_frame_transforms(
+            robot_root_pos_w, robot_root_quat_w, body_pos_w, body_quat_w
         )
-        self.solver.process_actions(torch.cat([pos_b, quat_b], dim=1))
+        # This term owns a reset target for a subset, rather than an action for every world.
+        controller = DifferentialIKController(self.ik_cfg, len(env_ids), env.device)
+        controller.set_command(torch.cat([pos_b, quat_b], dim=1))
+        root_rotation_inv = math_utils.matrix_from_quat(math_utils.quat_inv(robot_root_quat_w))
 
         # Error Rate 75% ^ 10 = 0.05 (final error)
         lo, hi = ik_iterations
@@ -439,13 +442,18 @@ class reset_variant_end_effector_around_asset(ManagerTermBase):
         # huge limit-constraint impulses (NaN on the mjwarp Newton solver at first step).
         limits = wp.to_torch(self.robot.data.joint_pos_limits)[env_ids][:, self.joint_ids]
         for _ in range(k):
-            self.solver.apply_actions()
-            delta_joint_pos = 0.25 * (
-                wp.to_torch(self.robot.data.joint_pos_target)[env_ids] - wp.to_torch(self.robot.data.joint_pos)[env_ids]
+            body_pose = self.robot.data.body_link_pose_w.torch[env_ids, self.body_id]
+            current_pos_b, current_quat_b = math_utils.subtract_frame_transforms(
+                robot_root_pos_w, robot_root_quat_w, body_pose[:, :3], body_pose[:, 3:]
             )
-            new_joint_pos = (delta_joint_pos + wp.to_torch(self.robot.data.joint_pos)[env_ids])[:, self.joint_ids]
+            jacobian = self.robot.data.body_link_jacobian_w.torch[env_ids, self.jacobian_body_id]
+            jacobian = jacobian[:, :, self.jacobian_joint_ids]
+            jacobian[:, :3] = root_rotation_inv @ jacobian[:, :3]
+            jacobian[:, 3:] = root_rotation_inv @ jacobian[:, 3:]
+            joint_pos = wp.to_torch(self.robot.data.joint_pos)[env_ids][:, self.joint_ids]
+            target = controller.compute(current_pos_b, current_quat_b, jacobian, joint_pos)
             self.robot.write_joint_position_to_sim(
-                position=torch.clamp(new_joint_pos, limits[..., 0], limits[..., 1]),
+                position=torch.clamp(joint_pos + 0.25 * (target - joint_pos), limits[..., 0], limits[..., 1]),
                 joint_ids=self.joint_ids,
                 env_ids=env_ids,  # type: ignore
             )
@@ -456,15 +464,14 @@ class reset_variant_end_effector_around_asset(ManagerTermBase):
         if pose_tolerance is None:
             self.is_valid[env_ids] = True
         else:
-            reached_pos_b, reached_quat_b = self.solver._compute_frame_pose()
-            pos_error = torch.norm(reached_pos_b[env_ids] - pos_b[env_ids], dim=-1)
-            rot_error = math_utils.quat_error_magnitude(reached_quat_b[env_ids], quat_b[env_ids])
+            body_pose = self.robot.data.body_link_pose_w.torch[env_ids, self.body_id]
+            reached_pos_b, reached_quat_b = math_utils.subtract_frame_transforms(
+                robot_root_pos_w, robot_root_quat_w, body_pose[:, :3], body_pose[:, 3:]
+            )
+            pos_error = torch.norm(reached_pos_b - pos_b, dim=-1)
+            rot_error = math_utils.quat_error_magnitude(reached_quat_b, quat_b)
             self.is_valid[env_ids] = (pos_error < pose_tolerance[0]) & (rot_error < pose_tolerance[1])
 
-        # wrist_low  = self.robot.data.joint_pos_limits[env_ids, self.wrist_idx, 0]
-        # wrist_high = self.robot.data.joint_pos_limits[env_ids, self.wrist_idx, 1]
-        # wrist_pos = (wrist_low + (wrist_high - wrist_low) * torch.rand_like(wrist_low)).view(len(env_ids), -1)
-        # self.robot.write_joint_position_to_sim(position=wrist_pos, joint_ids=self.wrist_idx, env_ids=env_ids)
         if self.is_physx:
             self.robot.root_physx_view.get_jacobians()
 

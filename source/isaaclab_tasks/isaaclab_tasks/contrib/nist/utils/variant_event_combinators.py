@@ -180,6 +180,7 @@ class variant_reset_accumulator(ManagerTermBase):
         all_env_ids = torch.arange(env.num_envs, device=env.device)
         all_tag_indices = tag_choice.term_samples
         state_size = 0
+        stalled = 0
         pbar = tqdm(total=capacity, desc="reset_accumulator")
         while state_size < capacity:
             counts = torch.bincount(self.state_cell_indices[:state_size], minlength=self._num_cells)
@@ -198,13 +199,26 @@ class variant_reset_accumulator(ManagerTermBase):
             reported = getattr(reset_term.func, "is_valid", None)
             if reported is not None:
                 valid_mask &= reported
-            for condition in self.acceptance_conditions.values():
-                condition_func = condition if callable(condition) else condition.func
-                valid_mask &= condition_func(env, all_env_ids)
-
             valid_env_ids = all_env_ids[valid_mask]
+            for condition in self.acceptance_conditions.values():
+                if valid_env_ids.numel() == 0:
+                    break
+                condition_func = condition if callable(condition) else condition.func
+                valid_env_ids = valid_env_ids[condition_func(env, valid_env_ids)]
+            states = reset_state.get_reset_state(env, valid_env_ids, self.reset_assets, is_relative=True)
+            finite = states.isfinite().all(dim=1)
+            valid_env_ids, states = valid_env_ids[finite], states[finite]
             if valid_env_ids.numel() == 0:
+                stalled += 1
+                if stalled >= max(10, 2000 // env.num_envs):
+                    missing = [
+                        (self.state_tag_names[i // self._num_variants], self.variant_names[i % self._num_variants])
+                        for i in missing_cells.tolist()
+                    ]
+                    pbar.close()
+                    raise RuntimeError(f"Reset-state collection stalled; unfilled cells: {missing}")
                 continue
+            stalled = 0
             tags = all_tag_indices[valid_env_ids].long()
             variant_ids = self._variant_ids[valid_env_ids].long()
             cells = tags * self._num_variants + variant_ids
@@ -212,12 +226,11 @@ class variant_reset_accumulator(ManagerTermBase):
                 order = torch.argsort(cells, stable=True)
                 unique = torch.ones_like(order, dtype=torch.bool)
                 unique[1:] = cells[order[1:]] != cells[order[:-1]]
-                valid_env_ids, cells = valid_env_ids[order[unique]], cells[order[unique]]
+                states, cells = states[order[unique]], cells[order[unique]]
 
-            count = min(valid_env_ids.numel(), capacity - state_size)
-            selected_env_ids = valid_env_ids[:count]
+            count = min(len(cells), capacity - state_size)
             selected_cells = cells[:count]
-            states = reset_state.get_reset_state(env, selected_env_ids, self.reset_assets, is_relative=True)
+            states = states[:count]
             end = state_size + count
             self.state_data[state_size:end] = states
             self.state_cell_indices[state_size:end] = selected_cells

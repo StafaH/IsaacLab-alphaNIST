@@ -34,12 +34,14 @@ import warp as wp
 class ColliderTransform:
     """Per-collider static transform (relative to obstacle root).
 
-    Packed contiguously: pos (3) + mat (9) + mat_inv (9) = 21 floats per collider.
+    Includes mesh-local bounds for conservative distance pruning.
     """
 
     pos: wp.vec3
     mat: wp.mat33
     mat_inv: wp.mat33
+    bounds_min: wp.vec3
+    bounds_max: wp.vec3
 
 
 # ---------------------------------------------------------------------------
@@ -52,9 +54,11 @@ def pack_collider_transforms(
     pos: wp.array(dtype=wp.vec3),
     mat: wp.array(dtype=wp.mat33),
     mat_inv: wp.array(dtype=wp.mat33),
+    bounds_min: wp.array(dtype=wp.vec3),
+    bounds_max: wp.array(dtype=wp.vec3),
     out: wp.array(dtype=ColliderTransform),
 ):
-    """Pack three flat arrays into a contiguous ColliderTransform struct array.
+    """Pack collider transforms and mesh-local bounds into a contiguous array.
 
     Launched once at init to avoid Python-side per-element struct construction.
     """
@@ -63,6 +67,8 @@ def pack_collider_transforms(
     ct.pos = pos[i]
     ct.mat = mat[i]
     ct.mat_inv = mat_inv[i]
+    ct.bounds_min = bounds_min[i]
+    ct.bounds_max = bounds_max[i]
     out[i] = ct
 
 
@@ -110,11 +116,26 @@ def query_collider_sdf(
     mesh_id: wp.uint64,
     max_dist: float,
     check_dist: bool,
+    best: float,
 ) -> float:
-    """Query SDF for one collider. Returns world-space signed distance."""
+    """Query a collider only if its conservative world bounds can improve ``best``."""
     to_world = root_mat * coll.mat
     to_local = coll.mat_inv * root_mat_inv
     world_pos = root_pos + root_mat * coll.pos
+
+    center = 0.5 * (coll.bounds_min + coll.bounds_max)
+    half_size = 0.5 * (coll.bounds_max - coll.bounds_min)
+    world_half_size = wp.vec3(
+        wp.dot(wp.abs(to_world[0]), half_size),
+        wp.dot(wp.abs(to_world[1]), half_size),
+        wp.dot(wp.abs(to_world[2]), half_size),
+    )
+    outside = wp.max(
+        wp.abs(query_world - world_pos - to_world * center) - world_half_size - wp.vec3(1.0e-6), wp.vec3(0.0)
+    )
+    lower_bound = wp.length(outside)
+    if lower_bound > 0.0 and lower_bound >= best:
+        return best
 
     q_local = to_local * (query_world - world_pos)
     mp = wp.mesh_query_point(mesh_id, q_local, max_dist)
@@ -208,6 +229,7 @@ def get_signed_distance_mega(
                     mid,
                     max_dist,
                     check_dist,
+                    best,
                 )
                 if sd < best:
                     best = sd
@@ -265,7 +287,7 @@ def update_articulated_collider_transforms(
     e = coll_env_ids[i]
     b = coll_body_ids[i]
     rot = wp.quat_to_matrix(body_quat_w[e, b])
-    ct = ColliderTransform()
+    ct = out[coll_slots[i]]
     ct.mat = rot * rel_mat[i]
     ct.mat_inv = wp.inverse(ct.mat)
     ct.pos = body_pos_w[e, b] + rot * rel_pos[i]

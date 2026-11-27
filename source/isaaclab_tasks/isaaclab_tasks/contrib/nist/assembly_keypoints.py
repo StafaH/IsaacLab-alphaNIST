@@ -47,6 +47,8 @@ class KeyPointCfg:
     """A keypoint with explicit offsets, symmetry-generated offsets, or both."""
 
     offsets: tuple[Offset | SymmetryOffsets, ...] = ()
+    frame_radius: float = 0.01
+    """Radius [m] of the six axis points used to compare equivalent mating frames by RMS distance."""
 
     def offsets_group(self) -> torch.Tensor:
         """Return the finite equivalent poses in the asset root frame."""

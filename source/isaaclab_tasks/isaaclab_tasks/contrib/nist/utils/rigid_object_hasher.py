@@ -55,8 +55,10 @@ class RigidObjectHasher:
         stage = get_current_stage()
 
         def is_collider(p) -> bool:
-            return p.GetTypeName() in ("Mesh", "Cube", "Sphere", "Cylinder", "Capsule", "Cone") and p.HasAPI(
-                UsdPhysics.CollisionAPI
+            return (
+                p.GetTypeName() in ("Mesh", "Cube", "Sphere", "Cylinder", "Capsule", "Cone")
+                and p.HasAPI(UsdPhysics.CollisionAPI)
+                and UsdPhysics.CollisionAPI(p).GetCollisionEnabledAttr().Get() is not False
             )
 
         # Read each clone source once. The clone mask supplies its populated environments.
@@ -113,6 +115,15 @@ class RigidObjectHasher:
                 asset_prim = rigid_bodies[0]
                 source_path = asset_prim.GetPath().pathString
             coll_prims = get_all_matching_child_prims(source_path, predicate=is_collider, traverse_instance_prims=True)
+            if asset_prim.HasAPI(UsdPhysics.RigidBodyAPI):
+                owned_colliders = []
+                for prim in coll_prims:
+                    body = prim
+                    while body != asset_prim and not body.HasAPI(UsdPhysics.RigidBodyAPI):
+                        body = body.GetParent()
+                    if body == asset_prim:
+                        owned_colliders.append(prim)
+                coll_prims = owned_colliders
             if len(coll_prims) == 0:
                 return
 

@@ -121,6 +121,7 @@ class CollisionAnalyzer:
         obs_flat_mat_inv: list[torch.Tensor] = []
         obs_flat_env_ids: list[torch.Tensor] = []
         obs_flat_handles: list[list[int]] = []
+        obs_flat_bounds: list[torch.Tensor] = []
 
         # Articulated obstacles (multiple body links): the hasher's root-relative
         # transforms freeze the spawn articulation, so also capture each collider's
@@ -158,6 +159,8 @@ class CollisionAnalyzer:
             hashes_cpu = obs_h.get_val("collider_prim_hashes")
 
             handles_flat: list[int] = []
+            bounds_flat: list[torch.Tensor] = []
+            mesh_bounds: dict[int, torch.Tensor] = {}
             for j, prim in enumerate(obs_h.collider_prims):
                 p_hash = hashes_cpu[j].item()
                 mesh_store = obs_h.get_warp_mesh_store()
@@ -167,12 +170,17 @@ class CollisionAnalyzer:
                     wp_mesh = _mesh_ops.prim_to_warp_mesh(prim, device=device, relative_to_world=False)
                     mesh_store[p_hash] = wp_mesh
                     handles_flat.append(wp_mesh.id)
+                if p_hash not in mesh_bounds:
+                    points = mesh_store[p_hash].points.numpy()
+                    mesh_bounds[p_hash] = torch.from_numpy(np.stack((points.min(axis=0), points.max(axis=0))))
+                bounds_flat.append(mesh_bounds[p_hash])
 
             obs_flat_pos.append(rel_pos_cpu)
             obs_flat_mat.append(rel_mat_cpu)
             obs_flat_mat_inv.append(rel_mat_inv_cpu)
             obs_flat_env_ids.append(env_ids_cpu)
             obs_flat_handles.append(handles_flat)
+            obs_flat_bounds.append(torch.stack(bounds_flat))
 
             obstacle_row_counts.append(obs_h.num_root)
             obstacle_prim_counts.append(
@@ -235,6 +243,7 @@ class CollisionAnalyzer:
         mat_buf = torch.zeros(total_slots, 3, 3)
         mat_inv_buf = torch.zeros(total_slots, 3, 3)
         handle_buf = torch.zeros(total_slots, dtype=torch.int64)
+        bounds_buf = torch.zeros(total_slots, 2, 3)
 
         for obs_idx in range(num_obstacles):
             collider_rows = obs_flat_env_ids[obs_idx]
@@ -250,6 +259,7 @@ class CollisionAnalyzer:
             mat_buf[dst] = obs_flat_mat[obs_idx]
             mat_inv_buf[dst] = obs_flat_mat_inv[obs_idx]
             handle_buf[dst] = torch.tensor(obs_flat_handles[obs_idx], dtype=torch.int64)
+            bounds_buf[dst] = obs_flat_bounds[obs_idx]
             if obs_idx in art_flat:
                 art_flat[obs_idx]["slots"] = dst.to(torch.int32)
                 art_flat[obs_idx]["env_ids"] = collider_rows.to(torch.int32)
@@ -259,6 +269,7 @@ class CollisionAnalyzer:
         self._coll_mat_t = mat_buf.contiguous().to(device)
         self._coll_mat_inv_t = mat_inv_buf.contiguous().to(device)
         self._handles_flat = handle_buf.contiguous().to(device)
+        self._coll_bounds_t = bounds_buf.to(device)
 
         self.wp_colliders = wp.zeros(total_slots, dtype=ColliderTransform, device=device)
         wp.launch(
@@ -268,6 +279,8 @@ class CollisionAnalyzer:
                 wp.from_torch(self._coll_pos_t, dtype=wp.vec3),
                 wp.from_torch(self._coll_mat_t, dtype=wp.mat33),
                 wp.from_torch(self._coll_mat_inv_t, dtype=wp.mat33),
+                wp.from_torch(self._coll_bounds_t[:, 0], dtype=wp.vec3),
+                wp.from_torch(self._coll_bounds_t[:, 1], dtype=wp.vec3),
             ],
             outputs=[self.wp_colliders],
             device=device,
