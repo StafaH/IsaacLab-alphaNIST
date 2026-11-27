@@ -70,7 +70,7 @@ class FactoryVariantSceneCfg(InteractiveSceneCfg):
     assembly_contact = ContactSensorCfg(
         prim_path="{ENV_REGEX_NS}/HeldAsset",
         filter_prim_paths_expr=["{ENV_REGEX_NS}/FixedAsset"],
-        history_length=1,
+        history_length=0,
         update_period=0.0,
     )
     dome_light = assets.DOMELIGHT_CFG

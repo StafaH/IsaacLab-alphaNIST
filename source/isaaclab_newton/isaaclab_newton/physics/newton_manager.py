@@ -566,6 +566,12 @@ class NewtonManager(PhysicsManager):
         self.backend.pre_actuator_callbacks.append(callback)
         self.backend.invalidate_graph()
 
+    def unregister_pre_actuator_callback(self, callback: Callable[[], None]) -> None:
+        """Remove a pre-actuator callback; removing an absent callback is a no-op."""
+        if self.backend is not None and callback in self.backend.pre_actuator_callbacks:
+            self.backend.pre_actuator_callbacks.remove(callback)
+            self.backend.invalidate_graph()
+
     def register_post_actuator_callback(self, callback: Callable[[], None]) -> None:
         """Append a hook invoked after the Newton actuators of every physics step.
 

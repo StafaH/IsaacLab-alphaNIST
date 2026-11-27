@@ -15,7 +15,7 @@ from collections.abc import Generator
 
 import torch
 from rsl_rl.storage import RolloutStorage
-from rsl_rl.utils import split_and_pad_trajectories
+from tensordict import TensorDict
 
 
 class RecurrentRolloutStorage(RolloutStorage):
@@ -31,62 +31,44 @@ class RecurrentRolloutStorage(RolloutStorage):
             raise ValueError("Environment count must be divisible by num_mini_batches.")
         is_rl = self.training_type == "rl"
         mini_batch_size = self.num_envs // num_mini_batches
-
-        for ep in range(num_epochs):
-            first_traj = 0
-            for i in range(num_mini_batches):
-                # Select the indices for the mini-batch
-                start = i * mini_batch_size
-                stop = (i + 1) * mini_batch_size
-
-                # Pad only this mini-batch: visual observations can make padding
-                # the full rollout prohibitively large as episodes get shorter.
-                padded_obs_trajectories, trajectory_masks = split_and_pad_trajectories(
-                    self.observations[:, start:stop], self.dones[:, start:stop]
-                )
-
-                dones = self.dones.squeeze(-1)
-                last_was_done = torch.zeros_like(dones, dtype=torch.bool)
-                last_was_done[1:] = dones[:-1]
-                last_was_done[0] = True
-                trajectories_batch_size = torch.sum(last_was_done[:, start:stop])
-                last_traj = first_traj + trajectories_batch_size
-
-                # Handle the hidden states
-                # Reshape to [num_envs, time, num layers, hidden dim]
-                # Original shape: [time, num_layers, num_envs, hidden_dim])
-                last_was_done = last_was_done.permute(1, 0)
-                # Take only time steps after dones (flattens num envs and time dimensions),
-                # take a batch of trajectories and finally reshape back to [num_layers, batch, hidden_dim]
-                if self.saved_hidden_state_a is not None:
-                    hidden_state_a_batch = [
-                        saved_hidden_state.permute(2, 0, 1, 3)[last_was_done][first_traj:last_traj]
-                        .transpose(1, 0)
-                        .contiguous()
-                        for saved_hidden_state in self.saved_hidden_state_a
-                    ]
-                    # Remove the tuple for GRU
-                    hidden_state_a_batch = (
-                        hidden_state_a_batch[0] if len(hidden_state_a_batch) == 1 else hidden_state_a_batch
-                    )
+        dones = self.dones.squeeze(-1).bool()
+        starts = torch.ones_like(dones)
+        starts[1:] = dones[:-1]
+        ends = dones.clone()
+        ends[-1] = True
+        time = torch.arange(self.num_transitions_per_env, device=self.device)[:, None]
+        batches = []
+        # Episode boundaries and initial recurrent states are fixed across PPO
+        # epochs. Build their indices once, in environment-major trajectory order.
+        for i in range(num_mini_batches):
+            start, stop = i * mini_batch_size, (i + 1) * mini_batch_size
+            first = starts[:, start:stop].T.nonzero()
+            last = ends[:, start:stop].T.nonzero()
+            masks = time < (last[:, 1] - first[:, 1] + 1)
+            indices = (time + first[:, 1]).clamp_max(self.num_transitions_per_env - 1), first[:, 0] + start
+            hidden_states = []
+            for saved in (self.saved_hidden_state_a, self.saved_hidden_state_c):
+                if saved is None:
+                    hidden_states.append(None)
                 else:
-                    hidden_state_a_batch = None
-                if self.saved_hidden_state_c is not None:
-                    hidden_state_c_batch = [
-                        saved_hidden_state.permute(2, 0, 1, 3)[last_was_done][first_traj:last_traj]
-                        .transpose(1, 0)
-                        .contiguous()
-                        for saved_hidden_state in self.saved_hidden_state_c
+                    states = [
+                        state[first[:, 1], :, first[:, 0] + start].transpose(0, 1).contiguous() for state in saved
                     ]
-                    hidden_state_c_batch = (
-                        hidden_state_c_batch[0] if len(hidden_state_c_batch) == 1 else hidden_state_c_batch
-                    )
-                else:
-                    hidden_state_c_batch = None
+                    hidden_states.append(states[0] if len(states) == 1 else states)
+            batches.append((indices, masks, tuple(hidden_states)))
 
-                # Yield the mini-batch
+        for _ in range(num_epochs):
+            for i, (indices, masks, hidden_states) in enumerate(batches):
+                start, stop = i * mini_batch_size, (i + 1) * mini_batch_size
+                # Gather only the current minibatch. Keeping padded observations
+                # for every batch would multiply the visual rollout's memory.
+                observations = {}
+                for key, value in self.observations.items():
+                    padded = value[indices]
+                    padded.masked_fill_(~masks.reshape(*masks.shape, *([1] * (value.ndim - 2))), 0)
+                    observations[key] = padded
                 yield RolloutStorage.Batch(
-                    observations=padded_obs_trajectories,
+                    observations=TensorDict(observations, batch_size=masks.shape, device=self.observations.device),
                     actions=self.actions[:, start:stop],
                     values=self.values[:, start:stop] if is_rl else None,
                     advantages=self.advantages[:, start:stop] if is_rl else None,
@@ -97,8 +79,6 @@ class RecurrentRolloutStorage(RolloutStorage):
                     else None,
                     privileged_actions=self.privileged_actions[:, start:stop] if not is_rl else None,
                     dones=self.dones[:, start:stop],
-                    hidden_states=(hidden_state_a_batch, hidden_state_c_batch),  # type: ignore
-                    masks=trajectory_masks,
+                    hidden_states=hidden_states,
+                    masks=masks,
                 )
-
-                first_traj = last_traj

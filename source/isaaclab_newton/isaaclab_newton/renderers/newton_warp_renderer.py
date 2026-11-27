@@ -125,6 +125,7 @@ class RenderData:
 
         self.camera_rays: wp.array(dtype=wp.vec3f, ndim=4) = None
         self.camera_transforms: wp.array(dtype=wp.transformf) = None
+        self.pixel_mask: wp.array3d[wp.bool] | None = None
         self._intrinsic_status = wp.zeros(1, dtype=wp.int32, device=self.device)
         self.graph = None
         self.outputs = RenderData.CameraOutputs()
@@ -472,6 +473,7 @@ class NewtonWarpRenderer(BaseRenderer):
             self.backend.state_0,
             render_data.camera_transforms,
             render_data.camera_rays,
+            pixel_mask=render_data.pixel_mask,
             color_image=outputs.color_image,
             hdr_color_image=outputs.hdr_color_image,
             albedo_image=outputs.albedo_image,

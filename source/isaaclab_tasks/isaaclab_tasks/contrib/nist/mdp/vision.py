@@ -81,6 +81,8 @@ class GoalDinoTokens(ManagerTermBase):
             .to(env.device)
             .eval()
         )
+        if torch.device(env.device).type == "cuda":
+            self.encoder.backbone.compile(fullgraph=True, options={"emulate_precision_casts": True})
 
     def __call__(
         self,
@@ -139,6 +141,8 @@ class UniformDinoTokens(ManagerTermBase):
             .to(env.device)
             .eval()
         )
+        if torch.device(env.device).type == "cuda":
+            self.encoder.backbone.compile(fullgraph=True, options={"emulate_precision_casts": True})
 
     def __call__(
         self,

@@ -25,6 +25,7 @@ pytest.importorskip("isaaceye", reason="Foveated AlphaNIST tests require the alp
 from isaaceye.learning.fusion import LanguageVisionFusion
 
 from isaaclab.managers import EventTermCfg, SceneEntityCfg
+from isaaclab.test.utils import test_devices
 from isaaclab.utils import instantiate
 from isaaclab.utils.math import quat_apply
 
@@ -241,24 +242,49 @@ def test_dino_token_precision_survives_rollout_and_recurrent_padding(monkeypatch
         assert torch.all(batch.observations["vision"][batch.masks] == 0.125)
 
 
-def test_recurrent_padding_allocates_only_current_minibatch():
-    from rsl_rl.utils import split_and_pad_trajectories
+@pytest.mark.parametrize("training_type", ["rl", "distillation"])
+def test_recurrent_padding_allocates_only_current_minibatch(training_type):
+    from rsl_rl.storage import RolloutStorage
 
     from isaaclab_tasks.contrib.nist.config.agents.storage import RecurrentRolloutStorage
 
-    storage = RecurrentRolloutStorage("distillation", 6, 8, _observations(6), [10], "cpu")
-    storage.observations["vision"].normal_()
+    storage = RecurrentRolloutStorage(training_type, 6, 8, _observations(6), [10], "cpu")
+    reference = RolloutStorage("rl", 6, 8, _observations(6), [10], "cpu")
+    for value in storage.observations.values():
+        value.normal_()
     storage.dones[::2, ::2] = 1
-    padded, masks = split_and_pad_trajectories(storage.observations, storage.dones)
-    first = 0
-    for batch in storage.recurrent_mini_batch_generator(3, 1):
+    storage.dones[-1] = 1
+    storage.saved_hidden_state_a = [torch.randn(8, 2, 6, 7)]
+    storage.saved_hidden_state_c = [torch.randn(8, 2, 6, 5), torch.randn(8, 2, 6, 5)]
+    for field in ("observations", "dones", "saved_hidden_state_a", "saved_hidden_state_c"):
+        setattr(reference, field, getattr(storage, field))
+    storage.actions.normal_()
+    reference.actions.copy_(storage.actions)
+    reference.distribution_params = (torch.randn(8, 6, 10),)
+    if training_type == "distillation":
+        storage.privileged_actions.normal_()
+    else:
+        for field in ("values", "advantages", "returns", "actions_log_prob"):
+            getattr(storage, field).normal_()
+            getattr(reference, field).copy_(getattr(storage, field))
+        storage.distribution_params = reference.distribution_params
+    for i, (batch, expected) in enumerate(
+        zip(storage.recurrent_mini_batch_generator(3, 2), reference.recurrent_mini_batch_generator(3, 2), strict=True)
+    ):
         count = batch.masks.shape[1]
-        torch.testing.assert_close(batch.observations["vision"], padded["vision"][:, first : first + count])
-        torch.testing.assert_close(batch.masks, masks[:, first : first + count])
+        for key in storage.observations.keys():
+            torch.testing.assert_close(batch.observations[key], expected.observations[key])
+        for field in ("masks", "hidden_states", "actions"):
+            torch.testing.assert_close(getattr(batch, field), getattr(expected, field))
+        if training_type == "rl":
+            for field in ("values", "advantages", "returns", "old_actions_log_prob", "old_distribution_params"):
+                torch.testing.assert_close(getattr(batch, field), getattr(expected, field))
+        else:
+            start = (i % 3) * 2
+            torch.testing.assert_close(batch.privileged_actions, storage.privileged_actions[:, start : start + 2])
         tensor = batch.observations["vision"]
         bound = 8 * (count + 1) * tensor.shape[-2] * tensor.shape[-1] * tensor.element_size()
         assert tensor.untyped_storage().nbytes() <= bound
-        first += count
 
 
 class _MeshAsset:
@@ -387,7 +413,8 @@ def test_dagger_updates_fusion_and_memory_across_episode_boundaries(
     if device == "cuda" and not torch.cuda.is_available():
         pytest.skip("CUDA is required to exercise BF16 AMP.")
     obs = _observations().to(device)
-    student = _model(obs, use_mixed_precision=use_mixed_precision).to(device)
+    # This test records intermediate dtypes with Python hooks; compiled PPO is exercised below.
+    student = _model(obs, use_mixed_precision=use_mixed_precision, compile_vision=False).to(device)
     teacher = MLPModel(obs, {"teacher": ["proprio"]}, "teacher", 8, hidden_dims=[16]).to(device)
     projection_dtypes = []
     teacher_autocast = []
@@ -1220,7 +1247,8 @@ def test_spatial_softmax_preserves_image_coordinate_convention():
 
 
 @pytest.mark.kitless
-def test_registered_depth_actor_uses_both_views_without_privileged_inputs():
+@pytest.mark.parametrize("device", test_devices())
+def test_registered_depth_actor_uses_both_views_without_privileged_inputs(device):
     env, runner = resolve_task_config(
         "IsaacContrib-Factory-Variant-Depth-Franka", "rsl_rl_cfg_entry_point", overrides=[]
     )
@@ -1249,16 +1277,25 @@ def test_registered_depth_actor_uses_both_views_without_privileged_inputs():
             "wrist_depth_2": torch.rand(2, 128, 128, 1),
         },
         batch_size=[2],
+        device=device,
     ).requires_grad_()
     cfg = runner.actor.to_dict()
     cfg.pop("class_name")
-    actor = SimBaModel(observations, runner.obs_groups, "actor", 8, **cfg)
+    actor = SimBaModel(observations, runner.obs_groups, "actor", 8, **cfg).to(device)
     actions = actor(observations)
     assert actions.shape == (2, 8)
     assert torch.isfinite(actions).all()
     actions.square().sum().backward()
     for name in ("wrist_depth_1", "wrist_depth_2"):
         assert observations[name].grad.abs().sum() > 0
+    assert all(parameter.grad is None or torch.isfinite(parameter.grad).all() for parameter in actor.parameters())
+    assert actions.dtype == torch.float32
+    # Execution precision and compilation must not change the saved model schema.
+    for encoder_cfg in cfg["encoder_cfg"].values():
+        encoder_cfg.update(compile=False, use_mixed_precision=False)
+    reference = SimBaModel(observations, runner.obs_groups, "actor", 8, **cfg).to(device)
+    reference.load_state_dict(actor.state_dict(), strict=True)
+    torch.testing.assert_close(actions, reference(observations), rtol=0.02, atol=0.01)
     assert "policy" not in observations and "perception" not in observations
 
 

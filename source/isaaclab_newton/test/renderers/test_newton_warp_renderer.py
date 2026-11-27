@@ -44,8 +44,8 @@ def test_variant_switch_renders_into_camera_outputs_without_moving_bodies(device
     state = model.state()
     original_pose = state.body_q.numpy().copy()
     stage = Usd.Stage.CreateInMemory()
-    for label in model.shape_label:
-        prim = stage.DefinePrim(label, "Sphere")
+    for label in model.body_label:
+        prim = stage.DefinePrim(label, "Xform")
         add_labels(prim, labels=["sphere"], instance_name="class")
     backend = SimpleNamespace(model=model, state_0=state)
     provider = SimpleNamespace(create_mapping=lambda labels: None)
@@ -72,6 +72,7 @@ def test_variant_switch_renders_into_camera_outputs_without_moving_bodies(device
         spawn=PinholeCameraCfg(clipping_range=(0.01, 5.0)), background_color=(0.2, 0.3, 0.4),
     )  # fmt: skip
     data = renderer.create_render_data(CameraRenderSpec(camera_cfg, device, 2, (), 2))
+    data.pixel_mask = wp.ones((2, 9, 9), dtype=wp.bool, device=device)
     outputs = {}
     for kind in kinds:
         spec = renderer.supported_output_types()[kind]
@@ -116,3 +117,15 @@ def test_variant_switch_renders_into_camera_outputs_without_moving_bodies(device
             np.testing.assert_array_equal(colorized[0, 0], [0, 0, 0, 0])
         assert {kind: output.warp.ptr for kind, output in outputs.items()} == pointers
         np.testing.assert_array_equal(state.body_q.numpy(), original_pose)
+
+    # The captured renderer reads a changed mask without replacing output buffers.
+    retained = {kind: output.warp.numpy()[1].copy() for kind, output in outputs.items()}
+    visible = np.ones((2, 9, 9), dtype=bool)
+    visible[0, 4, 4] = False
+    data.pixel_mask.assign(visible)
+    wp.capture_launch(graph)
+    np.testing.assert_array_equal(outputs["rgba"].warp.numpy()[0, 4, 4], [51, 76, 102, 255])
+    assert outputs["depth"].warp.numpy()[0, 4, 4, 0] == 5.0
+    assert outputs["semantic_segmentation"].warp.numpy()[0, 4, 4, 0] == 0
+    for kind, output in outputs.items():
+        np.testing.assert_array_equal(output.warp.numpy()[1], retained[kind])

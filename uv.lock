@@ -23,7 +23,7 @@ overrides = [
     { name = "mujoco-core", specifier = ">=4.0.0,<4.1", index = "https://py.mujoco.org/" },
     { name = "mujoco-usd-converter", specifier = "==0.7.0" },
     { name = "mujoco-warp", git = "https://github.com/ooctipus/Mujoco-warp-alphaNIST.git?rev=266aabc9ef876359ba4dea9c2a73c625654f2eba" },
-    { name = "newton", extras = ["sim"], git = "https://github.com/ooctipus/Newton-alphaNIST.git?rev=29720d2c3ba07ca3b5828eeb414ccaf1fd6f8956" },
+    { name = "newton", extras = ["sim"], git = "https://github.com/ooctipus/Newton-alphaNIST.git?rev=7b8fecac18af19f55bcc1553f8436aa56b79ad75" },
     { name = "newton-usd-schemas", specifier = ">=0.5.0" },
     { name = "numpy", specifier = ">=2,<2.5" },
     { name = "packaging", specifier = ">=20,<27" },
@@ -1892,7 +1892,7 @@ ui = [
 [[package]]
 name = "isaaceye"
 version = "0.1.0"
-source = { git = "ssh://git@gitlab-master.nvidia.com:12051/isaac-foveated-perception/fovi-dex.git?subdirectory=source%2Fisaaceye&rev=41f6b16040ad08ad42c723d9d642db5e5fa530f9#41f6b16040ad08ad42c723d9d642db5e5fa530f9" }
+source = { git = "ssh://git@gitlab-master.nvidia.com:12051/isaac-foveated-perception/fovi-dex.git?subdirectory=source%2Fisaaceye&rev=3eb103cd1c38b4ad61badf695cfd0d62372315d2#3eb103cd1c38b4ad61badf695cfd0d62372315d2" }
 dependencies = [
     { name = "fovi", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux') or (platform_machine == 'AMD64' and sys_platform == 'win32')" },
     { name = "isaaclab", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux') or (platform_machine == 'AMD64' and sys_platform == 'win32')" },
@@ -2200,7 +2200,7 @@ requires-dist = [
     { name = "imgui-bundle", specifier = ">=1.92.5" },
     { name = "ipywidgets", marker = "extra == 'mimic'", specifier = ">=8.1.5" },
     { name = "isaaccapture", extras = ["retargeters", "ui", "cloudxr"], marker = "sys_platform == 'linux' and extra == 'teleop'", specifier = "==1.7.68a1" },
-    { name = "isaaceye", extras = ["learning"], marker = "extra == 'alphanist'", git = "ssh://git@gitlab-master.nvidia.com:12051/isaac-foveated-perception/fovi-dex.git?subdirectory=source%2Fisaaceye&rev=41f6b16040ad08ad42c723d9d642db5e5fa530f9" },
+    { name = "isaaceye", extras = ["learning"], marker = "extra == 'alphanist'", git = "ssh://git@gitlab-master.nvidia.com:12051/isaac-foveated-perception/fovi-dex.git?subdirectory=source%2Fisaaceye&rev=3eb103cd1c38b4ad61badf695cfd0d62372315d2" },
     { name = "isaaclab", editable = "source/isaaclab" },
     { name = "isaaclab-assets", editable = "source/isaaclab_assets" },
     { name = "isaaclab-contrib", editable = "source/isaaclab_contrib" },
@@ -2232,7 +2232,7 @@ requires-dist = [
     { name = "moviepy", marker = "extra == 'video'", specifier = ">=1.0.3,<2.0.0.dev0" },
     { name = "mujoco-warp", git = "https://github.com/ooctipus/Mujoco-warp-alphaNIST.git?rev=266aabc9ef876359ba4dea9c2a73c625654f2eba" },
     { name = "myst-parser", marker = "extra == 'dev'" },
-    { name = "newton", extras = ["sim"], git = "https://github.com/ooctipus/Newton-alphaNIST.git?rev=29720d2c3ba07ca3b5828eeb414ccaf1fd6f8956" },
+    { name = "newton", extras = ["sim"], git = "https://github.com/ooctipus/Newton-alphaNIST.git?rev=7b8fecac18af19f55bcc1553f8436aa56b79ad75" },
     { name = "newton-usd-schemas", specifier = ">=0.5.0" },
     { name = "numba", specifier = ">=0.63.1" },
     { name = "numpy", specifier = ">=2,<2.5" },
@@ -3675,7 +3675,7 @@ wheels = [
 [[package]]
 name = "newton"
 version = "1.9.0.dev0"
-source = { git = "https://github.com/ooctipus/Newton-alphaNIST.git?rev=29720d2c3ba07ca3b5828eeb414ccaf1fd6f8956#29720d2c3ba07ca3b5828eeb414ccaf1fd6f8956" }
+source = { git = "https://github.com/ooctipus/Newton-alphaNIST.git?rev=7b8fecac18af19f55bcc1553f8436aa56b79ad75#7b8fecac18af19f55bcc1553f8436aa56b79ad75" }
 dependencies = [
     { name = "warp-lang", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux') or (platform_machine == 'AMD64' and sys_platform == 'win32')" },
 ]
