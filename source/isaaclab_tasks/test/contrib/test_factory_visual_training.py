@@ -25,6 +25,7 @@ pytest.importorskip("isaaceye", reason="Foveated AlphaNIST tests require the alp
 from isaaceye.learning.fusion import LanguageVisionFusion
 
 from isaaclab.managers import EventTermCfg, SceneEntityCfg
+from isaaclab.test.utils import test_devices
 from isaaclab.utils import instantiate
 from isaaclab.utils.math import quat_apply
 
@@ -1246,10 +1247,8 @@ def test_spatial_softmax_preserves_image_coordinate_convention():
 
 
 @pytest.mark.kitless
-@pytest.mark.parametrize("device", ["cpu", "cuda"])
+@pytest.mark.parametrize("device", test_devices())
 def test_registered_depth_actor_uses_both_views_without_privileged_inputs(device):
-    if device == "cuda" and not torch.cuda.is_available():
-        pytest.skip("CUDA is required for compiled BF16 depth encoding.")
     env, runner = resolve_task_config(
         "IsaacContrib-Factory-Variant-Depth-Franka", "rsl_rl_cfg_entry_point", overrides=[]
     )
