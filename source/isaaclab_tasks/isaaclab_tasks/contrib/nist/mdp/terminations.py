@@ -60,7 +60,8 @@ def out_of_bound(
     ranges = torch.tensor(range_list, device=env.device)
 
     object_pos_local = wp.to_torch(object.data.root_pos_w) - env.scene.env_origins
-    return ((object_pos_local < ranges[:, 0]) | (object_pos_local > ranges[:, 1])).any(dim=1)
+    invalid = ~torch.isfinite(object_pos_local).all(dim=1)
+    return invalid | ((object_pos_local < ranges[:, 0]) | (object_pos_local > ranges[:, 1])).any(dim=1)
 
 
 def in_bound(
@@ -131,16 +132,17 @@ class progress_context(_ProgressContextBase):
 
 
 class variant_progress_context(_ProgressContextBase):
-    """Evaluate equivalent insertion keypoints and use the closest candidate's alignment and seating."""
+    """Evaluate symmetry-aware seating using asset bounds or a configured 3D distance tolerance."""
 
     def __init__(self, cfg: DoneTermCfg, env: ManagerBasedRLEnv) -> None:
         super().__init__(cfg, env)
         self.variants = assembly_variant_context(env, cfg.params.get("variant_context", "assembly_variants"))
+        self.position_tolerance = cfg.params.get("position_tolerance")
+        if self.position_tolerance is not None and self.position_tolerance <= 0:
+            raise ValueError("position_tolerance must be positive.")
         self.geometry = torch.tensor(
             [
-                (0.0, 0.0025, -float("inf"))
-                if v.seating_face_height is None
-                else (v.seating_face_height - v.held_align.pos[2], 0.0005, -0.0005)
+                (0.0025, -float("inf")) if v.seating_face_height is None else (0.0005, -0.0005)
                 for v in ASSEMBLY_VARIANTS
             ],
             device=env.device,
@@ -153,12 +155,13 @@ class variant_progress_context(_ProgressContextBase):
         held_asset_cfg: SceneEntityCfg,
         fixed_asset_cfg: SceneEntityCfg,
         variant_context: str = "assembly_variants",
+        position_tolerance: float | None = None,
     ) -> torch.Tensor:
-        selected_pos, error = self.variants.closest_insertion()
-        plane, lateral_limit, minimum_depth = self.geometry[self.variants.variant_ids.long()].unbind(-1)
+        position_error, error = self.variants.insertion_errors()
+        lateral_limit, minimum_depth = self.geometry[self.variants.variant_ids.long()].unbind(-1)
         self.euler_xy_diff.copy_(error)
-        self.xy_distance.copy_(selected_pos[:, :2].norm(dim=-1))
-        self.z_distance.copy_(selected_pos[:, 2] - plane)
+        self.xy_distance.copy_(position_error[:, :2].norm(dim=-1))
+        self.z_distance.copy_(position_error[:, 2])
         bounded = minimum_depth.isfinite()
         self.orientation_aligned.copy_(torch.where(bounded, self.euler_xy_diff <= 0.025, self.euler_xy_diff < 0.025))
         self.position_centered.copy_(
@@ -168,7 +171,10 @@ class variant_progress_context(_ProgressContextBase):
             (self.z_distance >= minimum_depth)
             & torch.where(bounded, self.z_distance <= success_threshold, self.z_distance < success_threshold)
         )
-        self.is_success.copy_(self.orientation_aligned & self.position_centered & self.z_distance_reached)
+        position_success = self.position_centered & self.z_distance_reached
+        if self.position_tolerance is not None:
+            position_success = position_error.square().sum(dim=-1) <= self.position_tolerance**2
+        self.is_success.copy_(self.orientation_aligned & position_success)
         env.extras["successes"] = self.is_success
         return self.dummy_false_tensor
 

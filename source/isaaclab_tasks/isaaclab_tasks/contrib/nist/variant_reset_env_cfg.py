@@ -362,3 +362,15 @@ VARIANT_ACCUMULATOR_RESET = EventTerm(
         "report": True,
     },
 )
+
+
+# Grasp fitting and acceptance use the same resolved geometry and scene references.
+for _strategy in (
+    VARIANT_ACCUMULATOR_RESET.params["reset_term"].params["terms"]["reset_strategies"].params["terms"].values()
+):
+    _gripper = _strategy.params["terms"]["grasp_held_asset"].params
+    _gripper["collision_cfg"] = VARIANT_ACCUMULATOR_RESET.params["acceptance_conditions"]["object_collision_free"]
+    _gripper["robot_cfg"].body_names = EndEffectorBodyCfg()
+    _gripper["robot_cfg"].preserve_order = True
+    _gripper["gripper_grasp_offset"] = GripperGraspOffsetCfg()
+del _strategy, _gripper

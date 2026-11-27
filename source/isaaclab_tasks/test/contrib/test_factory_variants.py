@@ -19,6 +19,7 @@ import pytest
 import torch
 import warp as wp
 from rsl_rl.modules import commit_normalization
+from scipy.spatial.transform import Rotation
 from tensordict import TensorDict
 
 import isaaclab.utils.math as math_utils
@@ -29,7 +30,9 @@ import isaaclab_tasks.contrib.nist.assembly_variants as factory_variants
 import isaaclab_tasks.contrib.nist.mdp.observations as factory_observations
 import isaaclab_tasks.contrib.nist.mdp.variant_events as factory_events
 import isaaclab_tasks.contrib.nist.utils.collision_analyzer as factory_collision_analyzer
+import isaaclab_tasks.contrib.nist.utils.mesh_ops as factory_mesh_ops
 import isaaclab_tasks.contrib.nist.utils.rigid_object_hasher as factory_rigid_object_hasher
+from isaaclab_tasks.contrib.nist.assembly_keypoints import SymmetryOffsets
 from isaaclab_tasks.contrib.nist.assembly_profile import AssemblyProfile
 from isaaclab_tasks.contrib.nist.assembly_variants import ASSEMBLY_VARIANT_NAMES, ASSEMBLY_VARIANTS
 from isaaclab_tasks.contrib.nist.config.agents.models import (
@@ -58,6 +61,12 @@ from isaaclab_tasks.contrib.nist.utils import reset_state
 from isaaclab_tasks.contrib.nist.utils.event_combinators import ChainedResetTerms
 from isaaclab_tasks.contrib.nist.utils.pose_offset import Offset
 from isaaclab_tasks.contrib.nist.utils.sampling import SamplerCfg, UniformSamplingStrategyCfg
+from isaaclab_tasks.contrib.nist.utils.sdf import (
+    ColliderTransform,
+    pack_collider_transforms,
+    query_collider_sdf,
+    update_articulated_collider_transforms,
+)
 from isaaclab_tasks.contrib.nist.utils.variant_event_combinators import (
     PreparedTermChoice,
     variant_reset_accumulator,
@@ -78,8 +87,8 @@ class _MeshAsset:
         self.mesh_variant_ids.torch[env_ids] = variant_ids
 
 
-def _variant_context() -> tuple[AssemblyVariantContext, _MeshAsset, _MeshAsset]:
-    ids = torch.arange(len(ASSEMBLY_VARIANTS), dtype=torch.int32)
+def _variant_context(ids: torch.Tensor | None = None) -> tuple[AssemblyVariantContext, _MeshAsset, _MeshAsset]:
+    ids = torch.arange(len(ASSEMBLY_VARIANTS), dtype=torch.int32) if ids is None else ids
     fixed, held = _MeshAsset(ids), _MeshAsset(ids)
     env = SimpleNamespace(
         device="cpu",
@@ -178,13 +187,13 @@ def test_symmetric_insertion_uses_equivalent_keypoints_and_shared_success() -> N
             torch.testing.assert_close(env.extras["successes"], progress.is_success)
             torch.testing.assert_close(progress.z_distance[:4], torch.full((4,), gap), atol=1e-7, rtol=0.0)
             torch.testing.assert_close(progress.xy_distance[:4], torch.full((4,), lateral), atol=1e-7, rtol=0.0)
-        # Correct axial seating does not make an arbitrary thread phase equivalent.
+        # The validated baseline ignores nut yaw for success while keeping it observable.
         wrong_phase = math_utils.quat_from_euler_xyz(
             torch.full((4,), np.pi if flipped else 0.0), torch.zeros(4), phases + 0.1
         )
         held_quat[:4] = math_utils.quat_mul(fixed_quat[:4], wrong_phase)
         progress(env, **cfg.params)
-        assert not progress.is_success[:4].any()
+        assert progress.is_success[:4].all()
 
     # The square peg allows quarter turns. The rectangular peg and BNC allow half turns.
     assembled_pos, assembled_quat = context.apply("assembled", fixed)
@@ -1441,3 +1450,375 @@ def test_training_composition_keeps_state_and_backend_independent_of_vision():
         check=False,
     )
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_articulation_point_cloud_excludes_nested_rigid_bodies(monkeypatch) -> None:
+    """Sample enabled collision surfaces owned by each link, excluding visual and descendant geometry."""
+    from pxr import Usd, UsdGeom, UsdPhysics
+
+    from isaaclab.sim.utils import use_stage
+
+    stage = Usd.Stage.CreateInMemory()
+    for path, size in (("/Robot/base", 0.1), ("/Robot/base/elbow", 0.2)):
+        body = UsdGeom.Xform.Define(stage, path)
+        UsdPhysics.RigidBodyAPI.Apply(body.GetPrim())
+        if path.endswith("elbow"):
+            body.AddTranslateOp().Set((0.0, 0.0, 1.0))
+        cube = UsdGeom.Cube.Define(stage, path + "/collision")
+        cube.CreateSizeAttr(size)
+        UsdPhysics.CollisionAPI.Apply(cube.GetPrim())
+    visual = UsdGeom.Cube.Define(stage, "/Robot/base/disabled_visual")
+    visual.CreateSizeAttr(100.0)
+    UsdPhysics.CollisionAPI.Apply(visual.GetPrim()).CreateCollisionEnabledAttr(False)
+    monkeypatch.setattr(factory_rigid_object_hasher, "HASH_STORE", {"warp_mesh_store": {}})
+    with use_stage(stage):
+        clouds = []
+        for path in ("/Robot/base", "/Robot/base/elbow", "/Robot"):
+            hasher = factory_rigid_object_hasher.RigidObjectHasher(1, path, compact_sources=True, source_paths=(path,))
+            clouds.append(factory_mesh_ops.sample_object_point_cloud(1, 32, path, "cpu", hasher))
+    assert clouds[0].abs().max() <= 0.05 + 1e-6
+    assert clouds[1].abs().max() <= 0.1 + 1e-6
+    assert clouds[2][..., 2].max() > 1.0
+
+
+def test_grasp_reset_fits_shifted_rotated_geometry_within_joint_limits() -> None:
+    """A nominal diameter cannot clear a shifted part or its rotated wider face."""
+    wrist = torch.tensor([[0.2, -0.1, 0.4, 0.0, 0.0, 0.0, 1.0]]).repeat(3, 1)
+    grasp_offset = Offset(pos=(0.0, 0.0, 0.1), quat=(0.0, 1.0, 0.0, 0.0))
+    grasp_pos, grasp_quat = grasp_offset.combine(wrist[:, :3], wrist[:, 3:])
+    local_pos = torch.tensor([[0.0, 0.006, 0.0], [0.0, 0.0, 0.0], [0.0, 0.1, 0.0]])
+    local_quat = math_utils.quat_from_euler_xyz(torch.zeros(3), torch.zeros(3), torch.tensor([0.0, np.pi / 2, 0.0]))
+    position, rotation = math_utils.combine_frame_transforms(grasp_pos, grasp_quat, local_pos, local_quat)
+    held = SimpleNamespace(
+        data=SimpleNamespace(
+            root_link_pos_w=SimpleNamespace(torch=position), root_link_quat_w=SimpleNamespace(torch=rotation)
+        ),
+        mesh_variant_ids=SimpleNamespace(torch=torch.zeros(3, dtype=torch.int32)),
+    )
+    written = []
+    robot = SimpleNamespace(
+        data=SimpleNamespace(
+            body_link_pose_w=SimpleNamespace(torch=wrist[:, None]),
+            joint_pos_limits=SimpleNamespace(torch=torch.tensor([0.0, 0.04]).expand(3, 2, 2)),
+        ),
+        write_joint_position_to_sim=lambda positions, joints, ids: written.append((positions.clone(), ids.clone())),
+    )
+    points = torch.cartesian_prod(
+        torch.tensor([-0.01, 0.01]), torch.tensor([-0.002, 0.002]), torch.tensor([-0.015, 0.015])
+    )
+    collision = SimpleNamespace(func=SimpleNamespace(asset=held, local_pts=points[None, None]))
+    env = SimpleNamespace(device="cpu", scene={"robot": robot})
+    ids = torch.tensor([2, 0, 1])
+    cfg = SceneEntityCfg("robot", joint_ids=[0, 1], body_ids=[0])
+    expected = torch.tensor([[0.04, 0.04], [0.0084, 0.0084], [0.0105, 0.0105]])
+    factory_events.grasp_variant_held_asset(env, ids, cfg, collision, grasp_offset, flexible_angle=False)
+    torch.testing.assert_close(written[0][0], expected, atol=1e-6, rtol=0)
+    torch.testing.assert_close(written[0][1], ids)
+    factory_events.grasp_variant_held_asset(env, ids, cfg, collision, grasp_offset, flexible_angle=True)
+    assert torch.all(written[1][0] >= expected - 1e-6)
+    assert torch.all(written[1][0] <= 0.04)
+
+
+@wp.kernel
+def _query_reset_collider(
+    mesh: wp.uint64,
+    queries: wp.array(dtype=wp.vec3),
+    root_pos: wp.vec3,
+    root_mat: wp.mat33,
+    colliders: wp.array(dtype=ColliderTransform),
+    best: float,
+    check_dist: bool,
+    distances: wp.array(dtype=float),
+):
+    i = wp.tid()
+    distances[i] = wp.min(
+        best,
+        query_collider_sdf(
+            queries[i], root_pos, root_mat, wp.inverse(root_mat), colliders[0], mesh, 3.0, check_dist, best
+        ),
+    )
+
+
+def test_collision_distance_pruning_preserves_scaled_and_moving_obstacles() -> None:
+    """Keep deep interior points and clearance distances when bounding boxes prune queries."""
+    from pxr import Usd, UsdGeom
+
+    stage = Usd.Stage.CreateInMemory()
+    cube = UsdGeom.Cube.Define(stage, "/Cube")
+    cube.CreateSizeAttr(2.0)
+    mesh = factory_mesh_ops.prim_to_warp_mesh(cube.GetPrim(), "cpu", relative_to_world=False)
+    rel_mat = np.array([[1, 0, 0], [0, 0, -1], [0, 1, 0]], dtype=np.float32)
+    root_mat = np.array([[0, -0.5, 0], [2, 0, 0], [0, 0, 1.5]], dtype=np.float32)
+    root_pos = np.array([1, 2, -0.3], dtype=np.float32)
+    rel_pos = np.array([0.4, -0.25, 0.1], dtype=np.float32)
+    center = np.array([1.125, 2.8, -0.15], dtype=np.float32)
+    offsets = np.array(
+        [[0, 0, 0], [0.49, 0, 0], [0.501, 0, 0], [0, 2.2, 0], [0, 0, 1.7], [1, 3, 0], [0, 1.5, 0]], dtype=np.float32
+    )
+    expected = np.array([-0.5, -0.01, 0.001, 0.2, 0.2, np.sqrt(1.25), -0.5])
+    colliders = wp.zeros(1, dtype=ColliderTransform, device="cpu")
+    wp.launch(
+        pack_collider_transforms,
+        dim=1,
+        inputs=[
+            wp.array([rel_pos], dtype=wp.vec3, device="cpu"),
+            wp.array([rel_mat], dtype=wp.mat33, device="cpu"),
+            wp.array([rel_mat.T.copy()], dtype=wp.mat33, device="cpu"),
+            wp.array([[-1, -1, -1]], dtype=wp.vec3, device="cpu"),
+            wp.array([[1, 1, 1]], dtype=wp.vec3, device="cpu"),
+        ],
+        outputs=[colliders],
+        device="cpu",
+    )
+    distances = wp.zeros(len(offsets), dtype=float, device="cpu")
+    for best, check_dist in ((3.0, True), (0.1, True), (0.1, False)):
+        wp.launch(
+            _query_reset_collider,
+            dim=len(offsets),
+            inputs=[
+                mesh.id,
+                wp.array(center + offsets, dtype=wp.vec3, device="cpu"),
+                wp.vec3(root_pos),
+                wp.mat33(root_mat),
+                colliders,
+                best,
+                check_dist,
+            ],
+            outputs=[distances],
+            device="cpu",
+        )
+        reference = expected if check_dist else np.sign(expected)
+        np.testing.assert_allclose(distances.numpy(), np.minimum(reference, best), atol=2.0e-6)
+
+    # Moving an articulated link must retain the geometry's bounds as its pose changes.
+    displacement = np.array([1, -2, 0.5], dtype=np.float32)
+    wp.launch(
+        update_articulated_collider_transforms,
+        dim=1,
+        inputs=[
+            wp.array([[root_pos + displacement]], dtype=wp.vec3, device="cpu"),
+            wp.array([[[0, 0, 0.5**0.5, 0.5**0.5]]], dtype=wp.quat, device="cpu"),
+            wp.zeros(1, dtype=wp.int32, device="cpu"),
+            wp.zeros(1, dtype=wp.int32, device="cpu"),
+            wp.zeros(1, dtype=wp.int32, device="cpu"),
+            wp.array([[0.8, -0.125, 0.15]], dtype=wp.vec3, device="cpu"),
+            wp.array([np.diag([2, 0.5, 1.5]) @ rel_mat], dtype=wp.mat33, device="cpu"),
+        ],
+        outputs=[colliders],
+        device="cpu",
+    )
+    wp.launch(
+        _query_reset_collider,
+        dim=len(offsets),
+        inputs=[
+            mesh.id,
+            wp.array(center + offsets + displacement, dtype=wp.vec3, device="cpu"),
+            wp.vec3(0.0),
+            wp.mat33(np.eye(3)),
+            colliders,
+            0.1,
+            True,
+        ],
+        outputs=[distances],
+        device="cpu",
+    )
+    np.testing.assert_allclose(distances.numpy(), np.minimum(expected, 0.1), atol=2.0e-6)
+
+
+@pytest.mark.kitless
+def test_mating_observation_minimizes_frame_distance_over_every_asset_symmetry() -> None:
+    """Compare every catalog symmetry with independent six-point rigid alignment, including free axial rotation."""
+    rng = np.random.default_rng(83)
+
+    def matrix(pose):
+        value = np.eye(4)
+        value[:3, :3] = Rotation.from_quat(pose[3:]).as_matrix()
+        value[:3, 3] = pose[:3]
+        return value
+
+    def axial_rotation(origin, axis, angle):
+        value = np.eye(4)
+        value[:3, :3] = Rotation.from_rotvec(axis * angle).as_matrix()
+        value[:3, 3] = origin - value[:3, :3] @ origin
+        return value
+
+    variant_ids, queries, groups, free_axes = [], [], [], []
+    equivalent_rows = []
+    for variant_id, variant in enumerate(ASSEMBLY_VARIANTS):
+        group = np.stack([matrix(pose) for pose in variant.insertion_keypoint.offsets_group().numpy()])
+        free = next(
+            (
+                (np.asarray(entry.origin.pos), Rotation.from_quat(entry.origin.quat).apply(axis))
+                for entry in variant.insertion_keypoint.offsets
+                if isinstance(entry, SymmetryOffsets)
+                for axis, angles in entry.axis_angles
+                if not angles
+            ),
+            None,
+        )
+        groups.append(group)
+        free_axes.append(free)
+        base = np.eye(4)
+        base[:3, :3] = Rotation.random(random_state=rng).as_matrix()
+        base[:3, 3] = rng.uniform(-0.025, 0.025, 3)
+        equivalent = [base @ candidate @ np.linalg.inv(group[0]) for candidate in group]
+        if free is not None:
+            equivalent.extend(base @ axial_rotation(*free, angle) for angle in (0.37, 2.1, 4.7))
+        first = len(queries)
+        equivalent_rows.append(slice(first, first + len(equivalent)))
+        random_queries = []
+        for _ in range(5):
+            query = np.eye(4)
+            query[:3, :3] = Rotation.random(random_state=rng).as_matrix()
+            query[:3, 3] = rng.uniform(-0.05, 0.05, 3)
+            random_queries.append(query)
+        queries.extend(equivalent + random_queries)
+        variant_ids.extend([variant_id] * (len(equivalent) + len(random_queries)))
+
+    context, fixed, held = _variant_context(torch.tensor(variant_ids, dtype=torch.int32))
+    count = len(queries)
+    fixed_world = np.repeat(np.eye(4)[None], count, axis=0)
+    fixed_world[:, :3, :3] = Rotation.random(count, random_state=rng).as_matrix()
+    fixed_world[:, :3, 3] = rng.uniform(-1, 1, (count, 3))
+    goals = [matrix(AssemblyProfile(v.profile).assembled_offset.pose) for v in ASSEMBLY_VARIANTS]
+    held_world = np.stack([fixed_world[i] @ goals[v] @ queries[i] for i, v in enumerate(variant_ids)])
+    for asset, values in ((fixed, fixed_world), (held, held_world)):
+        poses = torch.tensor(
+            np.concatenate((values[:, :3, 3], Rotation.from_matrix(values[:, :3, :3]).as_quat()), -1),
+            dtype=torch.float32,
+        )
+        asset.data = SimpleNamespace(
+            body_link_pose_w=SimpleNamespace(warp=wp.from_torch(poses[:, None], dtype=wp.transformf))
+        )
+    env = SimpleNamespace(
+        num_envs=count,
+        device="cpu",
+        extras={},
+        scene={"fixed_asset": fixed, "held_asset": held},
+        event_manager=SimpleNamespace(get_term_cfg=lambda _: SimpleNamespace(func=context)),
+    )
+    cfg = ObservationTermCfg(func=target_asset_pose_in_root_asset_frame, params={"context": "assembly_variants"})
+    observation = cfg.func(cfg, env)(env, **cfg.params).numpy()
+
+    measured = []
+    for row, (variant_id, query) in enumerate(zip(variant_ids, queries)):
+        variant = ASSEMBLY_VARIANTS[variant_id]
+        anchors = np.concatenate((np.eye(3), -np.eye(3))) * variant.insertion_keypoint.frame_radius
+        candidates = []
+        for candidate in groups[variant_id]:
+            if (free := free_axes[variant_id]) is not None:
+                origin, axis = free
+                source = anchors @ candidate[:3, :3].T + candidate[:3, 3] - origin
+                target = (anchors - query[:3, 3] - query[:3, :3] @ origin) @ query[:3, :3]
+                perpendicular = source - np.outer(source @ axis, axis)
+                angle = np.arctan2(np.sum(np.cross(axis, source) * target), np.sum(perpendicular * target))
+                candidate = axial_rotation(origin, axis, angle) @ candidate
+            pose = query @ candidate
+            candidates.append(anchors @ pose[:3, :3].T + pose[:3, 3])
+        candidates = np.stack(candidates)
+        expected_costs = np.square(candidates - anchors).sum(-1).mean(-1)
+        tip = matrix(variant.fixed_tip.pose)
+        observed = np.linalg.inv(goals[variant_id]) @ tip @ matrix(observation[row])
+        points = anchors @ observed[:3, :3].T + observed[:3, 3]
+        cost = np.square(points - anchors).sum(-1).mean()
+        np.testing.assert_allclose(cost, expected_costs.min(), rtol=3e-5, atol=3e-9, err_msg=variant.name)
+        assert np.square(candidates - points).sum(-1).mean(-1).min() < 3e-10, variant.name
+        measured.append(cost)
+    for rows in equivalent_rows:
+        np.testing.assert_allclose(
+            measured[rows], np.full(rows.stop - rows.start, measured[rows.start]), rtol=3e-5, atol=3e-9
+        )
+
+
+@pytest.mark.parametrize("distance_tolerance", [None, 0.002])
+def test_success_tolerance_ablation_preserves_orientation_and_asset_rules(monkeypatch, distance_tolerance) -> None:
+    """Use a true 3D radius while retaining symmetry-derived orientation and legacy defaults."""
+    import isaaclab_tasks.contrib.nist.mdp.terminations as terminations
+
+    count = len(ASSEMBLY_VARIANTS)
+    positions = torch.zeros(count, 3)
+    angles = torch.zeros(count)
+    variants = SimpleNamespace(variant_ids=torch.arange(count), insertion_errors=lambda: (positions, angles))
+    monkeypatch.setattr(terminations, "assembly_variant_context", lambda *args: variants)
+    cfg = SimpleNamespace(
+        params={
+            "success_threshold": 0.001,
+            "held_asset_cfg": SceneEntityCfg("held"),
+            "fixed_asset_cfg": SceneEntityCfg("fixed"),
+            "position_tolerance": distance_tolerance,
+        }
+    )
+    env = SimpleNamespace(device="cpu", num_envs=count, scene={"held": None, "fixed": None}, extras={})
+    progress = terminations.variant_progress_context(cfg, env)
+    nuts = torch.tensor([v.seating_face_height is not None for v in ASSEMBLY_VARIANTS])
+    all_pass = torch.ones(count, dtype=torch.bool)
+    all_fail = ~all_pass
+    radial = distance_tolerance is not None
+    for x, y, z, angle, expected in (
+        (0.00049, 0.0, 0.00099, 0.024, all_pass),
+        (0.00199, 0.0, 0.0, 0.0, all_pass if radial else ~nuts),
+        (0.0, 0.0, 0.00199, 0.0, all_pass if radial else all_fail),
+        (0.0, 0.0, -0.00199, 0.0, all_pass if radial else ~nuts),
+        (0.0, 0.0, -0.01, 0.0, all_fail if radial else ~nuts),
+        (0.00201, 0.0, 0.0, 0.0, all_fail if radial else ~nuts),
+        (0.0019, 0.0, 0.0009, 0.0, all_fail if radial else ~nuts),
+        (0.0012, 0.0012, 0.0012, 0.0, all_fail),
+        (0.0, 0.0, 0.0, 0.026, all_fail),
+    ):
+        positions[:] = torch.tensor([x, y, z])
+        angles.fill_(angle)
+        progress(env, **{key: value for key, value in cfg.params.items() if key != "position_tolerance"})
+        torch.testing.assert_close(progress.is_success, expected)
+        torch.testing.assert_close(env.extras["successes"], expected)
+
+
+def test_collection_covers_cells_and_filters_invalid_states(monkeypatch) -> None:
+    """Coverage collection retains only valid finite states and covers every cell."""
+    torch.manual_seed(123)
+    num_envs = 16
+    variants = SimpleNamespace(variant_names=("a", "b"), variant_ids=torch.zeros(num_envs, dtype=torch.int32))
+    variants.prepare = lambda ids: variants.variant_ids.copy_(ids)
+    choice = PreparedTermChoice.__new__(PreparedTermChoice)
+    choice.term_partitions = {"pick": None, "grasp": None}
+    choice.term_samples = torch.zeros(num_envs, dtype=torch.long)
+    choice._next_samples = torch.zeros_like(choice.term_samples)
+    states = torch.ones(num_envs, 13)
+    step = 0
+
+    def reset(env, ids):
+        nonlocal step
+        step += 1
+        choice.term_samples.copy_(choice._next_samples)
+        states[:, 0] = step * 100 + torch.arange(num_envs)
+        states[1, 0] = float("nan")
+
+    reset.terms = {"reset_strategies": SimpleNamespace(func=choice)}
+    reset.is_valid = torch.ones(num_envs, dtype=torch.bool)
+    reset.is_valid[0] = False
+    reset_term = SimpleNamespace(func=reset, params={})
+    cfg = SimpleNamespace(
+        params={
+            "reset_term": reset_term,
+            "acceptance_conditions": {},
+            "reset_assets": ["held"],
+            "state_table_size": 39,
+            "sampling": SamplerCfg(),
+            "success_monitor_cfg": SuccessMonitorCfg(),
+        }
+    )
+    env = SimpleNamespace(
+        device="cpu",
+        num_envs=num_envs,
+        scene=SimpleNamespace(_articulations={}, _rigid_objects={"held": SimpleNamespace(num_mesh_variants=1)}),
+        event_manager=SimpleNamespace(get_term_cfg=lambda name: SimpleNamespace(func=variants)),
+    )
+    monkeypatch.setattr(reset_state, "get_reset_state", lambda env, ids, *args, **kwargs: states[ids].clone())
+    accumulator = variant_reset_accumulator(cfg, env)
+    accumulator._precollect(env, reset_term)
+    counts = torch.bincount(accumulator.state_cell_indices, minlength=4)
+    assert counts.sum() == 39 and counts.min() > 0
+    assert accumulator.state_data.isfinite().all()
+    assert (accumulator.state_data[:, 0].remainder(100) > 1).all()
+    assert counts.max() - counts.min() > 1
+    assert not accumulator.precollecting_phase
+    assert "reset_term" not in cfg.params

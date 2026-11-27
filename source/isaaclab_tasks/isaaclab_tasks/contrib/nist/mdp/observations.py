@@ -247,7 +247,7 @@ class scene_point_cloud_b(ManagerTermBase):
 
 
 class target_asset_pose_in_root_asset_frame(ManagerTermBase):
-    """Observe the target frame closest to the reference among its equivalent poses."""
+    """Observe the equivalent mating frame with minimum RMS axis-point distance to the assembled goal."""
 
     def __init__(self, cfg: ObservationTermCfg, env: ManagerBasedEnv):
         super().__init__(cfg, env)
@@ -270,13 +270,15 @@ class target_asset_pose_in_root_asset_frame(ManagerTermBase):
                 target_offset = cfg.params.get("target_asset_offset", _IDENTITY_OFFSET)
                 group = torch.tensor([target_offset.pose])
                 goal, axis, mode = root_offset, (0.0, 0.0, 1.0), -1  # Preserve the directed frame's quaternion.
+                radius = 0.0
             else:
                 keypoint, goal = insertion
                 group = keypoint.offsets_group()
                 axis, mode = insertion_axis_and_mode(keypoint, len(group))
+                radius = keypoint.frame_radius
             tip = torch.tensor([root_offset.pose])
             assembled = torch.tensor([goal.pose])
-            self._geometry = pack_insertion_geometry([group], assembled, tip, [axis], [mode], self.device)
+            self._geometry = pack_insertion_geometry([group], assembled, tip, [axis], [mode], [radius], self.device)
             self._variant_ids = wp.empty(0, dtype=wp.int32, device=self.device)
 
         output = wp.empty(self.num_envs, dtype=wp.transformf, device=self.device)
@@ -305,6 +307,8 @@ class target_asset_pose_in_root_asset_frame(ManagerTermBase):
                 target,
                 self._body_ids,
                 *self._geometry,
+                None,
+                None,
                 True,
             ],
             outputs=self._kernel_outputs,
