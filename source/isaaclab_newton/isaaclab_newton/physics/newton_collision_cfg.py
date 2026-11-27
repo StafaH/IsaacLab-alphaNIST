@@ -199,6 +199,9 @@ class NewtonCollisionPipelineCfg:
     Defaults to ``True`` (same as Newton's default).
     """
 
+    mesh_mesh_block_waves: int = 4
+    """CUDA block waves for reduced mesh-mesh contacts, relative to four blocks per SM."""
+
     include_static_kinematic_pairs: bool = True
     """Generate static-kinematic and kinematic-kinematic pairs, matching Newton by default."""
 

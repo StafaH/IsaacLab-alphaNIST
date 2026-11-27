@@ -469,8 +469,8 @@ url = "https://py.mujoco.org/"
 alpha-nist-research = { path = "research", editable = true }
 isaaceye = { git = "ssh://git@gitlab-master.nvidia.com:12051/isaac-foveated-perception/fovi-dex.git", rev = "3eb103cd1c38b4ad61badf695cfd0d62372315d2", subdirectory = "source/isaaceye" }
 rsl-rl-lib = {git = "https://github.com/ooctipus/rsl_rl.git", rev = "b5eccc684bd85727b2f8889e8ecb9f7b1966b6d6"}
-newton = { git = "https://github.com/ooctipus/Newton-alphaNIST.git", rev = "0b67fe19a7dfc88cda1839aff6f3ecc01f9f2713" }
-mujoco-warp = { git = "https://github.com/google-deepmind/mujoco_warp.git", rev = "18daa9abc88ec2b11c1676e93ab030e2defb9943" }
+newton = { git = "https://github.com/ooctipus/Newton-alphaNIST.git", rev = "7b8fecac18af19f55bcc1553f8436aa56b79ad75" }
+mujoco-warp = { git = "https://github.com/ooctipus/Mujoco-warp-alphaNIST.git", rev = "266aabc9ef876359ba4dea9c2a73c625654f2eba" }
 mujoco-core = { index = "mujoco" }
 mujoco = { index = "mujoco" }
 ovstorage = { index = "pypi-public" }
