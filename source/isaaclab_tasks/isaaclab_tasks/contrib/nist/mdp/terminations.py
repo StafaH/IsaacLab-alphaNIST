@@ -56,12 +56,12 @@ def out_of_bound(
     env origin tracks the spawn cell.
     """
     object: RigidObject = env.scene[asset_cfg.name]
-    range_list = [in_bound_range.get(key, (0.0, 0.0)) for key in ["x", "y", "z"]]
-    ranges = torch.tensor(range_list, device=env.device)
-
     object_pos_local = wp.to_torch(object.data.root_pos_w) - env.scene.env_origins
-    invalid = ~torch.isfinite(object_pos_local).all(dim=1)
-    return invalid | ((object_pos_local < ranges[:, 0]) | (object_pos_local > ranges[:, 1])).any(dim=1)
+    outside = ~torch.isfinite(object_pos_local).all(dim=1)
+    for column, axis in enumerate(("x", "y", "z")):
+        low, high = in_bound_range.get(axis, (0.0, 0.0))
+        outside |= (object_pos_local[:, column] < low) | (object_pos_local[:, column] > high)
+    return outside
 
 
 def in_bound(

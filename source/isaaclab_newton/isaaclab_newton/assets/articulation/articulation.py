@@ -402,9 +402,6 @@ class Articulation(BaseArticulation):
             We write external wrench to the simulation here since this function is called before the simulation step.
             This ensures that the external wrench is applied at every simulation step.
         """
-        if self._post_step_callback is not None and self._backend_manager.backend.handles_actions:
-            # handled writes run between physics steps, before the post-step callbacks republish the reordered state
-            self._post_step_callback()
         # write external wrench
         if self._instantaneous_wrench_composer.pending or self._permanent_wrench_composer.pending:
             if self._instantaneous_wrench_composer.pending:
@@ -3297,7 +3294,13 @@ class Articulation(BaseArticulation):
         post_step_callback = getattr(self, "_post_step_callback", None)
         if post_step_callback is not None:
             self._backend_manager.unregister_post_step_callback(post_step_callback)
+            self._backend_manager.unregister_pre_actuator_callback(self._refresh_before_actions)
             self._post_step_callback = None
+
+    def _refresh_before_actions(self) -> None:
+        """Publish reordered state before handled actions read it between decimation steps."""
+        if self._backend_manager.backend.handles_actions:
+            self._data._refresh_user_order_state()
 
     def _create_buffers(self):
         self._ALL_INDICES = wp.array(np.arange(self.num_instances, dtype=np.int32), device=self.device)
@@ -3349,6 +3352,7 @@ class Articulation(BaseArticulation):
         if self.data.has_joint_ordering or self.data.has_body_ordering or self.data._joint_coord_map.required:
             self._post_step_callback = self._data._refresh_user_order_state
             self._backend_manager.register_post_step_callback(self._post_step_callback)
+            self._backend_manager.register_pre_actuator_callback(self._refresh_before_actions)
         # tendon names are set in _process_tendons function
 
         # soft joint position limits (recommended not to be too close to limits).

@@ -43,7 +43,7 @@ class NistVisualPPO(PPO):
             raise ValueError("AlphaNIST visual PPO does not support RND or symmetry augmentation.")
         super().__init__(*args, **kwargs)
 
-    def compute_auxiliary_loss(self, batch: RolloutStorage.Batch) -> tuple[torch.Tensor, dict[str, float]]:
+    def compute_auxiliary_loss(self, batch: RolloutStorage.Batch) -> tuple[torch.Tensor, dict[str, torch.Tensor]]:
         return self.actor.output_mean.new_zeros(()), {}
 
     def update(self) -> dict[str, float]:
@@ -99,20 +99,22 @@ class NistVisualPPO(PPO):
             torch.nn.utils.clip_grad_norm_(self.actor.parameters(), self.max_grad_norm)
             torch.nn.utils.clip_grad_norm_(self.critic.parameters(), self.max_grad_norm)
             self.optimizer.step()
-            losses["value"] += value_loss.item()
-            losses["surrogate"] += surrogate_loss.item()
-            losses["entropy"] += entropy.mean().item()
+            # Match Python's double-precision accumulation without synchronizing
+            # the host after every minibatch. Transfer the final metrics once.
+            losses["value"] += value_loss.detach().double()
+            losses["surrogate"] += surrogate_loss.detach().double()
+            losses["entropy"] += entropy.mean().detach().double()
             for key, value in metrics.items():
-                losses[key] = losses.get(key, 0.0) + value
+                losses[key] = losses.get(key, 0.0) + value.detach().double()
             count += 1
         if not count:
             raise ValueError("PPO requires at least one minibatch.")
-        losses = {key: value / count for key, value in losses.items()}
+        values = torch.stack(list(losses.values())) / count
         if self.is_multi_gpu:
-            values = torch.tensor(list(losses.values()), device=self.device)
+            values = values.float()
             torch.distributed.all_reduce(values)
             values /= self.gpu_world_size
-            losses = dict(zip(losses, values.tolist(), strict=True))
+        losses = dict(zip(losses, values.tolist(), strict=True))
         commit_normalization((self.actor, self.critic), self.is_multi_gpu)
         self.storage.clear()
         return losses
@@ -160,7 +162,7 @@ class NistOraclePPO(NistVisualPPO):
         self.oracle_weight = oracle_weight
         self.oracle_std = oracle_std
 
-    def compute_auxiliary_loss(self, batch: RolloutStorage.Batch) -> tuple[torch.Tensor, dict[str, float]]:
+    def compute_auxiliary_loss(self, batch: RolloutStorage.Batch) -> tuple[torch.Tensor, dict[str, torch.Tensor]]:
         labels = batch.observations["oracle"]
         if batch.masks is not None:
             labels = unpad_trajectories(labels, batch.masks)
@@ -172,8 +174,8 @@ class NistOraclePPO(NistVisualPPO):
             self.oracle_std,
         )
         return self.oracle_weight * loss, {
-            "oracle": loss.detach().item(),
-            "oracle_valid": (labels[:, 2] > 0.5).float().mean().item(),
+            "oracle": loss.detach(),
+            "oracle_valid": (labels[:, 2] > 0.5).float().mean().detach(),
         }
 
 

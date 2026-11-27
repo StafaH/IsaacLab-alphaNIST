@@ -10,6 +10,7 @@ from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
 import torch
+import warp as wp
 
 import isaaclab.utils.string as string_utils
 from isaaclab.assets.articulation import Articulation
@@ -216,21 +217,48 @@ class RelativeJointPositionAction(JointAction):
     where :math:`\text{current joint positions}` are the current joint positions of the articulation's joints.
     """
 
+    is_graphable = True
+
     cfg: actions_cfg.RelativeJointPositionActionCfg
     """The configuration of the action term."""
 
     def __init__(self, cfg: actions_cfg.RelativeJointPositionActionCfg, env: ManagerBasedEnv):
         # initialize the action term
         super().__init__(cfg, env)
+        self._relative_targets = wp.empty((self.num_envs, self.action_dim), dtype=wp.float32, device=self.device)
         # use zero offset for relative position
         if cfg.use_zero_offset:
             self._offset = 0.0
 
     def apply_actions(self):
-        # add current joint positions to the processed actions
-        current_actions = self.processed_actions + self._asset.data.joint_pos.torch[:, self._joint_ids]
-        # set position targets
-        self._asset.set_joint_position_target_index(target=current_actions, joint_ids=self._joint_ids)
+        # Read live positions on every replay, including the intermediate steps
+        # of a captured decimation loop. Torch arithmetic would run only at capture.
+        wp.launch(
+            _relative_joint_targets,
+            dim=(self.num_envs, self.action_dim),
+            inputs=[
+                self._asset.data.joint_pos.warp,
+                wp.from_torch(self.processed_actions),
+                None if isinstance(self._joint_ids, slice) else wp.from_torch(self._joint_ids),
+            ],
+            outputs=[self._relative_targets],
+            device=self.device,
+        )
+        self._asset.set_joint_position_target_index(target=self._relative_targets, joint_ids=self._joint_ids)
+
+
+@wp.kernel
+def _relative_joint_targets(
+    positions: wp.array2d(dtype=wp.float32),
+    actions: wp.array2d(dtype=wp.float32),
+    joint_ids: wp.array(dtype=wp.int32),
+    targets: wp.array2d(dtype=wp.float32),
+):
+    env, column = wp.tid()
+    joint = column
+    if joint_ids:
+        joint = joint_ids[column]
+    targets[env, column] = positions[env, joint] + actions[env, column]
 
 
 class JointVelocityAction(JointAction):

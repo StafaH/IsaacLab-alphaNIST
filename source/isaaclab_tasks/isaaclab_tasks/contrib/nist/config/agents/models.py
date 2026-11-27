@@ -34,6 +34,7 @@ class SimBaModelCfg:
     class EncoderCfg:
         class_name: str = MISSING
         output_dim: int = MISSING
+        compile: bool = False
 
     @configclass
     class MLPEncoderCfg(EncoderCfg):
@@ -161,9 +162,12 @@ class SimBaModel(MLPModel):
         for group in self.encoded_obs_groups:
             group_cfg = dict(self._encoder_cfg[group])
             encoder_class = resolve_callable(group_cfg.pop("class_name"))
+            compile_encoder = group_cfg.pop("compile", False)
             encoder = encoder_class(input_shape=self.encoder_input_shapes[group], **group_cfg)
             if not isinstance(encoder, nn.Module):
                 raise TypeError(f"Encoder for observation group {group!r} must be a torch module.")
+            if compile_encoder and obs[group].is_cuda:
+                encoder.compile(fullgraph=True)
             encoders[group] = encoder
         self.encoders = nn.ModuleDict(encoders)
 

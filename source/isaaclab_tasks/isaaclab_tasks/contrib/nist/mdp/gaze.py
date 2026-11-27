@@ -27,6 +27,8 @@ if TYPE_CHECKING:
 class NistGazeAction(ActionTerm):
     """Execute incremental tilt/pan, using the approved fixed optical mount."""
 
+    is_graphable = True
+
     def __init__(self, cfg: NistGazeActionCfg, env: ManagerBasedRLEnv) -> None:
         super().__init__(cfg, env)
         self.camera = env.scene["eye"]

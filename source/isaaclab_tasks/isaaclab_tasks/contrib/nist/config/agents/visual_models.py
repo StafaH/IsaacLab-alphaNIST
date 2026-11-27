@@ -92,6 +92,7 @@ class VisualRecurrentModel(RNNModel):
         expansion_factor: int = 4,
         obs_normalization: bool = True,
         use_mixed_precision: bool = False,
+        compile_vision: bool = True,
         distribution_cfg: dict | None = None,
     ) -> None:
         if rnn_type not in ("gru", "lstm"):
@@ -116,6 +117,8 @@ class VisualRecurrentModel(RNNModel):
             spatial_channels,
             fusion_dim,
         )
+        if compile_vision and obs["vision"].is_cuda:
+            self.fusion.compile(fullgraph=True)
         self.rnn = RNN(self.obs_dim + fusion_dim, rnn_hidden_dim, rnn_num_layers, rnn_type)
         self.use_mixed_precision = use_mixed_precision
         self.output_dim = output_dim
@@ -214,7 +217,7 @@ class DepthEncoder(nn.Module):
         )
 
     def forward(self, image: torch.Tensor) -> torch.Tensor:
-        return self.cnn(image.permute(0, 3, 1, 2).contiguous())
+        return self.cnn(image.permute(0, 3, 1, 2))
 
 
 POLICY_BRANCH = "shared_decoder_branch"
