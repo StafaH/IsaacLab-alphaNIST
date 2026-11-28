@@ -19,7 +19,7 @@ from rsl_rl.utils import unpad_trajectories
 from tensordict import TensorDict
 from torch import nn
 
-from isaaclab_tasks.contrib.nist.config.agents.models import SimBaModel, SimBaNetwork
+from isaaclab_tasks.contrib.nist.config.agents.models import POLICY_BRANCH, SimBaModel, SimBaNetwork, SuccessCritic
 
 
 class VisionFusion(nn.Module):
@@ -233,10 +233,6 @@ class DepthEncoder(nn.Module):
         return self.cnn(image.permute(0, 3, 1, 2))
 
 
-POLICY_BRANCH = "shared_decoder_branch"
-"""Training-only observation of shape ``[N, 1]``: zero selects vision, one selects state."""
-
-
 class SharedDecoderActor(SimBaModel):
     """Encode each modality into a common latent consumed by one action decoder.
 
@@ -339,15 +335,21 @@ class SharedDecoderActor(SimBaModel):
         return _SharedDecoderVisualOnnx(self, verbose)
 
 
-class SharedDecoderCritic(SimBaModel):
+class SharedDecoderCritic(SuccessCritic):
     """Predict each behavior branch's return from privileged observations."""
 
     def __init__(
-        self, obs: TensorDict, obs_groups: dict[str, list[str]], obs_set: str, output_dim: int, **kwargs
+        self,
+        obs: TensorDict,
+        obs_groups: dict[str, list[str]],
+        obs_set: str,
+        output_dim: int,
+        predict_success: bool = False,
+        **kwargs,
     ) -> None:
         if output_dim != 1:
             raise ValueError("SharedDecoderCritic returns one selected value per environment.")
-        super().__init__(obs, obs_groups, obs_set, 2, **kwargs)
+        super().__init__(obs, obs_groups, obs_set, 2, predict_success=predict_success, **kwargs)
 
     def forward(
         self,
@@ -361,6 +363,8 @@ class SharedDecoderCritic(SimBaModel):
         values = super().forward(obs, hidden_state=hidden_state)
         if POLICY_BRANCH not in obs.keys():
             return values[..., :1]
+        if self.predict_success:
+            self.success_logits = self.success_logits.gather(-1, obs[POLICY_BRANCH].long())
         return values.gather(-1, obs[POLICY_BRANCH].long())
 
 

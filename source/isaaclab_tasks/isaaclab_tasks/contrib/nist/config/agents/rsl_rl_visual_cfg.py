@@ -194,6 +194,7 @@ class SharedDecoderCriticCfg(SimBaModelCfg):
     """Privileged SimBa critic with one value head per behavior branch."""
 
     class_name: str = "isaaclab_tasks.contrib.nist.config.agents.visual_models:SharedDecoderCritic"
+    predict_success: bool = False
     hidden_dim: int = 256
     activation: str = "swish"
     obs_normalization: bool = True
@@ -213,6 +214,9 @@ class SharedDecoderPpoAlgorithmCfg(FactoryPpoAlgorithmCfg):
     alignment_decay: bool = False
     state_rollout_prob_floor: float | None = None
     normalize_advantage_per_mini_batch: bool = False
+    prediction_std_weight: float = 0.0
+    prediction_history_length: int = 20
+    branch_sampling: str = "schedule"
 
 
 @configclass
