@@ -1250,7 +1250,12 @@ def test_spatial_softmax_preserves_image_coordinate_convention():
 @pytest.mark.parametrize("device", test_devices())
 def test_registered_depth_actor_uses_both_views_without_privileged_inputs(device):
     env, runner = resolve_task_config(
-        "IsaacContrib-Factory-Variant-Depth-Franka", "rsl_rl_cfg_entry_point", overrides=[]
+        "IsaacContrib-Factory-Variant-Depth-Franka",
+        "rsl_rl_cfg_entry_point",
+        overrides=[
+            "agent.actor.encoder_cfg.wrist_depth_1.strides=[4,2,1]",
+            "agent.actor.encoder_cfg.wrist_depth_2.strides=[4,2,2]",
+        ],
     )
     assert type(env).__name__ == "FrankaFactoryDepthEnvCfg"
     assert not env.compute_final_obs
@@ -1273,7 +1278,7 @@ def test_registered_depth_actor_uses_both_views_without_privileged_inputs(device
     observations = TensorDict(
         {
             "proprio": torch.randn(2, 85),
-            "wrist_depth_1": torch.rand(2, 128, 128, 1),
+            "wrist_depth_1": torch.rand(2, 129, 127, 1),
             "wrist_depth_2": torch.rand(2, 128, 128, 1),
         },
         batch_size=[2],

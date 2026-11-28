@@ -151,6 +151,7 @@ class DepthEncoderCfg(SimBaModelCfg.EncoderCfg):
     output_dim: int = 128
     compile: bool = True
     use_mixed_precision: bool = True
+    strides: tuple[int, int, int] = (2, 2, 2)
 
 
 @configclass

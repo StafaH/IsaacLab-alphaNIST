@@ -199,20 +199,29 @@ class SpatialSoftmax2d(nn.Module):
 class DepthEncoder(nn.Module):
     """Encode ``[N, H, W, 1]`` normalized depth without a validity-mask channel."""
 
-    def __init__(self, input_shape: tuple[int, ...], output_dim: int = 128, use_mixed_precision: bool = False) -> None:
+    def __init__(
+        self,
+        input_shape: tuple[int, ...],
+        output_dim: int = 128,
+        use_mixed_precision: bool = False,
+        strides: tuple[int, int, int] = (2, 2, 2),
+    ) -> None:
         super().__init__()
         if len(input_shape) != 3 or input_shape[-1] != 1 or min(input_shape) < 1:
             raise ValueError(f"DepthEncoder expects [H, W, 1], received {input_shape}.")
+        if len(strides) != 3 or any(stride < 1 for stride in strides):
+            raise ValueError("DepthEncoder requires three positive convolution strides.")
         self.output_dim = output_dim
         self.use_mixed_precision = use_mixed_precision
+        downsample = math.prod(strides)
         self.cnn = nn.Sequential(
-            nn.Conv2d(1, 16, kernel_size=5, stride=2, padding=2),
+            nn.Conv2d(1, 16, kernel_size=5, stride=strides[0], padding=2),
             nn.ELU(),
-            nn.Conv2d(16, 32, kernel_size=5, stride=2, padding=2),
+            nn.Conv2d(16, 32, kernel_size=5, stride=strides[1], padding=2),
             nn.ELU(),
-            nn.Conv2d(32, 64, kernel_size=3, stride=2, padding=1),
+            nn.Conv2d(32, 64, kernel_size=3, stride=strides[2], padding=1),
             nn.ELU(),
-            SpatialSoftmax2d(64, math.ceil(input_shape[0] / 8), math.ceil(input_shape[1] / 8)),
+            SpatialSoftmax2d(64, math.ceil(input_shape[0] / downsample), math.ceil(input_shape[1] / downsample)),
             nn.Linear(128, output_dim),
             nn.ELU(),
         )
