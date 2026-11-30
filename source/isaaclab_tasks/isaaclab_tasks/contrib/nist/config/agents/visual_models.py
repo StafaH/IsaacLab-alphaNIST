@@ -80,8 +80,14 @@ class VisionFusion(nn.Module):
         return self._fuse(vision)
 
     def _fuse(self, vision: torch.Tensor) -> torch.Tensor:
-        visual = self.vision_projection(vision.float()) + self.position_embedding
-        tokens = torch.cat((self.cls.expand(len(vision), -1, -1), visual), dim=1)
+        visual = self.vision_projection(vision.float())
+        position_embedding, cls = self.position_embedding, self.cls
+        if self.use_mixed_precision:
+            # Keep FP32 parameters without promoting the entire token sequence.
+            position_embedding = position_embedding.to(visual.dtype)
+            cls = cls.to(visual.dtype)
+        visual = visual + position_embedding
+        tokens = torch.cat((cls.expand(len(vision), -1, -1), visual), dim=1)
         for block in self.blocks:
             tokens = block(tokens, self.allowed[None, None])
         tokens = self.norm(tokens)
