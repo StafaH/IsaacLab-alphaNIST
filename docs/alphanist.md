@@ -103,7 +103,8 @@ Use the common camera task with `presets=foveated_feedforward` for RGB-only roll
 or `presets=foveated_state_guided` for mixed RGB and privileged-state rollouts.
 Both presets use the wrist-depth task's full-range board placement and reset
 workspace. They use the calibrated foveated D415, frozen DINO tokens and the
-existing positional fusion in place of the depth CNNs. The feed-forward SimBa
+existing positional fusion in place of the depth CNNs. BF16 autocast is scoped
+to RGB fusion. The feed-forward SimBa
 projection, shared decoder, and branch value heads come from shared-decoder depth
 PPO. Both actors in the guided preset emit the same eight motor and two gaze
 actions. The oracle supervises gaze for the actor that generated each transition.

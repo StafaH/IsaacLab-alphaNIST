@@ -229,6 +229,14 @@ class FoveatedSharedDecoderPpoAlgorithmCfg(SharedDecoderPpoAlgorithmCfg):
 
 
 @configclass
+class FoveatedRgbEncoderCfg(SimBaModelCfg.EncoderCfg):
+    class_name: str = "isaaclab_tasks.contrib.nist.config.agents.visual_models:FoveatedRgbEncoder"
+    output_dim: int = 128
+    compile: bool = True
+    use_mixed_precision: bool = True
+
+
+@configclass
 class FactoryFoveatedFeedForwardPPORunnerCfg(FactorySharedDecoderPPORunnerCfg):
     """Replace the depth encoders with RGB token fusion and supervise gaze."""
 
@@ -241,15 +249,7 @@ class FactoryFoveatedFeedForwardPPORunnerCfg(FactorySharedDecoderPPORunnerCfg):
         "critic": ["policy", "perception", "proprio"],
     }
     actor = SharedDecoderActorCfg(
-        visual_model_cfg=DepthActorCfg(
-            encoder_cfg={
-                "vision": SimBaModelCfg.EncoderCfg(
-                    class_name="isaaclab_tasks.contrib.nist.config.agents.visual_models:FoveatedRgbEncoder",
-                    output_dim=128,
-                    compile=True,
-                )
-            }
-        ),
+        visual_model_cfg=DepthActorCfg(encoder_cfg={"vision": FoveatedRgbEncoderCfg()}),
         distribution_cfg=RslRlMLPModelCfg.HeteroscedasticGaussianDistributionCfg(
             class_name="isaaclab_tasks.contrib.nist.config.agents.visual_models:FoveatedGaussianDistribution",
             init_std=1.0,

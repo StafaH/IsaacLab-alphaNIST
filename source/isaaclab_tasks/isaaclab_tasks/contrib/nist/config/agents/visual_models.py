@@ -53,11 +53,13 @@ class VisionFusion(nn.Module):
         blocks: int = 2,
         spatial_channels: int = 4,
         output_dim: int = 128,
+        use_mixed_precision: bool = False,
     ) -> None:
         super().__init__()
         if min(vision_dim, vision_tokens, width, heads, blocks, spatial_channels, output_dim) <= 0 or width % heads:
             raise ValueError("Fusion dimensions must be positive and width divisible by heads.")
         self.vision_tokens = vision_tokens
+        self.use_mixed_precision = use_mixed_precision
         self.vision_projection = nn.Linear(vision_dim, width)
         self.position_embedding = nn.Parameter(torch.empty(vision_tokens, width))
         nn.init.normal_(self.position_embedding)
@@ -72,6 +74,12 @@ class VisionFusion(nn.Module):
 
     def forward(self, vision: torch.Tensor) -> torch.Tensor:
         """Fuse spatial tokens with shape (batch, patches, channels)."""
+        if self.use_mixed_precision and vision.is_cuda:
+            with torch.autocast("cuda", dtype=torch.bfloat16):
+                return self._fuse(vision).float()
+        return self._fuse(vision)
+
+    def _fuse(self, vision: torch.Tensor) -> torch.Tensor:
         visual = self.vision_projection(vision.float()) + self.position_embedding
         tokens = torch.cat((self.cls.expand(len(vision), -1, -1), visual), dim=1)
         for block in self.blocks:
@@ -84,10 +92,15 @@ class VisionFusion(nn.Module):
 class FoveatedRgbEncoder(VisionFusion):
     """Encode cached DINO tokens using the existing fusion and positional embeddings."""
 
-    def __init__(self, input_shape: tuple[int, ...], output_dim: int = 128) -> None:
+    def __init__(self, input_shape: tuple[int, ...], output_dim: int = 128, use_mixed_precision: bool = True) -> None:
         if len(input_shape) != 2:
             raise ValueError("Expected foveated RGB tokens with shape (patches, channels).")
-        super().__init__(vision_dim=input_shape[1], vision_tokens=input_shape[0], output_dim=output_dim)
+        super().__init__(
+            vision_dim=input_shape[1],
+            vision_tokens=input_shape[0],
+            output_dim=output_dim,
+            use_mixed_precision=use_mixed_precision,
+        )
 
 
 class VisualRecurrentModel(RNNModel):
