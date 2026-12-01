@@ -151,14 +151,14 @@ def test_symmetric_insertion_uses_equivalent_keypoints_and_shared_success() -> N
     progress = cfg.func(cfg, env)
     env.termination_manager = SimpleNamespace(get_term_cfg=lambda _: SimpleNamespace(func=progress))
 
-    # Independent collision face heights and legacy-depth target planes [m], ordered M4/M8/M12/M16.
-    lower = torch.tensor([0.004810, 0.009338, 0.012987, 0.012656])
-    upper = torch.tensor([0.008017, 0.015842, 0.023012, 0.025656])
-    plane = torch.tensor([0.013190, 0.018038, 0.021787, 0.024656])
-    bolt_xy = torch.tensor([[0.0000005, 0.000046], [-0.0000165, 0.000082], [-0.000017, 0.0001135], [0.0, 0.0]])
-    nut_xy = torch.tensor([[0.0, 0.0000455], [-0.0000155, 0.0000825], [-0.000014, 0.0001165], [0.0, 0.0]])
+    # Independent collision face heights and legacy-depth target planes [m], ordered M8/M12/M16.
+    lower = torch.tensor([0.009338, 0.012987, 0.012656])
+    upper = torch.tensor([0.015842, 0.023012, 0.025656])
+    plane = torch.tensor([0.018038, 0.021787, 0.024656])
+    bolt_xy = torch.tensor([[-0.0000165, 0.000082], [-0.000017, 0.0001135], [0.0, 0.0]])
+    nut_xy = torch.tensor([[-0.0000155, 0.0000825], [-0.000014, 0.0001165], [0.0, 0.0]])
     for flipped in (False, True):
-        phases = torch.deg2rad(torch.tensor([93.9, 251.5, 82.9, 57.3] if flipped else [-5.2, -19.0, -7.5, -3.0]))
+        phases = torch.deg2rad(torch.tensor([251.5, 82.9, 57.3] if flipped else [-19.0, -7.5, -3.0]))
         for gap, lateral, tilt, expected in (
             (0.0, 0.0, 0.0, True),
             (0.00099, 0.00049, 0.024, True),
@@ -171,29 +171,29 @@ def test_symmetric_insertion_uses_equivalent_keypoints_and_shared_success() -> N
         ):
             local_pos = torch.zeros(count, 3)
             local_quat = torch.tensor([[0.0, 0.0, 0.0, 1.0]]).repeat(count, 1)
-            local_quat[:4] = math_utils.quat_from_euler_xyz(
-                torch.full((4,), (np.pi if flipped else 0.0) + tilt), torch.zeros(4), phases
+            local_quat[:3] = math_utils.quat_from_euler_xyz(
+                torch.full((3,), (np.pi if flipped else 0.0) + tilt), torch.zeros(3), phases
             )
-            face = torch.stack((torch.full((4,), lateral), torch.zeros(4), plane + gap), -1)
+            face = torch.stack((torch.full((3,), lateral), torch.zeros(3), plane + gap), -1)
             face[:, :2] += bolt_xy
             offset = torch.cat((nut_xy, (upper if flipped else lower)[:, None]), dim=-1)
-            local_pos[:4] = face - math_utils.quat_apply(local_quat[:4], offset)
+            local_pos[:3] = face - math_utils.quat_apply(local_quat[:3], offset)
             position, rotation = math_utils.combine_frame_transforms(fixed_pos, fixed_quat, local_pos, local_quat)
             held_pos.copy_(position)
             held_quat.copy_(rotation)
             progress(env, **cfg.params)
-            torch.testing.assert_close(success_termination(env)[:4], torch.full((4,), expected))
+            torch.testing.assert_close(success_termination(env)[:3], torch.full((3,), expected))
             torch.testing.assert_close(success_reward(env).bool(), progress.is_success)
             torch.testing.assert_close(env.extras["successes"], progress.is_success)
-            torch.testing.assert_close(progress.z_distance[:4], torch.full((4,), gap), atol=1e-7, rtol=0.0)
-            torch.testing.assert_close(progress.xy_distance[:4], torch.full((4,), lateral), atol=1e-7, rtol=0.0)
+            torch.testing.assert_close(progress.z_distance[:3], torch.full((3,), gap), atol=1e-7, rtol=0.0)
+            torch.testing.assert_close(progress.xy_distance[:3], torch.full((3,), lateral), atol=1e-7, rtol=0.0)
         # The validated baseline ignores nut yaw for success while keeping it observable.
         wrong_phase = math_utils.quat_from_euler_xyz(
-            torch.full((4,), np.pi if flipped else 0.0), torch.zeros(4), phases + 0.1
+            torch.full((3,), np.pi if flipped else 0.0), torch.zeros(3), phases + 0.1
         )
-        held_quat[:4] = math_utils.quat_mul(fixed_quat[:4], wrong_phase)
+        held_quat[:3] = math_utils.quat_mul(fixed_quat[:3], wrong_phase)
         progress(env, **cfg.params)
-        assert progress.is_success[:4].all()
+        assert progress.is_success[:3].all()
 
     # The square peg allows quarter turns. The rectangular peg and BNC allow half turns.
     assembled_pos, assembled_quat = context.apply("assembled", fixed)
@@ -219,7 +219,7 @@ def test_symmetric_insertion_uses_equivalent_keypoints_and_shared_success() -> N
     profile_pos, profile_quat = context.sample_profile((0.0, 0.0), env_ids)
     target_pos, target_quat = math_utils.combine_frame_transforms(fixed_pos, fixed_quat, profile_pos, profile_quat)
     reset_keypoints = context._keypoint_tables["held_align"][0]
-    assert context._keypoint_tables["held_align"][1][:4].tolist() == [2, 2, 2, 2]
+    assert context._keypoint_tables["held_align"][1][:3].tolist() == [2, 2, 2]
     reference_observation = None
     for choice in range(reset_keypoints.shape[1]):
         keypoint = reset_keypoints[:, choice]
@@ -251,7 +251,7 @@ def test_symmetric_insertion_uses_equivalent_keypoints_and_shared_success() -> N
         torch.testing.assert_close(progress.is_success[keyed_ids], torch.full((len(keyed_ids),), expected))
 
     # Tooth-period rotations are equivalent; a half-tooth phase or an axial flip is not.
-    for gear_id, teeth in zip(range(4, 7), (20, 40, 60), strict=True):
+    for gear_id, teeth in zip(range(3, 6), (20, 40, 60), strict=True):
         gear_offset = torch.tensor(ASSEMBLY_VARIANTS[gear_id].held_align.pos).view(1, 3)
         for roll, yaw, expected in ((0.0, 2 * np.pi / teeth, True), (0.0, np.pi / teeth, False), (np.pi, 0.0, False)):
             local_quat = math_utils.quat_from_euler_xyz(torch.tensor([roll]), torch.zeros(1), torch.tensor([yaw]))
@@ -333,10 +333,11 @@ def test_factory_variant_uses_the_nist_composition_root() -> None:
 
 
 def test_scene_uses_one_ordered_pair_bank() -> None:
-    """Build only the fixed and held assets from the same 20-entry catalog."""
+    """Build only the fixed and held assets from the same 19-entry catalog."""
     scene = FactoryVariantSceneCfg()
     assert not {"small_gear", "medium_gear", "large_gear"}.intersection(vars(scene))
-    assert len(ASSEMBLY_VARIANTS) == 20
+    assert len(ASSEMBLY_VARIANTS) == 19
+    assert "nut_thread_m4" not in ASSEMBLY_VARIANT_NAMES
     assert len(set(ASSEMBLY_VARIANT_NAMES)) == len(ASSEMBLY_VARIANTS)
     assert set(ASSEMBLY_VARIANT_NAMES).issuperset({"gear_mesh_small", "gear_mesh_medium", "gear_mesh_large"})
     assert not scene.fixed_asset.spawn.static
@@ -357,6 +358,9 @@ def test_variant_configuration_has_one_owner() -> None:
     assert not (sampling / "impl").exists()
     assert not (sampling / "state_layout.py").exists()
     assert "grasp_keypoint" not in ASSEMBLY_VARIANTS[0].__dataclass_fields__
+    # Select available assemblies in the catalog; do not add a second sampler exclusion list.
+    assert "excluded_variants" not in inspect.signature(variant_reset_accumulator.__call__).parameters
+    assert "excluded_variants" not in VARIANT_ACCUMULATOR_RESET.params
     source_root = contrib_root.parents[2]
     assert not (source_root / "isaaclab_newton" / "isaaclab_newton" / "physics" / "mjwarp_manager.py").exists()
 

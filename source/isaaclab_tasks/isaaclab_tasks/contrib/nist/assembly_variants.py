@@ -102,15 +102,16 @@ def _make_variant(
 
 
 ASSEMBLY_VARIANTS = (
-    _make_variant(
-        "nut_thread_m4",
-        assets.BOLT_M4_CFG,
-        assets.NUT_M4_CFG,
-        NIST_BOARD_CFG.bolt_m4,
-        keypoints.NUT_M4.symmetry,
-        keypoints.NUT_M4.collision_face_heights[0],
-        success_axes=("x", "y", "z", "roll", "pitch"),
-    ),
+    # M4 is disabled while its contact tunneling remains unresolved.
+    # _make_variant(
+    #     "nut_thread_m4",
+    #     assets.BOLT_M4_CFG,
+    #     assets.NUT_M4_CFG,
+    #     NIST_BOARD_CFG.bolt_m4,
+    #     keypoints.NUT_M4.symmetry,
+    #     keypoints.NUT_M4.collision_face_heights[0],
+    #     success_axes=("x", "y", "z", "roll", "pitch"),
+    # ),
     _make_variant(
         "nut_thread_m8",
         assets.BOLT_M8_CFG,
