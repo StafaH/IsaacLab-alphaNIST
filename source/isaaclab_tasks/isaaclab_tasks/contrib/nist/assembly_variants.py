@@ -215,7 +215,8 @@ INDUSTREAL_ASSEMBLY_VARIANTS = (
 INDUSTREAL_ASSEMBLY_VARIANT_NAMES = tuple(variant.name for variant in INDUSTREAL_ASSEMBLY_VARIANTS)
 """Names accepted by the variant selection event for IndustReal-only runs."""
 
-ASSEMBLY_VARIANTS = DEFAULT_ASSEMBLY_VARIANTS + INDUSTREAL_ASSEMBLY_VARIANTS
+# The reference reproduction selects only NIST pairs; external IndustReal USDs are unavailable.
+ASSEMBLY_VARIANTS = DEFAULT_ASSEMBLY_VARIANTS
 """Ordered assembly variants. This order is also the Newton mesh-variant index."""
 
 ASSEMBLY_VARIANT_NAMES = tuple(variant.name for variant in ASSEMBLY_VARIANTS)
