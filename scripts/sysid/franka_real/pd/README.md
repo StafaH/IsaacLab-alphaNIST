@@ -39,3 +39,25 @@ Wrist damping sweep, with no overshoot and no ringing at any setting:
 | J7 | 100 / 9, 6 | 516, 291 ms | about 3.9 mrad |
 
 The remaining 2–4 mrad steady-state error is stiction. It needs more K or friction compensation, not less D.
+
+## Large-motion check (smooth profiles, 2026-11-30)
+
+Elena's wrist profiles (≤ 0.65 rad/s) rerun with J5 250/8, J6 150/7, J7 100/6, compared with Ireti's 11/22 run at the default gains:
+
+| Profile | Joint | Tracking RMSE (mrad) | Peak speed (rad/s) |
+|---|---|---|---|
+| j5_gear_reversal_long | J5 | 24.2 → 8.4 | 0.82 → 0.54 (profile peak 0.52) |
+| j6_task_range_linear_chirp | J6 | 36.9 → 14.1 | 0.45 → 0.45 |
+| j7_task_range_linear_chirp | J7 | 67.0 → 16.7 | 0.44 → 0.45 |
+
+The old 0.82 rad/s J5 peak on a 0.52 rad/s profile was overshoot; at the new gains J5 follows the profile. The
+remaining error is mostly the lag built into this law (D/K seconds times speed). The J5 bursts are too small to
+compare (RMSE 0.3–0.5 mrad either way).
+
+## Speed cap
+
+`../franka_interface/franka-interface-velocity-cap.patch` (on top of the robot-extras patch) adds an optional
+`velocity_cap` line to `robot_extras.conf`. The joint impedance law becomes
+`tau = D (clip((K/D)(q_d - q), ±cap) - dq)`, which equals `K (q_d - q) - D dq` whenever the requested speed is under
+the cap. Proposed cap: 1.75 rad/s on J1–J4 and 2.1 rad/s on J5–J7, 0.8× the Franka limits. Not deployed yet. The same
+law has to go into the sim actuator before policies are trained with it.
