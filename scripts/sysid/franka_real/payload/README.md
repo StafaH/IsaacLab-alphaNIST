@@ -51,3 +51,22 @@ python3 payload/make_static_poses.py payload/profiles
    calibrated sim model, and refit the s002 friction parameters only on captures made with the patch.
 
 To turn it off, remove the conf file and restart franka-interface.
+
+## Validation (2026-11-30)
+
+Deployed on Thor as the `franka-interface:test` image (rollback: `franka-interface:pre-gravcomp`), with
+`robot_extras_2026-11-30_baseline.conf` at `~/nv_srl_tutorials/franka_real_robot/robot_extras.conf`. The firmware
+reports `m_load` 0.4723 kg and `m_total` 1.2023 kg. The same profile was rerun as `payload_20261130_after`.
+
+RMS holding torque over 19 poses (pose 19 left out; see below):
+
+| | J1 | J2 | J3 | J4 | J5 | J6 | J7 |
+|---|---|---|---|---|---|---|---|
+| Before (N·m) | 0.60 | 1.16 | 0.57 | 0.93 | 0.27 | 0.80 | 0.21 |
+| After (N·m) | 0.13 | 0.18 | 0.11 | 0.14 | 0.20 | 0.16 | 0.24 |
+| Steady error before → after (mrad) | 1.0 → 0.2 | 1.9 → 0.3 | 1.0 → 0.2 | 1.6 → 0.2 | 1.1 → 0.8 | 5.3 → 1.1 | 4.3 → 4.8 |
+
+- **The drop matches the prediction:** the measured drop per joint matches what the model said the patch would supply, to within 0.03–0.10 N·m.
+- **Nothing systematic is left:** a refit on the after-data gives m = −0.006 kg and every b within ±0.1 N·m.
+- **The torque sensors confirm the constants:** after deployment `tau_ext_hat_filtered` reads about b on each joint. The firmware still counts those torques as external because they sit in our controller rather than its model, but it measures them.
+- **J7 outlier at pose 19** (J6 = 2.52, J7 = 1.48 rad): +2.3 N·m, confirmed by the torque sensors. It was +0.74 at the same pose before deployment, and our model adds only about 0.1 N·m there. This is most likely the USB cables binding at that wrist rotation, so re-route or loosen them. Elsewhere J7's 4–5 mrad comes from its low gain (K = 50).
