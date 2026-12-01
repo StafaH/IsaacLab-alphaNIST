@@ -176,6 +176,12 @@ def main():
     p.add_argument("--repeats", type=int, help="override the manifest's repeats")
     p.add_argument("--skip-wall-chirps", action="store_true", help="leave out the j1/j2/j6 task-range chirps")
     p.add_argument("--yes-each", action="store_true", help="no per-profile Enter prompt after the first confirmation")
+    p.add_argument(
+        "--operator-confirmed",
+        default="",
+        metavar="WHO",
+        help="the operator already confirmed the checklist above (e.g. to Claude); skips the typed 'yes' and records WHO",
+    )
     p.add_argument("--preflight-only", action="store_true")
     p.add_argument("--list", action="store_true")
     a = p.parse_args()
@@ -205,7 +211,9 @@ def main():
         "  - you are holding the e-stop and will stay at it for the whole session\n"
         "  - the arm first moves slowly to HOME from where it is now"
     )
-    if input("Type 'yes' to start: ").strip().lower() != "yes":
+    if a.operator_confirmed:
+        print(f"Confirmed outside this terminal by: {a.operator_confirmed}")
+    elif input("Type 'yes' to start: ").strip().lower() != "yes":
         sys.exit("not confirmed; nothing moved")
 
     session_dir = os.path.join(DATA, a.session)
