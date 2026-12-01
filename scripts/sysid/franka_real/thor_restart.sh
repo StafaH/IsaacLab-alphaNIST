@@ -3,9 +3,7 @@
 # All rights reserved.
 #
 # SPDX-License-Identifier: BSD-3-Clause
-# Restart franka-interface, the ROS interface and the gripper node on franka-thor (tmux panes 1-3 of the
-# franka-interface container), then print the last lines of each pane. Does not move the robot.
-# Use after an e-stop / reflex / "Franka exception", once Desk shows the robot unlocked with FCI active.
+# Restart franka-interface, the ROS interface and the gripper (container panes 1-3) on the control PC.
 set -u
 S=/root/franka_real_robot/docker/scripts
 ssh -o BatchMode=yes "${SYSID_CONTROL_PC:-franka-thor}" "

@@ -4,15 +4,9 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Read-only robot check (frankapy_policy container). Never commands motion.
+"""Read-only robot check: prints robot liveness, mode, joints, errors and gripper status as JSON.
 
-Listens to robot_state for --seconds and prints one JSON line:
-  live        robot_time advanced and messages arrived (False after franka-interface loses the robot:
-              it keeps republishing the last state, so robot_time freezes)
-  robot_mode  1 idle (ready), 2 move, 3 guiding, 4 reflex, 5 user stopped (e-stop pressed)
-  q           latest joints
-  errors      names of any true current_errors flags
-  gripper     whether /franka_gripper_1/joint_states published (needed for the 60 mm hand opening)
+robot_mode: 1 idle, 2 move, 3 guiding, 4 reflex, 5 user stopped.
 """
 
 import argparse

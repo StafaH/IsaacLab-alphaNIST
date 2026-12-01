@@ -31,8 +31,6 @@ import numpy as np
 
 JOINT_LOWER = np.array([-2.8973, -1.7628, -2.8973, -3.0718, -2.8973, -0.0175, -2.8973])
 JOINT_UPPER = np.array([2.8973, 1.7628, 2.8973, -0.0698, 2.8973, 3.7525, 2.8973])
-# 2026-11-30 controller (CONTROL_LAW.md): wrist damping lowered (J5-J7 were ~5x overdamped and J5 limit-cycled at its
-# 12 N·m clamp), J7 stiffer. Before: K [600, 600, 600, 600, 250, 150, 50], D [50, 50, 50, 50, 30, 25, 15].
 K_GAINS = [600.0, 600.0, 600.0, 600.0, 250.0, 150.0, 100.0]
 D_GAINS = [50.0, 50.0, 50.0, 50.0, 8.0, 7.0, 6.0]
 MAX_PROFILE_SPEED = 0.65  # rad/s, from generate_franka_profiles.py
@@ -51,9 +49,9 @@ def load_profile(path):
     return t, q, fingers
 
 
-MAX_STEP = 0.06  # rad; largest target jump a --step-test profile may contain
-GAIN_RANGE_K = (0.25, 2.0)  # allowed --k-gains, as a multiple of K_GAINS
-GAIN_RANGE_D = (0.25, 3.0)  # allowed --d-gains, as a multiple of D_GAINS
+MAX_STEP = 0.06  # rad, --step-test
+GAIN_RANGE_K = (0.25, 2.0)  # x K_GAINS
+GAIN_RANGE_D = (0.25, 3.0)  # x D_GAINS
 
 
 def parse_gains(text, default, rng, name):

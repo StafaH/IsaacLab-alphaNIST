@@ -3,12 +3,7 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Franka forward kinematics and franka-interface's virtual-wall check (numpy only).
-
-franka-interface (termination_handler.h) stops a skill when any of the frames panda_link2..link8 (flange)
-is closer to one of six planes than that frame's threshold. ``wall_clearance`` returns the smallest
-``|distance| - threshold`` [m]; a negative value means franka-interface would stop the robot.
-"""
+"""Franka forward kinematics and franka-interface's virtual-wall check (negative clearance = wall stop)."""
 
 import numpy as np
 

@@ -4,16 +4,9 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""One-command capture of the open-loop policy-speed profiles (../policy_speed_motions) on the real Franka.
+"""Capture all policy-speed profiles (../policy_speed_motions): preflight, then HOME -> start -> profile -> HOME per run.
 
-  python run_policy_speed_session.py --list             # the plan; no robot access
-  python run_policy_speed_session.py --preflight-only   # read-only robot checks; no motion
-  python run_policy_speed_session.py                    # preflight, confirmation, every profile x its repeats
-
-Each run: HOME -> straight joint move to the profile start (0.15 rad/s) -> stream at 200 Hz -> HOME
-(run_profile.py --goto-start --via-home). The same --session resumes: finished runs are skipped and an
-aborted run's folder is renamed *_aborted_<time> and retried. Stops at the first problem
-(run_suite.problems) and prints the recovery steps.
+Rerunning the same --session resumes; it stops at the first problem.
 """
 
 import argparse
@@ -35,13 +28,9 @@ from walls import HOME, link_frames, wall_clearance  # noqa: E402
 PROFILES = os.path.join(HERE, "..", "policy_speed_motions")
 GOTO_SPEED = 0.15  # rad/s, as player.py
 
-# Offline clearance check: every sample and the straight HOME<->start moves stay
-# inside franka-interface's walls, but these three chirps only by 12 mm. The j2/j6 start poses are inside
-# frankapy's padded wall boxes, so for those two the frankapy goal check on the goto is skipped
-# (--ignore-virtual-walls); franka-interface's walls stay active. They run last.
+# Within 12 mm of franka-interface's walls; run last. j2/j6 start inside frankapy's wall boxes.
 WALL_CHIRPS = {"j1_task_range_linear_chirp", "j2_task_range_linear_chirp", "j6_task_range_linear_chirp"}
 SKIP_FRANKAPY_GOAL_CHECK = {"j2_task_range_linear_chirp", "j6_task_range_linear_chirp"}
-# Gear recorded-timing first (policy_speed_motions/README.md), then the rest by risk.
 ORDER = [
     "gear_mesh_small_env016_recorded_timing",
     "dsub_env038_recorded_timing",
@@ -180,7 +169,7 @@ def main():
         "--operator-confirmed",
         default="",
         metavar="WHO",
-        help="the operator already confirmed the checklist above (e.g. to Claude); skips the typed 'yes' and records WHO",
+        help="skip the typed 'yes'; records who confirmed",
     )
     p.add_argument("--preflight-only", action="store_true")
     p.add_argument("--list", action="store_true")

@@ -2,33 +2,20 @@
 
 ## Current controller (from 2026-11-30)
 
-Captures from 2026-11-30 on use a changed controller. Each run's `capture.json` records the gains (`k_gains`,
-`d_gains`) and the control PC's `robot_extras.conf` (`robot_extras_conf`). Changes from the s002 law below:
+Each capture's `capture.json` records the gains and the control PC's `robot_extras.conf`.
 
-| Item | s002 (2026-11-19) | From 2026-11-30 |
+| | s002 | From 2026-11-30 |
 |---|---|---|
 | `K` (N·m/rad) | 600, 600, 600, 600, 250, 150, 50 | 600, 600, 600, 600, 250, 150, **100** |
 | `D` (N·m·s/rad) | 50, 50, 50, 50, 30, 25, 15 | 50, 50, 50, 50, **8, 7, 6** |
-| PD law | `K (q_tgt − q) − D dq + c` | `D (clip((K/D)(q_tgt − q), ±v_cap) − dq) + c + b`. This is identical to `K (q_tgt − q) − D dq + c + b` while the requested speed `(K/D)(q_tgt − q)` is under the cap. |
-| Speed cap `v_cap` (rad/s) | none | 1.75, 1.75, 1.75, 1.75, 2.1, 2.1, 2.1 (0.8× the Franka joint velocity limits) |
-| Torque feed-forward `b` (N·m) | none | −0.5665, 1.0629, −0.5095, −0.9260, −0.1338, 0.6143, 0.0634 |
-| Extra payload (libfranka `setLoad`) | none | 0.4723 kg at (−0.0164, 0.0140, −0.0569) m in the flange frame. The firmware compensates its gravity on top of the Desk Hand, so `m_total` is 1.2023 kg. |
-| libfranka torque low-pass | 100 Hz (α = 0.386 against `tau_J_d`) | **off** (`cutoff_frequency` 1000 = `kMaxCutoffFrequency`) |
-| Effective torque slew | ≈ 386 N·m/s (the filter after the 1000 N·m/s rate limit) | 1000 N·m/s (rate limit only) |
+| PD law | `K e − D dq + c` | `D (clip((K/D) e, ±v_cap) − dq) + c + b` (= `K e − D dq + c + b` below the cap) |
+| `v_cap` (rad/s) | none | 1.75 ×4, 2.1 ×3 (0.8× limits) |
+| `b` (N·m) | none | −0.5665, 1.0629, −0.5095, −0.9260, −0.1338, 0.6143, 0.0634 |
+| `setLoad` | none | 0.4723 kg at (−0.0164, 0.0140, −0.0569) m, flange frame |
+| libfranka low-pass | 100 Hz (torque slew ≤ 386 N·m/s) | off (≤ 1000 N·m/s) |
 
-Unchanged: the 1 kHz loop, zero-order hold of 200 Hz targets, the clamp at ±87/±12 N·m, both 1000 N·m/s rate
-limits, and libfranka `limit_rate=true`. Patches, applied in order on franka-interface `c18b96e`:
-`franka-interface-sysid-logging.patch`, `franka-interface-robot-extras.patch`,
-`franka-interface-velocity-cap.patch`, `franka-interface-cutoff-frequency.patch`. The deployed
-`robot_extras.conf` without the cap and cutoff lines is `franka_interface/robot_extras_2026-11-30.conf`. All of these are
-in `franka_interface/`. Why each changed: PR #58.
-
-**For a simulator replay of these captures:**
-- Use the new gains and the capped law.
-- Add `b` to the commanded torque.
-- Compensate gravity for the Hand plus the `setLoad` payload. The wrist mount and cables are not modelled
-  separately; the fitted load stands in for them.
-- Drop the 100 Hz filter step but keep the rate limit and the clamp.
+`e = q_tgt − q`. Everything else is unchanged from the s002 law below. The patches (applied in order) and the conf are in
+`franka_interface/`. Background: PR #58.
 
 ## s002 controller (2026-11-19 to 2026-11-30)
 
