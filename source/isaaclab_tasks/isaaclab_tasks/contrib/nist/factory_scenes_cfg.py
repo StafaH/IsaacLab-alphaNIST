@@ -3,7 +3,7 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Scene definitions for all 20 Factory task variants.
+"""Scene definitions for Factory task variants.
 
 Each scene class inherits from :class:`FactorySceneBase` and specifies the
 ``fixed_asset`` / ``held_asset`` pair (plus extra scene entities for gear tasks).
@@ -250,7 +250,7 @@ class FactorySceneCfg(PresetCfg):
     """Task scene preset — resolves to the complete scene for the active task."""
 
     # Nut threading
-    nut_thread_m4: NutThreadM4SceneCfg = NutThreadM4SceneCfg(env_spacing=2.0)
+    # nut_thread_m4: NutThreadM4SceneCfg = NutThreadM4SceneCfg(env_spacing=2.0)
     nut_thread_m8: NutThreadM8SceneCfg = NutThreadM8SceneCfg(env_spacing=2.0)
     nut_thread_m12: NutThreadM12SceneCfg = NutThreadM12SceneCfg(env_spacing=2.0)
     nut_thread_m16: NutThreadM16SceneCfg = NutThreadM16SceneCfg(env_spacing=2.0)

@@ -1,2 +1,1 @@
-* Excluded the M4 nut from the shared NIST training reset bank while retaining its geometry
-  for explicit evaluation and contact diagnosis.
+* Disabled the M4 nut in the NIST assembly catalog and scene presets, leaving 19 active assemblies.
