@@ -1,14 +1,45 @@
 # Franka control law during the real sysid captures
 
+## Current controller (from 2026-11-30)
+
+Captures from 2026-11-30 on use a changed controller. Each run's `capture.json` records the gains (`k_gains`,
+`d_gains`) and the control PC's `robot_extras.conf` (`robot_extras_conf`). Changes from the s002 law below:
+
+| Item | s002 (2026-11-19) | From 2026-11-30 |
+|---|---|---|
+| `K` (N·m/rad) | 600, 600, 600, 600, 250, 150, 50 | 600, 600, 600, 600, 250, 150, **100** |
+| `D` (N·m·s/rad) | 50, 50, 50, 50, 30, 25, 15 | 50, 50, 50, 50, **8, 7, 6** |
+| PD law | `K (q_tgt − q) − D dq + c` | `D (clip((K/D)(q_tgt − q), ±v_cap) − dq) + c + b`. This is identical to `K (q_tgt − q) − D dq + c + b` while the requested speed `(K/D)(q_tgt − q)` is under the cap. |
+| Speed cap `v_cap` (rad/s) | none | 1.75, 1.75, 1.75, 1.75, 2.1, 2.1, 2.1 (0.8× the Franka joint velocity limits) |
+| Torque feed-forward `b` (N·m) | none | −0.5665, 1.0629, −0.5095, −0.9260, −0.1338, 0.6143, 0.0634 |
+| Extra payload (libfranka `setLoad`) | none | 0.4723 kg at (−0.0164, 0.0140, −0.0569) m in the flange frame. The firmware compensates its gravity on top of the Desk Hand, so `m_total` is 1.2023 kg. |
+| libfranka torque low-pass | 100 Hz (α = 0.386 against `tau_J_d`) | **off** (`cutoff_frequency` 1000 = `kMaxCutoffFrequency`) |
+| Effective torque slew | ≈ 386 N·m/s (the filter after the 1000 N·m/s rate limit) | 1000 N·m/s (rate limit only) |
+
+Unchanged: the 1 kHz loop, zero-order hold of 200 Hz targets, the clamp at ±87/±12 N·m, both 1000 N·m/s rate
+limits, and libfranka `limit_rate=true`. Patches, applied in order on franka-interface `c18b96e`:
+`franka-interface-sysid-logging.patch`, `franka-interface-robot-extras.patch`,
+`franka-interface-velocity-cap.patch`, `franka-interface-cutoff-frequency.patch` (all in `franka_interface/`). Why
+each changed: `payload/README.md` and `pd/README.md`.
+
+**For a simulator replay of these captures:**
+- Use the new gains and the capped law.
+- Add `b` to the commanded torque.
+- Compensate gravity for the Hand plus the `setLoad` payload. The wrist mount and cables are not modelled
+  separately; the fitted load stands in for them.
+- Drop the 100 Hz filter step but keep the rate limit and the clamp.
+
+## s002 controller (2026-11-19 to 2026-11-30)
+
 This is the controller that produced every arm recording in the `2026-11-19_s002` capture. A simulator
 replay must apply the same law to the same targets for the fitted parameters to describe this robot.
 Values are from the deployed source: franka-interface `c18b96e` plus
 [`franka_interface/franka-interface-sysid-logging.patch`](franka_interface/franka-interface-sysid-logging.patch),
 libfranka 0.9.2, and frankapy `4ba2872d`.
 
-## Arm
+### Arm
 
-### Signal path, every 1 ms (libfranka control callback)
+#### Signal path, every 1 ms (libfranka control callback)
 
 ```
 streamed target (200 Hz, msg_id-tagged)      zero-order hold, no interpolation
@@ -45,7 +76,7 @@ torque with its link-side torque sensors (internal; not modelled here, identify 
 | Control period | 1 ms nominal; gaps logged | 0.1–0.2 % of steps are 2–3 ms apart (lost packets; `control_command_success_rate` ≥ 0.86) |
 | Target update | 200 Hz stream, zero-order hold | Each 1 ms step uses the newest message the controller could read. Targets superseded before a read are skipped; the applied target is logged per step. |
 
-### Gravity compensation and payload
+#### Gravity compensation and payload
 
 Gravity is compensated in the Franka firmware, not by the PD law above. The firmware model includes
 the end effector configured in Desk:
@@ -76,7 +107,7 @@ it in simulation, add the payload to the Hand body and compensate gravity only f
 Other effects that are present and not modelled: USB camera cables strapped to link 7 and hanging off
 the wrist, which load J6/J7 depending on pose; and the firmware torque tracking.
 
-### Timing within one recording
+#### Timing within one recording
 
 1. frankapy `goto_joints` (Franka's internal position controller) moves to the profile's first row, if
    the arm is more than 0.02 rad away. The suite only needed this before the first profile.

@@ -30,6 +30,7 @@ PROFILES = os.environ.get("SYSID_PROFILES", os.path.join(HERE, "profiles_200hz")
 DATA = os.environ.get("SYSID_DATA", os.path.join(HERE, "data"))
 THOR = os.environ.get("SYSID_CONTROL_PC", "franka-thor")  # ssh host running franka-interface
 THOR_LOGS = os.environ.get("SYSID_CONTROL_PC_LOGS", "~/nv_srl_tutorials/franka_real_robot/logs")  # its --logdir
+THOR_EXTRAS = os.environ.get("SYSID_CONTROL_PC_EXTRAS", "~/nv_srl_tutorials/franka_real_robot/robot_extras.conf")
 THOR_TOOLS = "~/sysid_tools"
 THOR_RUNS = "~/sysid_runs"
 CONTAINER = os.environ.get("SYSID_CONTAINER", "frankapy_policy")  # frankapy container on this PC
@@ -86,6 +87,14 @@ def sizes(state, cmd):
     return int(a), int(b)
 
 
+def read_extras_conf():
+    """robot_extras.conf on the control PC (payload, torque bias, velocity cap, torque filter cutoff)."""
+    try:
+        return ssh(f"cat {THOR_EXTRAS} 2>/dev/null || echo '# no robot_extras.conf'")
+    except subprocess.CalledProcessError as exc:
+        return f"# could not read {THOR_EXTRAS}: {exc}"
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--profile", required=True, help="e.g. fit/j7_slow_reversal")
@@ -100,6 +109,7 @@ def main():
     p.add_argument("--k-gains", default="", help="passed to player.py (7 comma-separated values)")
     p.add_argument("--d-gains", default="", help="passed to player.py (7 comma-separated values)")
     a = p.parse_args()
+    extras_conf = read_extras_conf()
 
     csv_path = os.path.join(a.profiles_dir, a.profile + ".csv")
     split, name = a.profile.split("/")
@@ -165,6 +175,7 @@ def main():
         "cmd_range": [c0, c1],
         "host_start_wall": t_start,
         "player_returncode": proc.returncode,
+        "robot_extras_conf": extras_conf,
     }
     with open(os.path.join(run_dir, "capture.json"), "w") as f:
         json.dump(info, f, indent=1)

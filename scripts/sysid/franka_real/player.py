@@ -31,8 +31,10 @@ import numpy as np
 
 JOINT_LOWER = np.array([-2.8973, -1.7628, -2.8973, -3.0718, -2.8973, -0.0175, -2.8973])
 JOINT_UPPER = np.array([2.8973, 1.7628, 2.8973, -0.0698, 2.8973, 3.7525, 2.8973])
-K_GAINS = [600.0, 600.0, 600.0, 600.0, 250.0, 150.0, 50.0]
-D_GAINS = [50.0, 50.0, 50.0, 50.0, 30.0, 25.0, 15.0]
+# 2026-11-30 controller (pd/README.md): wrist damping lowered (J5-J7 were ~5x overdamped and J5 limit-cycled at its
+# 12 N·m clamp), J7 stiffer. Before: K [600, 600, 600, 600, 250, 150, 50], D [50, 50, 50, 50, 30, 25, 15].
+K_GAINS = [600.0, 600.0, 600.0, 600.0, 250.0, 150.0, 100.0]
+D_GAINS = [50.0, 50.0, 50.0, 50.0, 8.0, 7.0, 6.0]
 MAX_PROFILE_SPEED = 0.65  # rad/s, from generate_franka_profiles.py
 ABORT_TRACKING_ERR = 0.15  # rad, any joint, while streaming
 ABORT_STATE_AGE = 0.25  # s without a fresh robot state while streaming
@@ -199,7 +201,7 @@ def main():
         profile_sha256=sha,
         controller="franka-interface ImpedanceControlSkill + PassThroughJointTrajectoryGenerator "
         "+ JointImpedanceFeedbackController (sysid-logging patch, safety_factor 1.0)",
-        payload="Franka Hand (as configured in Desk)",
+        payload="Franka Hand (Desk) + robot_extras.conf setLoad/torque_bias (see capture.json robot_extras_conf)",
         stream_hz=hz,
     )
     sent = []
