@@ -66,8 +66,8 @@ class variant_reset_accumulator(ManagerTermBase):
         self._num_cells = 1
         self._num_variants = 1
         self._variant_ids = torch.zeros(env.num_envs, dtype=torch.int32, device=env.device)
-        self.cell_success_rate = torch.full((1, 1), torch.nan, device=env.device)
         self.cell_probabilities = torch.full((1, 1), torch.nan, device=env.device)
+        self.success_metric_names = ("Metrics/ResetSuccessRate",)
 
         self._success_monitor_cfg: SuccessMonitorCfg = cfg.params["success_monitor_cfg"]
         self.monitor_success_rate: torch.Tensor | None = None
@@ -126,9 +126,8 @@ class variant_reset_accumulator(ManagerTermBase):
             slots = self.sampled_modes[monitor_ids] * len(self.state_data) + self.sampled_slots[monitor_ids]
             self.success_monitor.success_update(slots, progress.is_success[monitor_ids])
 
-        log: dict[str, float] = {}
+        log: dict[str, float | torch.Tensor] = {}
         if report:
-            self._update_cell_success_rate()
             log["Metrics/success_rate"] = self.success_monitor.get_mean_success_rate()
 
         if env_ids.numel() > 0:
@@ -149,15 +148,7 @@ class variant_reset_accumulator(ManagerTermBase):
             }
 
         if report:
-            env.extras.setdefault("log", {}).update(log)
             env.extras["heatmap"] = {
-                "Metrics/ResetSuccessRate": {
-                    "values": self.cell_success_rate,
-                    "x_labels": self.variant_names,
-                    "y_labels": tuple(self.state_tag_names),
-                    "color_label": "Success rate",
-                    "vmax": 1.0,
-                },
                 "Metrics/ResetProbs": {
                     "values": self.cell_probabilities,
                     "x_labels": self.variant_names,
@@ -167,6 +158,26 @@ class variant_reset_accumulator(ManagerTermBase):
                     "vmax": 1.0 / max(self.cell_probabilities.shape),
                 },
             }
+            successes = self.success_monitor.success_buf.sum(dim=1).view(self.num_modes, -1)
+            episodes = self.success_monitor.success_size.to(successes.dtype).view_as(successes)
+            cells = self.state_cell_indices.expand(self.num_modes, -1)
+            cell_successes = successes.new_zeros((self.num_modes, self._num_cells)).scatter_add_(1, cells, successes)
+            cell_episodes = episodes.new_zeros((self.num_modes, self._num_cells)).scatter_add_(1, cells, episodes)
+            rates = cell_successes / cell_episodes.clamp_min(1)
+            rates[cell_episodes == 0] = torch.nan
+            rates = rates.view(self.num_modes, *self.cell_probabilities.shape)
+            # Give each measured bank state equal weight, independent of how often SGS sampled it.
+            means = (successes / episodes.clamp_min(1)).sum(-1) / (episodes > 0).sum(-1).clamp_min(1)
+            for name, values, mean in zip(self.success_metric_names, rates, means, strict=True):
+                env.extras["heatmap"][name] = {
+                    "values": values,
+                    "x_labels": self.variant_names,
+                    "y_labels": tuple(self.state_tag_names),
+                    "color_label": "Success rate",
+                    "vmax": 1.0,
+                }
+                log[f"{name}_Mean"] = mean
+            env.extras.setdefault("log", {}).update(log)
 
     def _precollect(self, env: ManagerBasedRLEnv, reset_term: EventTermCfg) -> None:
         variants = env.event_manager.get_term_cfg(self._variant_context_name).func
@@ -178,10 +189,9 @@ class variant_reset_accumulator(ManagerTermBase):
         self._num_cells = len(self.state_tag_names) * self._num_variants
         if self._state_target_size < self._num_cells:
             raise ValueError("state_table_size must cover every reset-label and assembly-variant cell.")
-        self.cell_success_rate = torch.full(
+        self.cell_probabilities = torch.full(
             (len(self.state_tag_names), self._num_variants), torch.nan, device=env.device
         )
-        self.cell_probabilities = torch.full_like(self.cell_success_rate, torch.nan)
 
         capacity = self.state_data.shape[0]
         all_env_ids = torch.arange(env.num_envs, device=env.device)
@@ -259,11 +269,15 @@ class variant_reset_accumulator(ManagerTermBase):
         del self.cfg.params["reset_term"]
         self.precollecting_phase = False
 
-    def enable_prediction_sampling(self, num_modes: int, weight: float, history_length: int = 20) -> None:
+    def enable_prediction_sampling(
+        self, metric_names: tuple[str, ...], weight: float, history_length: int = 20
+    ) -> None:
         """Track outcomes and fixed-reset predictions separately for each controller."""
+        num_modes = len(metric_names)
         if self.precollecting_phase or num_modes not in (1, 2) or not 0 < weight <= 1 or history_length < 2:
             raise ValueError("Prediction sampling needs a collected bank, 1-2 modes, and valid history/weight.")
         self.num_modes = num_modes
+        self.success_metric_names = metric_names
         self.prediction_std_weight = weight
         count = num_modes * len(self.state_data)
         self.success_monitor = instantiate(self._success_monitor_cfg, num_modes, len(self.state_data), self._env.device)
@@ -323,16 +337,6 @@ class variant_reset_accumulator(ManagerTermBase):
         probabilities.mul_(cell_scale[cells])
         probabilities.div_(probabilities.sum())
         return probabilities, self._sampler.sample(probabilities, num_samples)
-
-    def _update_cell_success_rate(self) -> None:
-        successes = self.success_monitor.success_buf.sum(dim=1)
-        episodes = self.success_monitor.success_size.to(successes.dtype)
-        cells = self.state_cell_indices.repeat(self.num_modes)
-        cell_successes = successes.new_zeros(self._num_cells).scatter_add_(0, cells, successes)
-        cell_episodes = episodes.new_zeros(self._num_cells).scatter_add_(0, cells, episodes)
-        rates = cell_successes / cell_episodes.clamp_min(1.0)
-        rates[cell_episodes == 0] = torch.nan
-        self.cell_success_rate.copy_(rates.view_as(self.cell_success_rate))
 
     def apply_sampled_slots(self, env_ids: torch.Tensor) -> None:
         """Restore the assigned table slots for the requested environments."""

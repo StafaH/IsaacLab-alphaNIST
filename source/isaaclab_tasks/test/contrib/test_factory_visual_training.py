@@ -33,6 +33,7 @@ from isaaclab_tasks.contrib.nist.assembly_variants import ASSEMBLY_VARIANT_NAMES
 from isaaclab_tasks.contrib.nist.config.agents.models import SimBaModel
 from isaaclab_tasks.contrib.nist.config.agents.ppo import STATE_LATENT_TARGET, SharedDecoderPPO
 from isaaclab_tasks.contrib.nist.config.agents.rsl_rl_visual_cfg import (
+    FactoryDepthPPORunnerCfg,
     FactorySharedDecoderPPORunnerCfg,
     SharedDecoderActorCfg,
     SharedDecoderCriticCfg,
@@ -1721,7 +1722,7 @@ def test_two_rank_update_matches_joint_batch_with_missing_local_and_global_branc
 
 
 @pytest.mark.kitless
-@pytest.mark.parametrize("mode", ["state", "schedule", "sgs"])
+@pytest.mark.parametrize("mode", ["state", "depth", "schedule", "sgs"])
 def test_finite_success_head_targets_and_fixed_bank_predictions(mode):
     """Failure/timeout end the return at zero, success at one; reset inputs never follow trajectories."""
     from isaaclab_tasks.contrib.nist.config.agents.rsl_rl_ppo_cfg import FactoryVariantPPORunnerCfg
@@ -1757,11 +1758,14 @@ def test_finite_success_head_targets_and_fixed_bank_predictions(mode):
     bank.state_cell_indices.zero_()
     bank.sampled_slots.copy_(torch.arange(6))
     env.event_manager = SimpleNamespace(get_term_cfg=lambda _: SimpleNamespace(func=bank))
-    runner = (
-        resolve_presets(FactoryVariantPPORunnerCfg(), selected=("success_sampling",))
-        if mode == "state"
-        else resolve_presets(FactorySharedDecoderPPORunnerCfg())
-    )
+    guided = mode in ("schedule", "sgs")
+    if guided:
+        runner = resolve_presets(FactorySharedDecoderPPORunnerCfg())
+    else:
+        runner = resolve_presets(
+            FactoryDepthPPORunnerCfg() if mode == "depth" else FactoryVariantPPORunnerCfg(),
+            selected=("success_sampling",),
+        )
     runner.init_at_random_ep_len = False
     runner.num_steps_per_env = 3
     runner.critic.hidden_dim = 16
@@ -1771,17 +1775,23 @@ def test_finite_success_head_targets_and_fixed_bank_predictions(mode):
         gamma=1.0, prediction_std_weight=0.5, num_learning_epochs=1, num_mini_batches=1, schedule="fixed"
     )
     cfg["multi_gpu"] = None
-    if mode != "state":
+    if guided:
         cfg["critic"]["predict_success"] = True
         cfg["algorithm"]["branch_sampling"] = mode
     obs = _observations_shared_decoder()
-    algorithm_class = SuccessPPO if mode == "state" else SharedDecoderPPO
+    algorithm_class = SharedDecoderPPO if guided else SuccessPPO
     algorithm = algorithm_class.construct_algorithm(obs, env, cfg, "cpu")
+    expected_names = (
+        ("Metrics/Visual_ResetSuccessRate", "Metrics/State_ResetBankSuccessRate")
+        if guided
+        else ("Metrics/Visual_ResetSuccessRate" if mode == "depth" else "Metrics/State_ResetBankSuccessRate",)
+    )
+    assert bank.success_metric_names == expected_names
     with torch.no_grad():
         algorithm.critic.mlp[-1].weight.zero_()
         algorithm.critic.mlp[-1].bias.zero_()
     # Use both controller heads, with deterministic 0.5 bootstrap predictions.
-    if mode != "state":
+    if guided:
         bank.sampled_modes.copy_(torch.tensor([0, 1, 0, 1, 0, 1]))
     with torch.inference_mode():
         for step in range(3):
@@ -1806,6 +1816,7 @@ def test_finite_success_head_targets_and_fixed_bank_predictions(mode):
     assert torch.all(cached[TIME_REMAINING] == 1)
     weights = algorithm.critic.mlp[-1].weight.detach().clone()
     result = algorithm.update()
+    assert not {"state_success_rate", "visual_success_rate"} & result.keys()
     assert result["success_prediction"] > 0 and result["reset_prediction_coverage"] == 1
     assert not torch.equal(weights, algorithm.critic.mlp[-1].weight)
     assert torch.all(bank.prediction_count == 1)

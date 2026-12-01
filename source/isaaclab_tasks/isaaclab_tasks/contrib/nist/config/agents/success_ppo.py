@@ -55,8 +55,11 @@ class SuccessPPO(PPO):
         if enabled:
             algorithm.env = env.unwrapped
             sampler = algorithm.env.event_manager.get_term_cfg("reset_strategies").func
+            metric_names = ("Metrics/Visual_ResetSuccessRate", "Metrics/State_ResetBankSuccessRate")
+            if algorithm.critic.num_success_heads == 1:
+                metric_names = (metric_names[0] if "wrist_depth_1" in cfg["obs_groups"]["actor"] else metric_names[1],)
             sampler.enable_prediction_sampling(
-                algorithm.critic.num_success_heads, algorithm.prediction_std_weight, algorithm.prediction_history_length
+                metric_names, algorithm.prediction_std_weight, algorithm.prediction_history_length
             )
             algorithm.reset_sampler = sampler
             count = len(sampler.state_data)

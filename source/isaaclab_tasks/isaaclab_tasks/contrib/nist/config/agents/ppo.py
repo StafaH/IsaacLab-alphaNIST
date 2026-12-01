@@ -243,7 +243,7 @@ class SharedDecoderPPO(SuccessPPO):
         self.state_rollout_prob_floor = state_rollout_prob_floor
         self.schedule_updates = 0
         self._state_episode_mask: torch.Tensor | None = None
-        self._episode_counts = torch.zeros(2, 3, device=self.device)
+        self._episode_counts = torch.zeros(2, 2, device=self.device)
 
     @property
     def schedule_weight(self) -> float:
@@ -277,12 +277,10 @@ class SharedDecoderPPO(SuccessPPO):
     def process_env_step(self, obs: TensorDict, rewards: torch.Tensor, dones: torch.Tensor, extras: dict) -> None:
         """Record the generating path and resample controllers only for finished episodes."""
         finished = dones.view(-1).bool()
-        successes = extras.get("successes", torch.zeros_like(finished)).view(-1).float()
         for branch in range(2):
             selected = finished & (self._state_episode_mask == bool(branch))
             self._episode_counts[branch, 0] += selected.sum()
-            self._episode_counts[branch, 1] += (selected * successes).sum()
-            self._episode_counts[branch, 2] += (self._state_episode_mask == bool(branch)).sum()
+            self._episode_counts[branch, 1] += (self._state_episode_mask == bool(branch)).sum()
         super().process_env_step(obs, rewards, dones, extras)
         if self.reset_sampler is not None:
             self._state_episode_mask = self.reset_sampler.sampled_modes.bool().clone()
@@ -402,9 +400,7 @@ class SharedDecoderPPO(SuccessPPO):
         result = dict(zip(names, metrics.tolist(), strict=True))
         for branch, name in enumerate(("visual", "state")):
             result[f"{name}_episodes"] = counts[branch, 0].item()
-            if counts[branch, 0] > 0:
-                result[f"{name}_success_rate"] = (counts[branch, 1] / counts[branch, 0]).item()
-        result["state_rollout_fraction"] = (counts[1, 2] / counts[:, 2].sum().clamp_min(1)).item()
+        result["state_rollout_fraction"] = (counts[1, 1] / counts[:, 1].sum().clamp_min(1)).item()
         if self.branch_sampling == "schedule":
             result["state_rollout_probability"] = self.state_rollout_prob
         result["alignment_weight"] = alignment_weight

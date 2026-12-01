@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import ast
 import inspect
-import re
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -1276,8 +1275,8 @@ def test_accumulator_reports_adaptive_cell_probabilities(empty_margin: bool) -> 
     accumulator._num_variants = 3
     accumulator.state_tag_names = ["reset_a", "reset_b"]
     accumulator.variant_names = ("asset_a", "asset_b", "asset_c")
-    accumulator.cell_success_rate = torch.empty((2, 3))
     accumulator.cell_probabilities = torch.empty((2, 3))
+    accumulator.success_metric_names = ("Metrics/ResetSuccessRate",)
     accumulator.success_monitor = SimpleNamespace(
         success_buf=torch.zeros((24, 1)),
         success_size=torch.zeros(24, dtype=torch.long),
@@ -1317,34 +1316,57 @@ def test_accumulator_reports_adaptive_cell_probabilities(empty_margin: bool) -> 
     torch.testing.assert_close(actual.sum(dim=0), expected_columns)
 
 
-def test_accumulator_success_grid_pools_outcomes_by_label_and_asset() -> None:
-    """Compute each grid cell from the episodes actually measured in that cell."""
-    accumulator = variant_reset_accumulator.__new__(variant_reset_accumulator)
-    accumulator.num_modes = 1
-    accumulator.prediction_std_weight = 0.0
-    accumulator.state_probability = None
-    accumulator.state_cell_indices = torch.tensor([0, 0, 1, 2, 3, 3])
-    accumulator._num_cells = 4
-    accumulator.cell_success_rate = torch.empty((2, 2))
-    accumulator.success_monitor = SimpleNamespace(
-        success_buf=torch.tensor(
-            [
-                [1.0, 1.0, 0.0],
-                [0.0, 0.0, 0.0],
-                [1.0, 0.0, 0.0],
-                [0.0, 0.0, 0.0],
-                [1.0, 0.0, 0.0],
-                [0.0, 0.0, 0.0],
-            ]
-        ),
-        success_size=torch.tensor([3, 1, 1, 0, 2, 2]),
+@pytest.mark.parametrize("guided", [False, True])
+def test_accumulator_success_grid_pools_outcomes_by_label_and_asset(guided) -> None:
+    """Keep controller histories separate, blank unmeasured cells, and weight measured bank states equally."""
+    cfg = SimpleNamespace(
+        params={
+            "acceptance_conditions": {},
+            "reset_assets": [],
+            "state_table_size": 6,
+            "sampling": SamplerCfg(),
+            "success_monitor_cfg": SuccessMonitorCfg(),
+        }
     )
+    env = SimpleNamespace(
+        num_envs=1,
+        device="cpu",
+        extras={},
+        scene=SimpleNamespace(_articulations={}, _rigid_objects={}),
+        termination_manager=SimpleNamespace(get_term_cfg=lambda _: SimpleNamespace(func=SimpleNamespace())),
+    )
+    bank = variant_reset_accumulator(cfg, env)
+    bank.precollecting_phase = False
+    bank.state_cell_indices.copy_(torch.tensor([0, 0, 1, 2, 3, 3]))
+    bank._num_cells = 4
+    bank.cell_probabilities = torch.full((2, 2), 0.25)
+    bank.state_tag_names = ["pick", "grasp"]
+    bank.variant_names = ("peg", "nut")
+    names = (
+        ("Metrics/Visual_ResetSuccessRate", "Metrics/State_ResetBankSuccessRate")
+        if guided
+        else ("Metrics/Visual_ResetSuccessRate",)
+    )
+    bank.enable_prediction_sampling(names, 0.5)
+    bank.success_monitor.success_update(
+        torch.tensor([0, 0, 0, 1, 2, 4, 4, 5, 5]),
+        torch.tensor([1, 1, 0, 0, 1, 1, 0, 0, 0]),
+    )
+    if guided:
+        bank.success_monitor.success_update(torch.tensor([6, 8, 8, 9, 9]), torch.tensor([0, 1, 0, 1, 1]))
+    bank(env, torch.empty(0, dtype=torch.long), **cfg.params, report=True)
 
-    accumulator._update_cell_success_rate()
-
-    torch.testing.assert_close(accumulator.cell_success_rate[0], torch.tensor([0.5, 1.0]))
-    assert torch.isnan(accumulator.cell_success_rate[1, 0])
-    torch.testing.assert_close(accumulator.cell_success_rate[1, 1], torch.tensor(0.25))
+    heatmaps = env.extras["heatmap"]
+    assert set(heatmaps) == {"Metrics/ResetProbs", *names}
+    assert set(env.extras["log"]) == {"Metrics/success_rate", *(f"{name}_Mean" for name in names)}
+    visual = heatmaps["Metrics/Visual_ResetSuccessRate"]
+    torch.testing.assert_close(visual["values"], torch.tensor([[0.5, 1.0], [torch.nan, 0.25]]), equal_nan=True)
+    assert visual["x_labels"] == ("peg", "nut") and visual["y_labels"] == ("pick", "grasp")
+    assert env.extras["log"]["Metrics/Visual_ResetSuccessRate_Mean"] == pytest.approx(13 / 30)
+    if guided:
+        state = heatmaps["Metrics/State_ResetBankSuccessRate"]
+        torch.testing.assert_close(state["values"], torch.tensor([[0.0, 0.5], [1.0, torch.nan]]), equal_nan=True)
+        assert env.extras["log"]["Metrics/State_ResetBankSuccessRate_Mean"] == pytest.approx(0.5)
 
 
 def test_accumulator_success_monitor_tracks_every_state_slot() -> None:
@@ -1377,13 +1399,6 @@ def test_accumulator_success_monitor_tracks_every_state_slot() -> None:
     assert accumulator.success_monitor.partition_size == 24
     assert accumulator.monitor_success_rate is accumulator.success_monitor.success_rate
     assert "synchronize" not in variant_reset_accumulator.__dict__
-
-
-def test_accumulator_exposes_only_the_requested_metric_schema() -> None:
-    """Keep reset reporting to two grids and one scalar curve."""
-    source = inspect.getsource(variant_reset_accumulator.__call__)
-    metrics = set(re.findall(r"Metrics/[A-Za-z_/]+", source))
-    assert metrics == {"Metrics/ResetSuccessRate", "Metrics/ResetProbs", "Metrics/success_rate"}
 
 
 @pytest.mark.kitless
@@ -1955,7 +1970,7 @@ def test_prediction_mixture_keeps_separate_controller_histories_and_finite_windo
     bank = variant_reset_accumulator(cfg, env)
     bank.precollecting_phase = False
     bank.state_cell_indices.zero_()
-    bank.enable_prediction_sampling(2, 0.5, 20)
+    bank.enable_prediction_sampling(("Metrics/Visual_ResetSuccessRate", "Metrics/State_ResetBankSuccessRate"), 0.5, 20)
     slots = torch.arange(2)
     for i in range(20):
         bank.record_predictions(slots, torch.tensor([[0.5, float(i % 2)], [0.5, 0.5]]))
