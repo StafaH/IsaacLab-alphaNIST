@@ -215,8 +215,15 @@ def main():
 
         # Skill self-terminates at duration + buffer_time even if this process dies.
         fa.goto_joints(
-            q[0].tolist(), duration=float(t[-1]) + 1.0, dynamic=True, buffer_time=2.0, k_gains=K_GAINS, d_gains=D_GAINS
+            q[0].tolist(),
+            duration=float(t[-1]) + 1.0,
+            dynamic=True,
+            buffer_time=2.0,
+            k_gains=K_GAINS,
+            d_gains=D_GAINS,
+            ignore_virtual_walls=a.ignore_virtual_walls,
         )
+
         meta["skill_start_wall"] = time.time()
         time.sleep(0.2)
 

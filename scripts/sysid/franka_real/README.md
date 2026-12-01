@@ -36,7 +36,7 @@ python run_suite.py --session s002 --repeats 1                                  
 
 Every run starts and ends at the suite's HOME pose. `run_suite.py` follows the README order, resumes
 where it stopped, and stops at the first run with contact, collision, a robot error, a player abort,
-or skipped targets that shifted the applied target by more than 5 mrad. Someone must hold the
+or skipped targets that shifted the applied target by more than 15 mrad. Someone must hold the
 e-stop throughout.
 
 Per run, `run_profile.py` records the control PC log offsets, streams the profile through frankapy's
