@@ -13,10 +13,12 @@ from rsl_rl.algorithms import PPO
 from rsl_rl.modules import commit_normalization, distributed_mean_var
 from tensordict import TensorDict
 
+from ...mdp.rewards import remaining_control_budget
 from .models import POLICY_BRANCH, SuccessCritic
 
 SUCCESS_TARGET = "success_target"
 TIME_REMAINING = "success_time_remaining"
+CONTROL_BUDGET = "failure_budget_remaining"
 
 
 class SuccessPPO(PPO):
@@ -44,6 +46,17 @@ class SuccessPPO(PPO):
     @staticmethod
     def construct_algorithm(obs, env, cfg: dict, device: str):
         enabled = cfg["algorithm"].get("prediction_std_weight", 0) > 0
+        compensated = False
+        if enabled and "failure_reward" in env.unwrapped.reward_manager.active_terms:
+            compensated = env.unwrapped.reward_manager.get_term_cfg("failure_reward").params.get(
+                "compensate_control_cost", False
+            )
+        if compensated:
+            if not enabled or cfg["algorithm"]["gamma"] != 1.0:
+                raise ValueError("Compensated failure requires finite success sampling with gamma=1.")
+            obs = obs.copy()
+            obs[CONTROL_BUDGET] = remaining_control_budget(env.unwrapped).unsqueeze(-1)
+            cfg["obs_groups"]["critic"] = [*cfg["obs_groups"]["critic"], CONTROL_BUDGET]
         if enabled:
             if not env.unwrapped.cfg.is_finite_horizon or cfg["init_at_random_ep_len"]:
                 raise ValueError("Success sampling requires finite episodes starting at time zero.")
@@ -52,6 +65,7 @@ class SuccessPPO(PPO):
             obs[SUCCESS_TARGET] = torch.zeros(env.num_envs, 1, device=device)
             cfg["obs_groups"]["critic"] = [*cfg["obs_groups"]["critic"], TIME_REMAINING]
         algorithm = PPO.construct_algorithm(obs, env, cfg, device)
+        algorithm.compensated_failure = compensated
         if enabled:
             algorithm.env = env.unwrapped
             sampler = algorithm.env.event_manager.get_term_cfg("reset_strategies").func
@@ -76,6 +90,8 @@ class SuccessPPO(PPO):
             return obs
         obs = obs.copy()
         obs[TIME_REMAINING] = (1 - self.env.episode_length_buf.float() / self.env.max_episode_length).unsqueeze(-1)
+        if self.compensated_failure:
+            obs[CONTROL_BUDGET] = remaining_control_budget(self.env).unsqueeze(-1)
         obs[SUCCESS_TARGET] = torch.zeros_like(obs[TIME_REMAINING])
         return obs
 

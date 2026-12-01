@@ -1993,7 +1993,13 @@ def test_prediction_mixture_keeps_separate_controller_histories_and_finite_windo
 
 
 def test_failed_terminal_reward_includes_timeout_but_excludes_success():
+    from unittest.mock import MagicMock
+
+    from isaaclab.managers import RewardManager
+
+    from isaaclab_tasks.contrib.nist.factory_env_cfg import FactoryRewardsCfg
     from isaaclab_tasks.contrib.nist.mdp.rewards import unsuccessful_termination
+    from isaaclab_tasks.utils import resolve_presets
 
     progress = SimpleNamespace(is_success=torch.tensor([False, False, True, False]))
     env = SimpleNamespace(
@@ -2003,3 +2009,43 @@ def test_failed_terminal_reward_includes_timeout_but_excludes_success():
         )
     )
     torch.testing.assert_close(unsuccessful_termination(env), torch.tensor([1.0, 1.0, 0.0, 0.0]))
+
+    # Exercise the real manager's weighting, final-step costs, and partial-reset bookkeeping.
+    env.num_envs, env.device, env.step_dt, env.max_episode_length_s = 4, "cpu", 0.04, 25.0
+    env.sim = MagicMock()
+    env.sim.is_playing.return_value = False
+    cfg = resolve_presets(FactoryRewardsCfg(), selected=("finite_success",))
+    for name in ("action_l2", "action_rate_l2", "joint_effort"):
+        term = getattr(cfg, name)
+        term.func = lambda env, name: env.costs[name]
+        term.params = {"name": name}
+        term.weight = -1.0
+    env.reward_manager = RewardManager(cfg, env)
+    progress.is_success.zero_()
+    env.termination_manager.dones.zero_()
+    env.costs = {
+        "action_l2": torch.tensor([1.0, 10.0, 10.0, 1.0]),
+        "action_rate_l2": torch.tensor([0.1, 4.0, 10.0, 0.1]),
+        "joint_effort": torch.tensor([0.1, 5.0, 10.0, 0.1]),
+    }
+    total = env.reward_manager.compute(env.step_dt).clone()
+    torch.testing.assert_close(total, torch.tensor([-1.2, -19.0, -20.0, -1.2]) * env.step_dt)
+    env.costs = {name: torch.tensor([0.1, 1.0, 10.0, 0.1]) for name in env.costs}
+    # Early failure, timeout, ongoing episode already at the cap, and success.
+    env.termination_manager.dones.copy_(torch.tensor([True, True, False, True]))
+    progress.is_success[3] = True
+    total += env.reward_manager.compute(env.step_dt)
+    torch.testing.assert_close(total, torch.tensor([-20.0, -20.0, -20.0, 98.5]) * env.step_dt)
+    failure = dict(env.reward_manager.get_active_iterable_terms(0))["failure_reward"][0]
+    assert failure == pytest.approx(-18.5)
+    assert all(dict(env.reward_manager.get_active_iterable_terms(i))["failure_reward"][0] <= 0 for i in range(4))
+
+    # Reset only the early failure; its next failure owes the full budget again.
+    env.reward_manager.reset(torch.tensor([0]))
+    for costs in env.costs.values():
+        costs.zero_()
+    env.termination_manager.dones.copy_(torch.tensor([True, False, True, False]))
+    progress.is_success.zero_()
+    reward = env.reward_manager.compute(env.step_dt)
+    torch.testing.assert_close(reward, torch.tensor([-20.0, 0.0, 0.0, 0.0]) * env.step_dt)
+    assert total[2] + reward[2] == pytest.approx(-20.0 * env.step_dt)

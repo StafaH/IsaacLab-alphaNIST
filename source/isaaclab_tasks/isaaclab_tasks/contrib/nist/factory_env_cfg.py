@@ -195,7 +195,11 @@ class FactoryRewardsCfg:
     # After solver sanitization, so invalid physics still receives the terminal failure penalty.
     failure_reward = preset(
         default=None,
-        finite_success=RewTerm(func="isaaclab_tasks.contrib.nist.mdp.rewards:unsuccessful_termination", weight=-20.0),
+        finite_success=RewTerm(
+            func="isaaclab_tasks.contrib.nist.mdp.rewards:unsuccessful_termination",
+            weight=-20.0,
+            params={"compensate_control_cost": True},
+        ),
     )
 
 

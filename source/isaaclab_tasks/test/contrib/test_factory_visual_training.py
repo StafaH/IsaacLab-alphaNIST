@@ -1725,8 +1725,18 @@ def test_two_rank_update_matches_joint_batch_with_missing_local_and_global_branc
 @pytest.mark.parametrize("mode", ["state", "depth", "schedule", "sgs"])
 def test_finite_success_head_targets_and_fixed_bank_predictions(mode):
     """Failure/timeout end the return at zero, success at one; reset inputs never follow trajectories."""
+    from unittest.mock import MagicMock
+
+    from isaaclab.managers import RewardManager
+
     from isaaclab_tasks.contrib.nist.config.agents.rsl_rl_ppo_cfg import FactoryVariantPPORunnerCfg
-    from isaaclab_tasks.contrib.nist.config.agents.success_ppo import SUCCESS_TARGET, TIME_REMAINING, SuccessPPO
+    from isaaclab_tasks.contrib.nist.config.agents.success_ppo import (
+        CONTROL_BUDGET,
+        SUCCESS_TARGET,
+        TIME_REMAINING,
+        SuccessPPO,
+    )
+    from isaaclab_tasks.contrib.nist.factory_env_cfg import FactoryRewardsCfg
     from isaaclab_tasks.contrib.nist.utils.sampling import SamplerCfg, UniformSamplingStrategyCfg
     from isaaclab_tasks.contrib.nist.utils.variant_event_combinators import variant_reset_accumulator
     from isaaclab_tasks.utils.success_monitor import SuccessMonitorCfg
@@ -1742,6 +1752,19 @@ def test_finite_success_head_targets_and_fixed_bank_predictions(mode):
         scene=SimpleNamespace(_articulations={}, _rigid_objects={}),
     )
     env.unwrapped = env
+    env.sim = MagicMock()
+    env.sim.is_playing.return_value = False
+    env.step_dt, env.max_episode_length_s = 0.04, 25.0
+    progress = SimpleNamespace(is_success=torch.zeros(6, dtype=torch.bool))
+    env.termination_manager = SimpleNamespace(
+        dones=torch.zeros(6, dtype=torch.bool), get_term_cfg=lambda _: SimpleNamespace(func=progress)
+    )
+    rewards = resolve_presets(FactoryRewardsCfg(), selected=("finite_success",))
+    for name in ("action_l2", "action_rate_l2", "joint_effort"):
+        term = getattr(rewards, name)
+        term.func = lambda env: torch.full((env.num_envs,), 100.0)
+        term.params = {}
+    env.reward_manager = RewardManager(rewards, env)
     bank = variant_reset_accumulator(
         SimpleNamespace(
             params={
@@ -1801,11 +1824,13 @@ def test_finite_success_head_targets_and_fixed_bank_predictions(mode):
             env.episode_length_buf.add_(1)
             # env 0 succeeds, env 1 fails early, env 2 times out. Other episodes continue.
             done = torch.tensor([True, True, True, False, False, False]) if step == 1 else torch.zeros(6).bool()
+            env.termination_manager.dones.copy_(done)
+            progress.is_success[0] = done[0]
+            reward = env.reward_manager.compute(env.step_dt).clone()
+            env.reward_manager.reset(done.nonzero().flatten())
             env.episode_length_buf[done] = 0
             obs = _observations_shared_decoder(6, step + 1)
-            algorithm.process_env_step(
-                obs, torch.zeros(6), done, {"successes": torch.tensor([1.0, 0.0, 0.0, 0.0, 0.0, 0.0])}
-            )
+            algorithm.process_env_step(obs, reward, done, {"successes": torch.tensor([1.0, 0.0, 0.0, 0.0, 0.0, 0.0])})
         algorithm.compute_returns(obs)
     targets = algorithm.storage.observations[SUCCESS_TARGET].squeeze(-1)
     torch.testing.assert_close(targets[:2, :3], torch.tensor([[1.0, 0.0, 0.0], [1.0, 0.0, 0.0]]))
@@ -1814,6 +1839,10 @@ def test_finite_success_head_targets_and_fixed_bank_predictions(mode):
     for group in cached.keys():
         torch.testing.assert_close(algorithm.reset_observations[group], cached[group])
     assert torch.all(cached[TIME_REMAINING] == 1)
+    assert torch.all(cached[CONTROL_BUDGET] == 1)
+    budgets = algorithm.storage.observations[CONTROL_BUDGET].squeeze(-1)
+    assert budgets[1, 3] < budgets[0, 3] and budgets[2, 3] < budgets[1, 3]
+    assert torch.all(budgets[2, :3] == 1)
     weights = algorithm.critic.mlp[-1].weight.detach().clone()
     result = algorithm.update()
     assert not {"state_success_rate", "visual_success_rate"} & result.keys()
