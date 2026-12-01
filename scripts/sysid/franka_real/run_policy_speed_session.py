@@ -13,7 +13,7 @@
 Each run: HOME -> straight joint move to the profile start (0.15 rad/s) -> stream at 200 Hz -> HOME
 (run_profile.py --goto-start --via-home). The same --session resumes: finished runs are skipped and an
 aborted run's folder is renamed *_aborted_<time> and retried. Stops at the first problem
-(run_suite.problems) and prints the recovery steps. See POLICY_SPEED_CAPTURE.md.
+(run_suite.problems) and prints the recovery steps.
 """
 
 import argparse
@@ -35,7 +35,7 @@ from walls import HOME, link_frames, wall_clearance  # noqa: E402
 PROFILES = os.path.join(HERE, "..", "policy_speed_motions")
 GOTO_SPEED = 0.15  # rad/s, as player.py
 
-# Offline clearance check (POLICY_SPEED_CAPTURE.md): every sample and the straight HOME<->start moves stay
+# Offline clearance check: every sample and the straight HOME<->start moves stay
 # inside franka-interface's walls, but these three chirps only by 12 mm. The j2/j6 start poses are inside
 # frankapy's padded wall boxes, so for those two the frankapy goal check on the goto is skipped
 # (--ignore-virtual-walls); franka-interface's walls stay active. They run last.

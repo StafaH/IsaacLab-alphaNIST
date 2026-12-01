@@ -31,7 +31,7 @@ import numpy as np
 
 JOINT_LOWER = np.array([-2.8973, -1.7628, -2.8973, -3.0718, -2.8973, -0.0175, -2.8973])
 JOINT_UPPER = np.array([2.8973, 1.7628, 2.8973, -0.0698, 2.8973, 3.7525, 2.8973])
-# 2026-11-30 controller (pd/README.md): wrist damping lowered (J5-J7 were ~5x overdamped and J5 limit-cycled at its
+# 2026-11-30 controller (CONTROL_LAW.md): wrist damping lowered (J5-J7 were ~5x overdamped and J5 limit-cycled at its
 # 12 N·m clamp), J7 stiffer. Before: K [600, 600, 600, 600, 250, 150, 50], D [50, 50, 50, 50, 30, 25, 15].
 K_GAINS = [600.0, 600.0, 600.0, 600.0, 250.0, 150.0, 100.0]
 D_GAINS = [50.0, 50.0, 50.0, 50.0, 8.0, 7.0, 6.0]

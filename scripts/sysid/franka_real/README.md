@@ -44,19 +44,18 @@ dynamic joint-impedance skill (`player.py`), cuts the run out of the 1 kHz logs 
 (`thor_extract.py`), and joins it with the sent targets (`join_run.py` → `joined_1khz.npz`,
 `summary.json`, `tracking.png`).
 
-## Payload and torque-bias compensation
+## Controller
 
-[`payload/`](payload/README.md) measures and compensates the torque the Franka firmware's gravity model misses (wrist
-camera mount, cables, constant joint offsets): a static-pose profile, the fit, a franka-interface patch that applies it
-through `setLoad` plus a per-joint torque feed-forward, and the fitted conf.
+Captures from 2026-11-30 on use the retuned controller in [`CONTROL_LAW.md`](CONTROL_LAW.md) ("Current controller"):
+new wrist gains, `setLoad` payload plus torque bias, a speed cap, and no libfranka torque filter. The franka-interface
+patches and the deployed `robot_extras.conf` are in `franka_interface/`.
 
 ## Policy-speed profiles
 
-[`POLICY_SPEED_CAPTURE.md`](POLICY_SPEED_CAPTURE.md) is the operator guide for capturing
-[`../policy_speed_motions`](../policy_speed_motions/README.md) with `run_policy_speed_session.py`: it does a
-read-only preflight (`preflight_state.py`, `walls.py`), then runs every profile HOME → start → stream → HOME
+`run_policy_speed_session.py` captures [`../policy_speed_motions`](../policy_speed_motions/README.md) with one command.
+It does a read-only preflight (`preflight_state.py`, `walls.py`), then runs every profile HOME → start → stream → HOME
 (`run_profile.py --via-home`), resumes, and stops at the first problem. `thor_restart.sh` restarts the control-PC
-software after a stop.
+software after a stop. Run it with `--preflight-only` first; `--help` lists the options.
 
 ## Task replay
 

@@ -19,8 +19,9 @@ Captures from 2026-11-30 on use a changed controller. Each run's `capture.json` 
 Unchanged: the 1 kHz loop, zero-order hold of 200 Hz targets, the clamp at ±87/±12 N·m, both 1000 N·m/s rate
 limits, and libfranka `limit_rate=true`. Patches, applied in order on franka-interface `c18b96e`:
 `franka-interface-sysid-logging.patch`, `franka-interface-robot-extras.patch`,
-`franka-interface-velocity-cap.patch`, `franka-interface-cutoff-frequency.patch` (all in `franka_interface/`). Why
-each changed: `payload/README.md` and `pd/README.md`.
+`franka-interface-velocity-cap.patch`, `franka-interface-cutoff-frequency.patch`. The deployed
+`robot_extras.conf` without the cap and cutoff lines is `franka_interface/robot_extras_2026-11-30.conf`. All of these are
+in `franka_interface/`. Why each changed: PR #58.
 
 **For a simulator replay of these captures:**
 - Use the new gains and the capped law.
