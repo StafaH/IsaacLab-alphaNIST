@@ -49,7 +49,24 @@ def load_profile(path):
     return t, q, fingers
 
 
-def validate(t, q, fingers, task_replay=False):
+MAX_STEP = 0.06  # rad; largest target jump a --step-test profile may contain
+GAIN_RANGE_K = (0.25, 2.0)  # allowed --k-gains, as a multiple of K_GAINS
+GAIN_RANGE_D = (0.25, 3.0)  # allowed --d-gains, as a multiple of D_GAINS
+
+
+def parse_gains(text, default, rng, name):
+    if not text:
+        return list(default)
+    g = [float(v) for v in text.split(",")]
+    if len(g) != 7:
+        raise ValueError(f"--{name} needs 7 comma-separated values")
+    ratio = np.array(g) / np.array(default)
+    if np.any(ratio < rng[0]) or np.any(ratio > rng[1]):
+        raise ValueError(f"--{name} {g} outside {rng[0]}..{rng[1]} x the default {default}")
+    return g
+
+
+def validate(t, q, fingers, task_replay=False, step_test=False):
     dt = np.diff(t)
     hz = 1.0 / np.median(dt)
     if np.max(np.abs(dt - 1.0 / hz)) > 1e-6:
@@ -57,7 +74,14 @@ def validate(t, q, fingers, task_replay=False):
     if np.any(q < JOINT_LOWER + 0.05) or np.any(q > JOINT_UPPER - 0.05):
         raise ValueError("profile within 0.05 rad of a joint limit")
     speed = np.max(np.abs(np.diff(q, axis=0)) / dt[:, None])
-    if speed > MAX_PROFILE_SPEED * 1.05 and not task_replay:
+    if step_test:
+        jump = np.max(np.abs(np.diff(q, axis=0)))
+        if jump > MAX_STEP + 1e-9:
+            raise ValueError(f"step-test jump {jump:.3f} rad exceeds {MAX_STEP}")
+        moving = np.flatnonzero(np.ptp(q, axis=0) > 1e-9)
+        if len(moving) > 1:
+            raise ValueError(f"step-test profile moves joints {moving + 1}; one at a time")
+    elif speed > MAX_PROFILE_SPEED * 1.05 and not task_replay:
         raise ValueError(f"profile speed {speed:.3f} rad/s exceeds {MAX_PROFILE_SPEED}")
     if np.ptp(fingers) > 1e-9:
         raise ValueError("gripper motion in an arm profile; use the gripper bridge for gripper profiles")
@@ -117,6 +141,13 @@ def main():
         help="skip frankapy's workspace-wall check on the move to start (franka-interface still checks)",
     )
     p.add_argument(
+        "--step-test",
+        action="store_true",
+        help=f"profile has target steps (one joint, each <= {MAX_STEP} rad) instead of a smooth trajectory",
+    )
+    p.add_argument("--k-gains", default="", help="7 comma-separated stiffnesses for this run (default K_GAINS)")
+    p.add_argument("--d-gains", default="", help="7 comma-separated dampings for this run (default D_GAINS)")
+    p.add_argument(
         "--via-home",
         action="store_true",
         help="go to HOME before the move to the first row, and back to HOME after a complete run",
@@ -124,7 +155,9 @@ def main():
     a = p.parse_args()
 
     t, q, fingers = load_profile(a.profile)
-    hz, speed = validate(t, q, fingers, a.task_replay)
+    hz, speed = validate(t, q, fingers, a.task_replay, a.step_test)
+    k_gains = parse_gains(a.k_gains, K_GAINS, GAIN_RANGE_K, "k-gains")
+    d_gains = parse_gains(a.d_gains, D_GAINS, GAIN_RANGE_D, "d-gains")
     with open(a.profile, "rb") as f:
         sha = hashlib.sha256(f.read()).hexdigest()
     plan = {
@@ -135,6 +168,9 @@ def main():
         "max_speed_rad_s": float(speed),
         "task_replay": a.task_replay,
         "ignore_virtual_walls": a.ignore_virtual_walls,
+        "step_test": a.step_test,
+        "k_gains": k_gains,
+        "d_gains": d_gains,
         "start_q": q[0].tolist(),
         "finger_width_m": float(fingers[0].sum()),
     }
@@ -161,8 +197,6 @@ def main():
         split=a.split,
         repeat=a.repeat,
         profile_sha256=sha,
-        k_gains=K_GAINS,
-        d_gains=D_GAINS,
         controller="franka-interface ImpedanceControlSkill + PassThroughJointTrajectoryGenerator "
         "+ JointImpedanceFeedbackController (sysid-logging patch, safety_factor 1.0)",
         payload="Franka Hand (as configured in Desk)",
@@ -221,8 +255,8 @@ def main():
             duration=float(t[-1]) + 1.0,
             dynamic=True,
             buffer_time=2.0,
-            k_gains=K_GAINS,
-            d_gains=D_GAINS,
+            k_gains=k_gains,
+            d_gains=d_gains,
             ignore_virtual_walls=a.ignore_virtual_walls,
         )
         meta["skill_start_wall"] = time.time()

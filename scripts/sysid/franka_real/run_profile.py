@@ -96,6 +96,9 @@ def main():
     p.add_argument("--task-replay", action="store_true", help="passed to player.py")
     p.add_argument("--ignore-virtual-walls", action="store_true", help="passed to player.py")
     p.add_argument("--via-home", action="store_true", help="passed to player.py")
+    p.add_argument("--step-test", action="store_true", help="passed to player.py")
+    p.add_argument("--k-gains", default="", help="passed to player.py (7 comma-separated values)")
+    p.add_argument("--d-gains", default="", help="passed to player.py (7 comma-separated values)")
     a = p.parse_args()
 
     csv_path = os.path.join(a.profiles_dir, a.profile + ".csv")
@@ -121,6 +124,9 @@ def main():
         + (" --task-replay" if a.task_replay else "")
         + (" --ignore-virtual-walls" if a.ignore_virtual_walls else "")
         + (" --via-home" if a.via_home else "")
+        + (" --step-test" if a.step_test else "")
+        + (f" --k-gains {shlex.quote(a.k_gains)}" if a.k_gains else "")
+        + (f" --d-gains {shlex.quote(a.d_gains)}" if a.d_gains else "")
     )
     t_start = time.time()
     proc = subprocess.run(
@@ -147,6 +153,9 @@ def main():
         "profiles_dir": a.profiles_dir,
         "task_replay": a.task_replay,
         "via_home": a.via_home,
+        "step_test": a.step_test,
+        "k_gains": a.k_gains or "default",
+        "d_gains": a.d_gains or "default",
         "session": a.session,
         "repeat": a.repeat,
         "run_dir": run_dir,
