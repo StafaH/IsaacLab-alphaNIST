@@ -19,6 +19,7 @@ import argparse
 import json
 import os
 import shlex
+import socket
 import subprocess
 import sys
 import time
@@ -32,9 +33,26 @@ THOR_LOGS = os.environ.get("SYSID_CONTROL_PC_LOGS", "~/nv_srl_tutorials/franka_r
 THOR_TOOLS = "~/sysid_tools"
 THOR_RUNS = "~/sysid_runs"
 CONTAINER = os.environ.get("SYSID_CONTAINER", "frankapy_policy")  # frankapy container on this PC
+
+
+def _ros_master():
+    """$SYSID_ROS_MASTER_URI, else the first candidate with roscore listening (it has run on both PCs)."""
+    if "SYSID_ROS_MASTER_URI" in os.environ:
+        return os.environ["SYSID_ROS_MASTER_URI"]
+    candidates = ["http://10.29.92.249:11311", "http://10.29.92.26:11311"]  # this policy PC, then Thor
+    for uri in candidates:
+        host, port = uri.split("//")[1].split(":")
+        try:
+            socket.create_connection((host, int(port)), timeout=0.5).close()
+            return uri
+        except OSError:
+            pass
+    return candidates[0]
+
+
 ROS_ENV = [
     "-e",
-    f"ROS_MASTER_URI={os.environ.get('SYSID_ROS_MASTER_URI', 'http://10.29.92.26:11311')}",
+    f"ROS_MASTER_URI={_ros_master()}",
     "-e",
     f"ROS_IP={os.environ.get('SYSID_ROS_IP', '10.29.92.249')}",
 ]

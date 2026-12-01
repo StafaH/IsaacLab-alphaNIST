@@ -14,7 +14,7 @@ thor_extract.py.
 
 Writes to --out (new directory):
   sent.csv     msg_id, t_rel, t_wall_send, target q[7]       (one row per streamed target)
-  state.csv    100 Hz robot_state from ROS (q, dq, tau_J, robot_time) for live monitoring
+  state.csv    100 Hz robot_state from ROS (q, dq, tau_J, tau_ext_hat_filtered, m_load, m_total, robot_time)
   run.json     profile, split, CSV hash, gains, timing, outcome
 """
 
@@ -81,7 +81,9 @@ class StateMonitor:
         q = np.array(msg.q)
         with self.lock:
             self.latest, self.latest_recv = q, time.monotonic()
-            self.rows.append((now, msg.robot_time, *msg.q, *msg.dq, *msg.tau_J))
+            self.rows.append(
+                (now, msg.robot_time, *msg.q, *msg.dq, *msg.tau_J, *msg.tau_ext_hat_filtered, msg.m_load, msg.m_total)
+            )
 
     def get(self):
         with self.lock:
@@ -223,7 +225,6 @@ def main():
             d_gains=D_GAINS,
             ignore_virtual_walls=a.ignore_virtual_walls,
         )
-
         meta["skill_start_wall"] = time.time()
         time.sleep(0.2)
 
@@ -283,6 +284,8 @@ def main():
                 + [f"q_{j}" for j in range(7)]
                 + [f"dq_{j}" for j in range(7)]
                 + [f"tau_J_{j}" for j in range(7)]
+                + [f"tau_ext_{j}" for j in range(7)]
+                + ["m_load", "m_total"]
             )
             w.writerows(rows)
         with open(os.path.join(a.out, "run.json"), "w") as f:

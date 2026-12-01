@@ -44,6 +44,12 @@ dynamic joint-impedance skill (`player.py`), cuts the run out of the 1 kHz logs 
 (`thor_extract.py`), and joins it with the sent targets (`join_run.py` → `joined_1khz.npz`,
 `summary.json`, `tracking.png`).
 
+## Payload and torque-bias compensation
+
+[`payload/`](payload/README.md) measures and compensates the torque the Franka firmware's gravity model misses (wrist
+camera mount, cables, constant joint offsets): a static-pose profile, the fit, a franka-interface patch that applies it
+through `setLoad` plus a per-joint torque feed-forward, and the fitted conf.
+
 ## Policy-speed profiles
 
 [`POLICY_SPEED_CAPTURE.md`](POLICY_SPEED_CAPTURE.md) is the operator guide for capturing
