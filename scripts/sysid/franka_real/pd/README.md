@@ -80,3 +80,26 @@ of the Franka limit:
 - **1× now completes with no reflex.** But J1 and J2 overshoot the cap to about the limit, above the cap for about 90 ms. J1's braking torque ramps at the 1000 N·m/s rate limit (2 → 28 N·m over 100 ms), so the overspeed most likely couples in from the other joints and the brake can't react faster.
 - **Margin needs work:** a lower J1–J4 cap is needed for real margin at 1×.
 - **Stale error flags:** `last_motion_errors` flags 14/15 (motion-generator discontinuities) are stale. They're identical in every run today.
+
+### Lower cap vs faster torque slew
+
+- **A 0.7× cap barely helped at 1×:** J1 went from 1.00 to 0.97× the limit, and J3 rose from 0.80 to 0.87×. The joints overshoot because
+  the sent torque can only change by about 386 N·m/s. libfranka's 100 Hz low-pass and the 1000 N·m/s rate limit both act against the last
+  commanded torque, so a 30–70 N·m brake takes about 80 ms to arrive while the other joints' accelerations push the joint past its cap.
+- **Turning the filter off** (`cutoff_frequency 1000`, `../franka_interface/franka-interface-cutoff-frequency.patch`) lets the torque
+  slew at 1000 N·m/s. Above 30 Hz, torque noise on J1–J4 goes up about 1.5× (0.48 → 0.73 N·m), but joint vibration barely changes.
+
+With the cap at 0.8× and the filter off (peak speed as a fraction of the limit):
+
+| Rollout | J1 | J2 | J3 | J4 | J5 | J6 | J7 | Torque-saturated | J5 8 Hz peak |
+|---|---|---|---|---|---|---|---|---|---|
+| gear 1×, filter on | 1.00 | 0.98 | 0.80 | 0.82 | 0.81 | 0.84 | 0.83 | 0 % | 27.7 mrad |
+| gear 1×, filter off | 0.83 | 0.79 | 0.63 | 0.77 | 0.78 | 0.84 | 0.82 | ≤ 0.2 % (J5, J6) | 10.6 mrad |
+| rj45 1×, filter off | 0.94 | 0.94 | 0.62 | 0.82 | 0.78 | 0.82 | 0.83 | ≤ 0.5 % (J5–J7) | 8.5 mrad |
+| rj45 0.5×, 11/20 defaults | 0.85 | 0.79 | 0.53 | 0.56 | **1.21** | 0.44 | 0.78 | 3 % (J5) | 40.2 mrad |
+
+- **Both rollouts now complete at 1× with no reflex.** The margin on J1/J2 is 6–17 %.
+- **Most rollouts can't be tested open-loop:** of the 12 1× rollouts, only gear and rj45 keep their targets inside the walls and the
+  fingertip at least 5 cm above the table. The others command targets past the virtual walls (up to 100 mm).
+- **Sim gap:** the training sim (implicit PD at 100 Hz) applies torque instantly, so it models neither the torque slew limit nor this
+  filter. Elena's replay kernel does.
