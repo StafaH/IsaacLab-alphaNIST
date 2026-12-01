@@ -61,3 +61,22 @@ compare (RMSE 0.3–0.5 mrad either way).
 `tau = D (clip((K/D)(q_d - q), ±cap) - dq)`, which equals `K (q_d - q) - D dq` whenever the requested speed is under
 the cap. Proposed cap: 1.75 rad/s on J1–J4 and 2.1 rad/s on J5–J7, 0.8× the Franka limits. Not deployed yet. The same
 law has to go into the sim actuator before policies are trained with it.
+
+## Speed-cap task replay (2026-11-30)
+
+Cap enabled on Thor: `velocity_cap 1.75 1.75 1.75 1.75 2.1 2.1 2.1` (0.8× the limits). Gear rollout
+(`task_gear_mesh_small_env016`), new wrist gains plus the cap, compared with the 11/20 default-gain runs. Peak joint speed as a fraction
+of the Franka limit:
+
+| Scale | Run | J1 | J2 | J3 | J4 | J5 | J6 | J7 | J5 torque-saturated | J5 8 Hz peak |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 0.2× | 11/20 | 0.76 | 0.76 | 0.59 | 0.70 | **1.12** | 0.62 | 0.50 | 3.2 % | 39.6 mrad |
+| 0.2× | cap | 0.77 | 0.77 | 0.61 | 0.68 | 0.53 | 0.68 | 0.66 | 0 % | 2.6 mrad |
+| 0.5× | 11/20 | 0.87 | 0.77 | 0.70 | 0.72 | **1.04** | 0.64 | 0.54 | 2.4 % | 39.3 mrad |
+| 0.5× | cap | 0.80 | 0.78 | 0.62 | 0.70 | 0.77 | 0.70 | 0.79 | 0 % | 7.6 mrad |
+| 1× | 11/20 | tripped (FrankaArmCommException) | | | | | | | | |
+| 1× | cap | **1.00** | **0.98** | 0.80 | 0.82 | 0.81 | 0.84 | 0.83 | 0 % | 27.7 mrad |
+
+- **1× now completes with no reflex.** But J1 and J2 overshoot the cap to about the limit, above the cap for about 90 ms. J1's braking torque ramps at the 1000 N·m/s rate limit (2 → 28 N·m over 100 ms), so the overspeed most likely couples in from the other joints and the brake can't react faster.
+- **Margin needs work:** a lower J1–J4 cap is needed for real margin at 1×.
+- **Stale error flags:** `last_motion_errors` flags 14/15 (motion-generator discontinuities) are stale. They're identical in every run today.
