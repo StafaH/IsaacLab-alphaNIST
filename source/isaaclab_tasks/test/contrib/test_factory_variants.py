@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import copy
 import inspect
+import subprocess
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -137,6 +139,8 @@ def _variant_context(
 
 def test_factory_variant_uses_the_nist_composition_root() -> None:
     """Register the variant task without preserving the former v2 API."""
+    # Test discovery imports can mask package/submodule name collisions during a clean launch.
+    subprocess.run([sys.executable, "-c", "import torch; import isaaclab_tasks"], check=True)
     spec = gym.spec("IsaacContrib-Factory-Variant-Franka")
     assert spec.kwargs["env_cfg_entry_point"] == (
         "isaaclab_tasks.contrib.nist.factory_variant_env_cfg:FactoryVariantEnvCfg"
