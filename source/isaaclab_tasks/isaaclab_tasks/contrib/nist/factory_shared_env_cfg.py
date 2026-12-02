@@ -21,6 +21,7 @@ from .mdp.decision_control import (
     factory_gripper_controller_state,
     factory_normalized_joint_velocity,
 )
+from .mdp.terminations import asset_symmetry_progress_context
 from .utils import BetaSamplingStrategyCfg, SamplerCfg
 
 FACTORY_SHARED_RESET_PHASES = (
@@ -131,6 +132,14 @@ class FactorySharedDecisionEnvCfg(FactorySharedSymmetryEnvCfg):
     def __post_init__(self) -> None:
         super().__post_init__()
         self.observations = FactorySharedDecisionObservationsCfg()
+        self.observations.policy.held_asset_in_fixed_asset_frame.params["context"] = "assembly_variants"
+        self.terminations.progress_context.func = asset_symmetry_progress_context
+        self.terminations.progress_context.params = {
+            "held_asset_cfg": SceneEntityCfg("held_asset"),
+            "fixed_asset_cfg": SceneEntityCfg("fixed_asset"),
+            "success_threshold": 0.001,
+            "position_tolerance": 0.002,
+        }
         reset = self.events.reset_strategies.params
         reset["uniform_cell_mix"] = 0.2
         reset["reset_assets"] = ["nistboard", "fixed_asset", "held_asset", "robot"]

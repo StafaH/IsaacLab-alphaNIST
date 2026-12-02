@@ -178,6 +178,13 @@ class UsdFileCfg(FileCfg):
         This is done by calling the respective function with the specified properties.
     """
 
+    mesh_collision_props: dict[str, list[schemas.MeshCollisionFragment]] | None = None
+    """Mesh overrides keyed by paths relative to the spawned asset root.
+
+    These are applied after the asset-wide properties, so a board plate can use
+    a finer SDF without changing its other collision shapes.
+    """
+
     func: Callable | str = "{DIR}.from_files:spawn_from_usd"
 
     usd_path: str = MISSING

@@ -81,7 +81,10 @@ def spawn_from_usd(
         FileNotFoundError: If the USD file does not exist at the given path.
     """
     # spawn asset from the given usd file
-    return _spawn_from_usd_file(prim_path, cfg.usd_path, cfg, translation, orientation)
+    prim = _spawn_from_usd_file(prim_path, cfg.usd_path, cfg, translation, orientation)
+    for relative_path, properties in (cfg.mesh_collision_props or {}).items():
+        schemas.apply_mesh_collision_properties(f"{prim_path}/{relative_path.lstrip('/')}", properties)
+    return prim
 
 
 @clone

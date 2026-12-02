@@ -102,10 +102,15 @@ def test_all_shapes_sdf_preserves_an_infinite_analytic_plane():
 
 
 def test_all_shapes_sdf_finalization_provisions_texture_and_edges():
-    """Finalized strict SDF colliders have both texture data and mesh edges required by routing."""
+    """Every collider gets an SDF, preserving the resolution requested by individual assets."""
     builder = ModelBuilder()
     builder.add_shape_box(body=-1, hx=0.5, hy=0.75, hz=1.0, label="box")
     builder.add_shape_sphere(body=-1, radius=0.5, label="sphere")
+    for label, cfg in (
+        ("resolution", ModelBuilder.ShapeConfig(sdf_max_resolution=64)),
+        ("voxel-size", ModelBuilder.ShapeConfig(sdf_target_voxel_size=0.02)),
+    ):
+        builder.add_shape_box(body=-1, hx=0.5, hy=0.75, hz=1.0, cfg=cfg, label=label)
     sdf_shapes = NewtonManager._configure_sdf_all_shapes(builder, _sdf_cfg())
 
     model = builder.finalize(device="cuda:0")
@@ -115,6 +120,9 @@ def test_all_shapes_sdf_finalization_provisions_texture_and_edges():
     edge_counts = model.shape_edge_range.numpy()[list(sdf_shapes), 1]
     assert np.all(sdf_indices >= 0)
     assert np.all(edge_counts > 0)
+    voxels = model._texture_sdf_data.numpy()[sdf_indices]["voxel_size"]
+    assert voxels[2].max() < 0.6 * voxels[0].max()
+    assert voxels[3].max() <= 0.021
 
 
 def test_all_shapes_sdf_config_is_not_forwarded_to_collision_pipeline():

@@ -20,13 +20,14 @@ from isaaclab_tasks.utils import resolve_presets
 
 from . import factory_assets_cfg as assets
 from .assembly_variants import ASSEMBLY_VARIANTS
+from .board_fixtures import board_with_fixtures
 from .factory_presets import RobotArticulationCfg
 
 
 def _paired_clone_strategy(combinations: torch.Tensor, num_clones: int, device: str) -> torch.Tensor:
     varying = (combinations.amax(dim=0) != combinations.amin(dim=0)).nonzero().flatten()
-    if varying.numel() != 2:
-        raise ValueError("Factory variant scenes expect two variant-bearing assets.")
+    if varying.numel() not in (2, 3):
+        raise ValueError("Factory variant scenes expect paired fixed, held, and optional board variants.")
     paired = combinations[(combinations[:, varying] == combinations[:, varying[0], None]).all(dim=1)]
     return cloner.sequential(paired, num_clones, device)
 
@@ -48,7 +49,12 @@ class FactoryVariantSceneCfg(InteractiveSceneCfg):
 
     ground = assets.GROUND_CFG
     table = assets.TABLE_CFG
-    nistboard = assets.NISTBOARD_CFG
+    nistboard = assets.NISTBOARD_CFG.replace(
+        spawn=_variant_spawner(
+            tuple(board_with_fixtures(assets.NISTBOARD_CFG, v.fixed_asset) for v in ASSEMBLY_VARIANTS)
+        ),
+        mesh_variants_enabled=True,
+    )
     robot: ArticulationCfg = resolve_presets(RobotArticulationCfg(), selected=("newton_mjwarp",))  # type: ignore
     fixed_asset = RigidObjectCfg(
         prim_path="{ENV_REGEX_NS}/FixedAsset",
@@ -62,8 +68,8 @@ class FactoryVariantSceneCfg(InteractiveSceneCfg):
         mesh_variant_inertia_diagonal_offset=1.0e-5,
     )
     assembly_contact = ContactSensorCfg(
-        prim_path="{ENV_REGEX_NS}/HeldAsset/.*",
-        filter_prim_paths_expr=["{ENV_REGEX_NS}/FixedAsset/.*"],
+        prim_path="{ENV_REGEX_NS}/HeldAsset",
+        filter_prim_paths_expr=["{ENV_REGEX_NS}/FixedAsset"],
         history_length=1,
         update_period=0.0,
     )

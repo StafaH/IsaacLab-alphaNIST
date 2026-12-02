@@ -12,8 +12,9 @@ from dataclasses import dataclass
 
 from isaaclab.assets import RigidObjectCfg
 
+from . import assembly_keypoints as keypoints
 from . import factory_assets_cfg as assets
-from .assembly_keypoints import NIST_BOARD_CFG, Offset
+from .assembly_keypoints import NIST_BOARD_CFG, KeyPointCfg, Offset, SymmetryOffsets
 from .assembly_profile_cfg import AssemblyProfileCfg, DiscreteYawCfg, IncrementalSegmentCfg, UniformYawCfg
 from .factory_presets import (
     GRASPED_POSE_RANGE,
@@ -44,50 +45,10 @@ class AssemblyVariant:
     profile: AssemblyProfileCfg
     grasped_pose_range: dict[str, tuple[float, float]]
     grasped_pose_range_centered: dict[str, tuple[float, float]]
+    insertion_keypoint: KeyPointCfg | None = None
+    seating_face_height: float | None = None
+    success_axes: tuple[str, ...] = ("x", "y", "z", "roll", "pitch", "yaw")
 
-
-_ASSET_PAIRS = (
-    ("nut_thread_m4", assets.BOLT_M4_CFG, assets.NUT_M4_CFG, NIST_BOARD_CFG.bolt_m4),
-    ("nut_thread_m8", assets.BOLT_M8_CFG, assets.NUT_M8_CFG, NIST_BOARD_CFG.bolt_m8),
-    ("nut_thread_m12", assets.BOLT_M12_CFG, assets.NUT_M12_CFG, NIST_BOARD_CFG.bolt_m12),
-    ("nut_thread_m16", assets.BOLT_M16_CFG, assets.NUT_M16_CFG, NIST_BOARD_CFG.bolt_m16),
-    ("gear_mesh_small", assets.GEAR_BASE_CFG, assets.SMALL_GEAR_CFG, NIST_BOARD_CFG.gear_base),
-    ("gear_mesh_medium", assets.GEAR_BASE_CFG, assets.MEDIUM_GEAR_CFG, NIST_BOARD_CFG.gear_base),
-    ("gear_mesh_large", assets.GEAR_BASE_CFG, assets.LARGE_GEAR_CFG, NIST_BOARD_CFG.gear_base),
-    ("rod_insert_4mm", assets.HOLE_4MM_CFG, assets.ROD_4MM_CFG, NIST_BOARD_CFG.hole_4mm),
-    ("rod_insert_8mm", assets.HOLE_8MM_CFG, assets.ROD_8MM_CFG, NIST_BOARD_CFG.hole_8mm),
-    ("rod_insert_12mm", assets.HOLE_12MM_CFG, assets.ROD_12MM_CFG, NIST_BOARD_CFG.hole_12mm),
-    ("rod_insert_16mm", assets.HOLE_16MM_CFG, assets.ROD_16MM_CFG, NIST_BOARD_CFG.hole_16mm),
-    (
-        "peg_insert_4mm",
-        assets.RECTANGULAR_HOLE_4MM_CFG,
-        assets.RECTANGULAR_PEG_4MM_CFG,
-        NIST_BOARD_CFG.rectangular_hole_4mm,
-    ),
-    (
-        "peg_insert_8mm",
-        assets.RECTANGULAR_HOLE_8MM_CFG,
-        assets.RECTANGULAR_PEG_8MM_CFG,
-        NIST_BOARD_CFG.rectangular_hole_8mm,
-    ),
-    (
-        "peg_insert_12mm",
-        assets.RECTANGULAR_HOLE_12MM_CFG,
-        assets.RECTANGULAR_PEG_12MM_CFG,
-        NIST_BOARD_CFG.rectangular_hole_12mm,
-    ),
-    (
-        "peg_insert_16mm",
-        assets.RECTANGULAR_HOLE_16MM_CFG,
-        assets.RECTANGULAR_PEG_16MM_CFG,
-        NIST_BOARD_CFG.rectangular_hole_16mm,
-    ),
-    ("usba", assets.USBA_SOCKET_CFG, assets.USBA_PLUG_CFG, NIST_BOARD_CFG.usba_socket),
-    ("waterproof", assets.WATERPROOF_SOCKET_CFG, assets.WATERPROOF_PLUG_CFG, NIST_BOARD_CFG.waterproof_socket),
-    ("bnc", assets.BNC_SOCKET_CFG, assets.BNC_PLUG_CFG, NIST_BOARD_CFG.bnc_socket),
-    ("dsub", assets.DSUB_SOCKET_CFG, assets.DSUB_PLUG_CFG, NIST_BOARD_CFG.dsub_socket),
-    ("rj45", assets.RJ45_SOCKET_CFG, assets.RJ45_PLUG_CFG, NIST_BOARD_CFG.rj45_socket),
-)
 
 _FIXED_TIPS = FixedAssetTipCfg()
 _HELD_ALIGN_OFFSETS = HeldAssetAlignOffsetCfg()
@@ -98,29 +59,211 @@ _PROFILES = FactoryAssemblyProfileCfg()
 
 
 def _make_variant(
-    name: str, fixed_asset: RigidObjectCfg, held_asset: RigidObjectCfg, board_offset: Offset
+    name: str,
+    fixed_asset: RigidObjectCfg,
+    held_asset: RigidObjectCfg,
+    board_offset: Offset,
+    symmetry: KeyPointCfg | SymmetryOffsets | None = None,
+    face_height: float | None = None,
+    *,
+    success_axes: tuple[str, ...],
 ) -> AssemblyVariant:
+    alignment = getattr(_HELD_ALIGN_OFFSETS, name)
+    insertion = alignment if face_height is None else alignment.replace(pos=(*alignment.pos[:2], face_height))
+    grasp = getattr(_HELD_GRASP_POINTS, name)
+    grasp_diameter = getattr(_HELD_GRASP_DIAMETERS, name)
+    if isinstance(symmetry, KeyPointCfg):
+        keypoint = symmetry.replace(frame_radius=grasp_diameter / 2)
+    else:
+        keypoint = KeyPointCfg(
+            offsets=(insertion if symmetry is None else symmetry.replace(offset=insertion),),
+            frame_radius=grasp_diameter / 2,
+        )
     return AssemblyVariant(
         name=name,
         fixed_asset=fixed_asset,
         held_asset=held_asset,
         board_offset=board_offset,
         fixed_tip=getattr(_FIXED_TIPS, name),
-        held_align=getattr(_HELD_ALIGN_OFFSETS, name),
-        held_grasp_point=getattr(_HELD_GRASP_POINTS, name),
+        held_align=alignment,
+        insertion_keypoint=keypoint,
+        seating_face_height=face_height,
+        held_grasp_point=grasp,
         held_grasp_middle=getattr(_HELD_GRASP_MIDDLES, name),
-        held_grasp_diameter=getattr(_HELD_GRASP_DIAMETERS, name),
+        held_grasp_diameter=grasp_diameter,
         profile=getattr(_PROFILES, name),
         grasped_pose_range=getattr(GRASPED_POSE_RANGE, name),
         grasped_pose_range_centered=getattr(GRASPED_POSE_RANGE_CENTERED, name),
+        success_axes=success_axes,
     )
 
 
-DEFAULT_ASSEMBLY_VARIANTS = tuple(_make_variant(*pair) for pair in _ASSET_PAIRS)
-"""The original 20 NIST pairs, selected when no variant override is supplied."""
+DEFAULT_ASSEMBLY_VARIANTS = (
+    # M4 is disabled while its contact tunneling remains unresolved.
+    # _make_variant(
+    #     "nut_thread_m4",
+    #     assets.BOLT_M4_CFG,
+    #     assets.NUT_M4_CFG,
+    #     NIST_BOARD_CFG.bolt_m4,
+    #     keypoints.NUT_M4.symmetry,
+    #     keypoints.NUT_M4.collision_face_heights[0],
+    #     success_axes=("x", "y", "z", "roll", "pitch"),
+    # ),
+    _make_variant(
+        "nut_thread_m8",
+        assets.BOLT_M8_CFG,
+        assets.NUT_M8_CFG,
+        NIST_BOARD_CFG.bolt_m8,
+        keypoints.NUT_M8.symmetry,
+        keypoints.NUT_M8.collision_face_heights[0],
+        success_axes=("x", "y", "z", "roll", "pitch"),
+    ),
+    _make_variant(
+        "nut_thread_m12",
+        assets.BOLT_M12_CFG,
+        assets.NUT_M12_CFG,
+        NIST_BOARD_CFG.bolt_m12,
+        keypoints.NUT_M12.symmetry,
+        keypoints.NUT_M12.collision_face_heights[0],
+        success_axes=("x", "y", "z", "roll", "pitch"),
+    ),
+    _make_variant(
+        "nut_thread_m16",
+        assets.BOLT_M16_CFG,
+        assets.NUT_M16_CFG,
+        NIST_BOARD_CFG.bolt_m16,
+        keypoints.NUT_M16.symmetry,
+        keypoints.NUT_M16.collision_face_heights[0],
+        success_axes=("x", "y", "z", "roll", "pitch"),
+    ),
+    _make_variant(
+        "gear_mesh_small",
+        assets.GEAR_BASE_CFG,
+        assets.SMALL_GEAR_CFG,
+        NIST_BOARD_CFG.gear_base,
+        keypoints.SMALL_GEAR.symmetry,
+        success_axes=("x", "y", "z", "roll", "pitch", "yaw"),
+    ),
+    _make_variant(
+        "gear_mesh_medium",
+        assets.GEAR_BASE_CFG,
+        assets.MEDIUM_GEAR_CFG,
+        NIST_BOARD_CFG.gear_base,
+        keypoints.MEDIUM_GEAR.symmetry,
+        success_axes=("x", "y", "z", "roll", "pitch", "yaw"),
+    ),
+    _make_variant(
+        "gear_mesh_large",
+        assets.GEAR_BASE_CFG,
+        assets.LARGE_GEAR_CFG,
+        NIST_BOARD_CFG.gear_base,
+        keypoints.LARGE_GEAR.symmetry,
+        success_axes=("x", "y", "z", "roll", "pitch", "yaw"),
+    ),
+    _make_variant(
+        "rod_insert_4mm",
+        assets.HOLE_4MM_CFG,
+        assets.ROD_4MM_CFG,
+        NIST_BOARD_CFG.hole_4mm,
+        keypoints.ROD_4MM.symmetry,
+        success_axes=("x", "y", "z", "roll", "pitch", "yaw"),
+    ),
+    _make_variant(
+        "rod_insert_8mm",
+        assets.HOLE_8MM_CFG,
+        assets.ROD_8MM_CFG,
+        NIST_BOARD_CFG.hole_8mm,
+        keypoints.ROD_8MM.symmetry,
+        success_axes=("x", "y", "z", "roll", "pitch", "yaw"),
+    ),
+    _make_variant(
+        "rod_insert_12mm",
+        assets.HOLE_12MM_CFG,
+        assets.ROD_12MM_CFG,
+        NIST_BOARD_CFG.hole_12mm,
+        keypoints.ROD_12MM.symmetry,
+        success_axes=("x", "y", "z", "roll", "pitch", "yaw"),
+    ),
+    _make_variant(
+        "rod_insert_16mm",
+        assets.HOLE_16MM_CFG,
+        assets.ROD_16MM_CFG,
+        NIST_BOARD_CFG.hole_16mm,
+        keypoints.ROD_16MM.symmetry,
+        success_axes=("x", "y", "z", "roll", "pitch", "yaw"),
+    ),
+    _make_variant(
+        "peg_insert_4mm",
+        assets.RECTANGULAR_HOLE_4MM_CFG,
+        assets.RECTANGULAR_PEG_4MM_CFG,
+        NIST_BOARD_CFG.rectangular_hole_4mm,
+        keypoints.RECTANGULAR_PEG_4MM.symmetry,
+        success_axes=("x", "y", "z", "roll", "pitch", "yaw"),
+    ),
+    _make_variant(
+        "peg_insert_8mm",
+        assets.RECTANGULAR_HOLE_8MM_CFG,
+        assets.RECTANGULAR_PEG_8MM_CFG,
+        NIST_BOARD_CFG.rectangular_hole_8mm,
+        keypoints.RECTANGULAR_PEG_8MM.symmetry,
+        success_axes=("x", "y", "z", "roll", "pitch", "yaw"),
+    ),
+    _make_variant(
+        "peg_insert_12mm",
+        assets.RECTANGULAR_HOLE_12MM_CFG,
+        assets.RECTANGULAR_PEG_12MM_CFG,
+        NIST_BOARD_CFG.rectangular_hole_12mm,
+        keypoints.RECTANGULAR_PEG_12MM.symmetry,
+        success_axes=("x", "y", "z", "roll", "pitch", "yaw"),
+    ),
+    _make_variant(
+        "peg_insert_16mm",
+        assets.RECTANGULAR_HOLE_16MM_CFG,
+        assets.RECTANGULAR_PEG_16MM_CFG,
+        NIST_BOARD_CFG.rectangular_hole_16mm,
+        keypoints.RECTANGULAR_PEG_16MM.symmetry,
+        success_axes=("x", "y", "z", "roll", "pitch", "yaw"),
+    ),
+    _make_variant(
+        "usba",
+        assets.USBA_SOCKET_CFG,
+        assets.USBA_PLUG_CFG,
+        NIST_BOARD_CFG.usba_socket,
+        success_axes=("x", "y", "z", "roll", "pitch", "yaw"),
+    ),
+    _make_variant(
+        "waterproof",
+        assets.WATERPROOF_SOCKET_CFG,
+        assets.WATERPROOF_PLUG_CFG,
+        NIST_BOARD_CFG.waterproof_socket,
+        success_axes=("x", "y", "z", "roll", "pitch", "yaw"),
+    ),
+    _make_variant(
+        "bnc",
+        assets.BNC_SOCKET_CFG,
+        assets.BNC_PLUG_CFG,
+        NIST_BOARD_CFG.bnc_socket,
+        keypoints.BNC_PLUG.symmetry,
+        success_axes=("x", "y", "z", "roll", "pitch", "yaw"),
+    ),
+    _make_variant(
+        "dsub",
+        assets.DSUB_SOCKET_CFG,
+        assets.DSUB_PLUG_CFG,
+        NIST_BOARD_CFG.dsub_socket,
+        success_axes=("x", "y", "z", "roll", "pitch", "yaw"),
+    ),
+    _make_variant(
+        "rj45",
+        assets.RJ45_SOCKET_CFG,
+        assets.RJ45_PLUG_CFG,
+        NIST_BOARD_CFG.rj45_socket,
+        success_axes=("x", "y", "z", "roll", "pitch", "yaw"),
+    ),
+)
+"""Ordered assembly variants. This order is also the Newton mesh-variant index."""
 
 DEFAULT_ASSEMBLY_VARIANT_NAMES = tuple(variant.name for variant in DEFAULT_ASSEMBLY_VARIANTS)
-"""Default training and evaluation selection, in stable mesh-variant order."""
 
 
 def _shift_grasp_range(

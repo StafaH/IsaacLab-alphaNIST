@@ -29,6 +29,7 @@ from isaaclab.managers import TerminationTermCfg as DoneTermCfg
 from ..assembly_keypoints import Offset
 from ..assembly_profile import AssemblyProfile
 from ..assembly_profile_cfg import AssemblyProfileCfg
+from ..assembly_variants import ASSEMBLY_VARIANTS
 from .assembly_variants import assembly_variant_context
 
 if TYPE_CHECKING:
@@ -147,6 +148,54 @@ class variant_progress_context(_ProgressContextBase):
         held_pose = self.variants.apply("held_align", self.held_asset)
         fixed_pose = self.variants.apply("assembled", self.fixed_asset)
         return self._update(env, held_pose, fixed_pose)
+
+
+class asset_symmetry_progress_context(_ProgressContextBase):
+    """Evaluate symmetry-aware seating using asset bounds or a configured 3D distance tolerance."""
+
+    def __init__(self, cfg: DoneTermCfg, env: ManagerBasedRLEnv) -> None:
+        super().__init__(cfg, env)
+        self.variants = assembly_variant_context(env, cfg.params.get("variant_context", "assembly_variants"))
+        self.position_tolerance = cfg.params.get("position_tolerance")
+        if self.position_tolerance is not None and self.position_tolerance <= 0:
+            raise ValueError("position_tolerance must be positive.")
+        self.geometry = torch.tensor(
+            [
+                (0.0025, -float("inf")) if v.seating_face_height is None else (0.0005, -0.0005)
+                for v in ASSEMBLY_VARIANTS
+            ],
+            device=env.device,
+        )
+
+    def __call__(
+        self,
+        env: ManagerBasedRLEnv,
+        success_threshold: float,
+        held_asset_cfg: SceneEntityCfg,
+        fixed_asset_cfg: SceneEntityCfg,
+        variant_context: str = "assembly_variants",
+        position_tolerance: float | None = None,
+    ) -> torch.Tensor:
+        position_error, error = self.variants.insertion_errors()
+        lateral_limit, minimum_depth = self.geometry[self.variants.variant_ids.long()].unbind(-1)
+        self.euler_xy_diff.copy_(error)
+        self.xy_distance.copy_(position_error[:, :2].norm(dim=-1))
+        self.z_distance.copy_(position_error[:, 2])
+        bounded = minimum_depth.isfinite()
+        self.orientation_aligned.copy_(torch.where(bounded, self.euler_xy_diff <= 0.025, self.euler_xy_diff < 0.025))
+        self.position_centered.copy_(
+            torch.where(bounded, self.xy_distance <= lateral_limit, self.xy_distance < lateral_limit)
+        )
+        self.z_distance_reached.copy_(
+            (self.z_distance >= minimum_depth)
+            & torch.where(bounded, self.z_distance <= success_threshold, self.z_distance < success_threshold)
+        )
+        position_success = self.position_centered & self.z_distance_reached
+        if self.position_tolerance is not None:
+            position_success = position_error.square().sum(dim=-1) <= self.position_tolerance**2
+        self.is_success.copy_(self.orientation_aligned & position_success)
+        env.extras["successes"] = self.is_success
+        return self.dummy_false_tensor
 
 
 def success_termination(env: ManagerBasedRLEnv, context: str = "progress_context") -> torch.Tensor:

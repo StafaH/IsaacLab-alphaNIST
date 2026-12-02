@@ -19,6 +19,7 @@ import torch
 import warp as wp
 from rsl_rl.algorithms import Distillation
 from rsl_rl.modules import commit_normalization
+from scipy.spatial.transform import Rotation
 from tensordict import TensorDict
 
 import isaaclab.utils.math as math_utils
@@ -30,6 +31,7 @@ import isaaclab_tasks.contrib.nist.mdp.observations as factory_observations
 import isaaclab_tasks.contrib.nist.mdp.variant_events as factory_events
 import isaaclab_tasks.contrib.nist.utils.collision_analyzer as factory_collision_analyzer
 import isaaclab_tasks.contrib.nist.utils.rigid_object_hasher as factory_rigid_object_hasher
+from isaaclab_tasks.contrib.nist.assembly_keypoints import SymmetryOffsets
 from isaaclab_tasks.contrib.nist.assembly_profile import AssemblyProfile
 from isaaclab_tasks.contrib.nist.assembly_variants import (
     ASSEMBLY_VARIANT_NAMES,
@@ -99,7 +101,8 @@ class _MeshAsset:
         self.device = "cpu"
         self.num_instances = len(variant_ids)
         self.num_mesh_variants = len(ASSEMBLY_VARIANTS)
-        self.mesh_variant_ids = SimpleNamespace(torch=variant_ids.clone())
+        ids = variant_ids.clone()
+        self.mesh_variant_ids = SimpleNamespace(torch=ids, warp=wp.from_torch(ids))
 
     def write_mesh_variant_to_sim(self, variant_ids: torch.Tensor, env_ids: torch.Tensor) -> None:
         self.mesh_variant_ids.torch[env_ids] = variant_ids
@@ -107,8 +110,9 @@ class _MeshAsset:
 
 def _variant_context(
     variant_names: tuple[str, ...] = ASSEMBLY_VARIANT_NAMES,
+    ids: torch.Tensor | None = None,
 ) -> tuple[AssemblyVariantContext, _MeshAsset, _MeshAsset]:
-    ids = torch.arange(len(ASSEMBLY_VARIANTS), dtype=torch.int32)
+    ids = torch.arange(len(ASSEMBLY_VARIANTS), dtype=torch.int32) if ids is None else ids
     fixed, held = _MeshAsset(ids), _MeshAsset(ids)
     env = SimpleNamespace(
         device="cpu",
@@ -116,6 +120,7 @@ def _variant_context(
         scene={
             "fixed_asset": fixed,
             "held_asset": held,
+            "nistboard": _MeshAsset(ids),
         },
     )
     cfg = EventTermCfg(
@@ -582,9 +587,10 @@ def test_factory_depth_student_exports_all_cameras(runner_cfg: type, pooling: st
 def test_scene_uses_one_ordered_pair_bank() -> None:
     """Keep NIST indices stable and pair both mesh banks across the full catalog."""
     scene = FactoryVariantSceneCfg()
-    assert len(DEFAULT_ASSEMBLY_VARIANT_NAMES) == 20
+    assert len(DEFAULT_ASSEMBLY_VARIANT_NAMES) == 19
+    assert "nut_thread_m4" not in DEFAULT_ASSEMBLY_VARIANT_NAMES
     assert len(INDUSTREAL_ASSEMBLY_VARIANT_NAMES) == 11
-    assert ASSEMBLY_VARIANT_NAMES == DEFAULT_ASSEMBLY_VARIANT_NAMES + INDUSTREAL_ASSEMBLY_VARIANT_NAMES
+    assert ASSEMBLY_VARIANT_NAMES == DEFAULT_ASSEMBLY_VARIANT_NAMES
     assert len(set(ASSEMBLY_VARIANT_NAMES)) == len(ASSEMBLY_VARIANTS)
     assert set(ASSEMBLY_VARIANT_NAMES).issuperset({"gear_mesh_small", "gear_mesh_medium", "gear_mesh_large"})
     assert scene.fixed_asset.mesh_variants_enabled
@@ -732,6 +738,7 @@ def test_context_gathers_all_variant_geometry_from_mesh_ids() -> None:
     context.select(env_ids)
     torch.testing.assert_close(fixed.mesh_variant_ids.torch, prepared.to(torch.int32))
     torch.testing.assert_close(held.mesh_variant_ids.torch, prepared.to(torch.int32))
+    torch.testing.assert_close(context.board.mesh_variant_ids.torch, prepared.to(torch.int32))
 
 
 def test_context_defaults_selection_to_first_variant() -> None:
@@ -2101,7 +2108,9 @@ def test_factory_symmetry_success_support_is_independent_of_flip(monkeypatch) ->
     test_factory_symmetry_insertion_reward_and_termination("usba", np.pi / 2, False, 0.0, 0.0, False)
 
 
-@pytest.mark.parametrize("size", [4, 8, 12, 16])
+@pytest.mark.parametrize(
+    "size", [int(v.name.rsplit("m", 1)[1]) for v in ASSEMBLY_VARIANTS if v.name.startswith("nut_thread")]
+)
 @pytest.mark.parametrize("target", ["bolt_head", "legacy_depth"])
 def test_factory_nut_seating_faces_bounds_and_immediate_success(size, target) -> None:
     from isaaclab_tasks.contrib.nist.factory_symmetry_env_cfg import FactorySymmetryEnvCfg
@@ -2172,7 +2181,9 @@ def test_factory_nut_seating_faces_bounds_and_immediate_success(size, target) ->
         assert tick().all()
 
 
-@pytest.mark.parametrize("size", [4, 8, 12, 16])
+@pytest.mark.parametrize(
+    "size", [int(v.name.rsplit("m", 1)[1]) for v in ASSEMBLY_VARIANTS if v.name.startswith("nut_thread")]
+)
 def test_factory_nut_observation_flip_preserves_phase_and_legacy(size: int) -> None:
     from isaaclab_tasks.contrib.nist.config.agents.models import PointSetEncoder, SymmetryPoseEncoder
     from isaaclab_tasks.contrib.nist.symmetry import (
@@ -2696,7 +2707,7 @@ def test_factory_state_recipes_preserve_historical_control_and_bank_contracts(re
     assert cfg.observations.perception.scene_point_cloud.params["held_num_points"] == 256
     reset = cfg.events.reset_strategies.params
     assert tuple(reset["reset_term"].params["terms"]["reset_strategies"].params["terms"]) == FACTORY_SHARED_RESET_PHASES
-    assert len(cfg.events.assembly_variants.params["variant_names"]) == 20
+    assert len(cfg.events.assembly_variants.params["variant_names"]) == len(DEFAULT_ASSEMBLY_VARIANT_NAMES)
     assert reset["uniform_cell_mix"] == 0.2
     assert cfg.actions.gripper_action.control_hz == 1.0
     assert cfg.rewards.gripper_switch.weight == -4.0e-4
@@ -2775,3 +2786,205 @@ def test_factory_state_decision_actor_ppo_and_export(recipe: str) -> None:
             algorithm.process_env_step(obs, torch.arange(4, dtype=torch.float32), torch.zeros(4), {})
         algorithm.compute_returns(obs)
     assert all(np.isfinite(value) for value in algorithm.update().values())
+
+
+def test_mating_observation_minimizes_frame_distance_over_every_asset_symmetry() -> None:
+    """Compare every catalog symmetry with independent six-point rigid alignment, including free axial rotation."""
+    rng = np.random.default_rng(83)
+
+    def matrix(pose):
+        value = np.eye(4)
+        value[:3, :3] = Rotation.from_quat(pose[3:]).as_matrix()
+        value[:3, 3] = pose[:3]
+        return value
+
+    def axial_rotation(origin, axis, angle):
+        value = np.eye(4)
+        value[:3, :3] = Rotation.from_rotvec(axis * angle).as_matrix()
+        value[:3, 3] = origin - value[:3, :3] @ origin
+        return value
+
+    variant_ids, queries, groups, free_axes = [], [], [], []
+    equivalent_rows = []
+    for variant_id, variant in enumerate(ASSEMBLY_VARIANTS):
+        group = np.stack([matrix(pose) for pose in variant.insertion_keypoint.offsets_group().numpy()])
+        free = next(
+            (
+                (np.asarray(entry.origin.pos), Rotation.from_quat(entry.origin.quat).apply(axis))
+                for entry in variant.insertion_keypoint.offsets
+                if isinstance(entry, SymmetryOffsets)
+                for axis, angles in entry.axis_angles
+                if not angles
+            ),
+            None,
+        )
+        groups.append(group)
+        free_axes.append(free)
+        base = np.eye(4)
+        base[:3, :3] = Rotation.random(random_state=rng).as_matrix()
+        base[:3, 3] = rng.uniform(-0.025, 0.025, 3)
+        equivalent = [base @ candidate @ np.linalg.inv(group[0]) for candidate in group]
+        if free is not None:
+            equivalent.extend(base @ axial_rotation(*free, angle) for angle in (0.37, 2.1, 4.7))
+        first = len(queries)
+        equivalent_rows.append(slice(first, first + len(equivalent)))
+        random_queries = []
+        for _ in range(5):
+            query = np.eye(4)
+            query[:3, :3] = Rotation.random(random_state=rng).as_matrix()
+            query[:3, 3] = rng.uniform(-0.05, 0.05, 3)
+            random_queries.append(query)
+        queries.extend(equivalent + random_queries)
+        variant_ids.extend([variant_id] * (len(equivalent) + len(random_queries)))
+
+    context, fixed, held = _variant_context(ids=torch.tensor(variant_ids, dtype=torch.int32))
+    count = len(queries)
+    fixed_world = np.repeat(np.eye(4)[None], count, axis=0)
+    fixed_world[:, :3, :3] = Rotation.random(count, random_state=rng).as_matrix()
+    fixed_world[:, :3, 3] = rng.uniform(-1, 1, (count, 3))
+    goals = [matrix(AssemblyProfile(v.profile).assembled_offset.pose) for v in ASSEMBLY_VARIANTS]
+    held_world = np.stack([fixed_world[i] @ goals[v] @ queries[i] for i, v in enumerate(variant_ids)])
+    for asset, values in ((fixed, fixed_world), (held, held_world)):
+        poses = torch.tensor(
+            np.concatenate((values[:, :3, 3], Rotation.from_matrix(values[:, :3, :3]).as_quat()), -1),
+            dtype=torch.float32,
+        )
+        asset.data = SimpleNamespace(
+            body_link_pose_w=SimpleNamespace(warp=wp.from_torch(poses[:, None], dtype=wp.transformf))
+        )
+    env = SimpleNamespace(
+        num_envs=count,
+        device="cpu",
+        extras={},
+        scene={"fixed_asset": fixed, "held_asset": held},
+        event_manager=SimpleNamespace(get_term_cfg=lambda _: SimpleNamespace(func=context)),
+    )
+    cfg = ObservationTermCfg(
+        func=target_asset_pose_in_root_asset_frame,
+        params={"context": "assembly_variants", "target_asset_cfg": SceneEntityCfg("held_asset")},
+    )
+    observation = cfg.func(cfg, env)(env, **cfg.params).numpy()
+
+    measured = []
+    for row, (variant_id, query) in enumerate(zip(variant_ids, queries)):
+        variant = ASSEMBLY_VARIANTS[variant_id]
+        anchors = np.concatenate((np.eye(3), -np.eye(3))) * variant.insertion_keypoint.frame_radius
+        candidates = []
+        for candidate in groups[variant_id]:
+            if (free := free_axes[variant_id]) is not None:
+                origin, axis = free
+                source = anchors @ candidate[:3, :3].T + candidate[:3, 3] - origin
+                target = (anchors - query[:3, 3] - query[:3, :3] @ origin) @ query[:3, :3]
+                perpendicular = source - np.outer(source @ axis, axis)
+                angle = np.arctan2(np.sum(np.cross(axis, source) * target), np.sum(perpendicular * target))
+                candidate = axial_rotation(origin, axis, angle) @ candidate
+            pose = query @ candidate
+            candidates.append(anchors @ pose[:3, :3].T + pose[:3, 3])
+        candidates = np.stack(candidates)
+        expected_costs = np.square(candidates - anchors).sum(-1).mean(-1)
+        tip = matrix(variant.fixed_tip.pose)
+        observed = np.linalg.inv(goals[variant_id]) @ tip @ matrix(observation[row])
+        points = anchors @ observed[:3, :3].T + observed[:3, 3]
+        cost = np.square(points - anchors).sum(-1).mean()
+        np.testing.assert_allclose(cost, expected_costs.min(), rtol=3e-5, atol=3e-9, err_msg=variant.name)
+        assert np.square(candidates - points).sum(-1).mean(-1).min() < 3e-10, variant.name
+        measured.append(cost)
+    for rows in equivalent_rows:
+        np.testing.assert_allclose(
+            measured[rows], np.full(rows.stop - rows.start, measured[rows.start]), rtol=3e-5, atol=3e-9
+        )
+
+
+@pytest.mark.parametrize("distance_tolerance", [None, 0.002])
+def test_success_tolerance_ablation_preserves_orientation_and_asset_rules(monkeypatch, distance_tolerance) -> None:
+    """Use a true 3D radius while retaining symmetry-derived orientation and legacy defaults."""
+    import isaaclab_tasks.contrib.nist.mdp.terminations as terminations
+
+    count = len(ASSEMBLY_VARIANTS)
+    positions = torch.zeros(count, 3)
+    angles = torch.zeros(count)
+    variants = SimpleNamespace(variant_ids=torch.arange(count), insertion_errors=lambda: (positions, angles))
+    monkeypatch.setattr(terminations, "assembly_variant_context", lambda *args: variants)
+    cfg = SimpleNamespace(
+        params={
+            "success_threshold": 0.001,
+            "held_asset_cfg": SceneEntityCfg("held"),
+            "fixed_asset_cfg": SceneEntityCfg("fixed"),
+            "position_tolerance": distance_tolerance,
+        }
+    )
+    env = SimpleNamespace(device="cpu", num_envs=count, scene={"held": None, "fixed": None}, extras={})
+    progress = terminations.asset_symmetry_progress_context(cfg, env)
+    nuts = torch.tensor([v.seating_face_height is not None for v in ASSEMBLY_VARIANTS])
+    all_pass = torch.ones(count, dtype=torch.bool)
+    all_fail = ~all_pass
+    radial = distance_tolerance is not None
+    for x, y, z, angle, expected in (
+        (0.00049, 0.0, 0.00099, 0.024, all_pass),
+        (0.00199, 0.0, 0.0, 0.0, all_pass if radial else ~nuts),
+        (0.0, 0.0, 0.00199, 0.0, all_pass if radial else all_fail),
+        (0.0, 0.0, -0.00199, 0.0, all_pass if radial else ~nuts),
+        (0.0, 0.0, -0.01, 0.0, all_fail if radial else ~nuts),
+        (0.00201, 0.0, 0.0, 0.0, all_fail if radial else ~nuts),
+        (0.0019, 0.0, 0.0009, 0.0, all_fail if radial else ~nuts),
+        (0.0012, 0.0012, 0.0012, 0.0, all_fail),
+        (0.0, 0.0, 0.0, 0.026, all_fail),
+    ):
+        positions[:] = torch.tensor([x, y, z])
+        angles.fill_(angle)
+        progress(env, **{key: value for key, value in cfg.params.items() if key != "position_tolerance"})
+        torch.testing.assert_close(progress.is_success, expected)
+        torch.testing.assert_close(env.extras["successes"], expected)
+
+
+def test_current_asset_success_at_every_declared_equivalent_pose() -> None:
+    """All 19 mating geometries accept their assembled symmetries and reject a 10 mm displacement."""
+    from isaaclab_tasks.contrib.nist.mdp.terminations import asset_symmetry_progress_context
+
+    ids, poses = [], []
+    for variant_id, variant in enumerate(ASSEMBLY_VARIANTS):
+        goal = AssemblyProfile(variant.profile).assembled_offset
+        goal_matrix = np.eye(4)
+        goal_matrix[:3, :3] = Rotation.from_quat(goal.quat).as_matrix()
+        goal_matrix[:3, 3] = goal.pos
+        seating = np.eye(4)
+        if variant.seating_face_height is not None:
+            seating[2, 3] = variant.seating_face_height - variant.held_align.pos[2]
+        for candidate in variant.insertion_keypoint.offsets_group().numpy():
+            frame = np.eye(4)
+            frame[:3, :3] = Rotation.from_quat(candidate[3:]).as_matrix()
+            frame[:3, 3] = candidate[:3]
+            pose = goal_matrix @ seating @ np.linalg.inv(frame)
+            poses.append(np.concatenate((pose[:3, 3], Rotation.from_matrix(pose[:3, :3]).as_quat())))
+            ids.append(variant_id)
+    context, fixed, held = _variant_context(ids=torch.tensor(ids, dtype=torch.int32))
+    held_pose = torch.tensor(np.asarray(poses), dtype=torch.float32)
+    fixed_pose = torch.zeros_like(held_pose)
+    fixed_pose[:, 6] = 1.0
+    for asset, pose in ((fixed, fixed_pose), (held, held_pose)):
+        asset.data = SimpleNamespace(
+            body_link_pose_w=SimpleNamespace(warp=wp.from_torch(pose[:, None], dtype=wp.transformf))
+        )
+    env = SimpleNamespace(
+        device="cpu",
+        num_envs=len(ids),
+        extras={},
+        scene={"held_asset": held, "fixed_asset": fixed},
+        event_manager=SimpleNamespace(get_term_cfg=lambda _: SimpleNamespace(func=context)),
+    )
+    cfg = SimpleNamespace(
+        params={
+            "held_asset_cfg": SceneEntityCfg("held_asset"),
+            "fixed_asset_cfg": SceneEntityCfg("fixed_asset"),
+            "success_threshold": 0.001,
+            "position_tolerance": 0.002,
+        }
+    )
+    progress = asset_symmetry_progress_context(cfg, env)
+    progress(env, **cfg.params)
+    assert progress.is_success.all(), [
+        ASSEMBLY_VARIANTS[ids[i]].name for i in (~progress.is_success).nonzero().flatten()
+    ]
+    held_pose[:, 0] += 0.01
+    progress(env, **cfg.params)
+    assert not progress.is_success.any()

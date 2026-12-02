@@ -5,15 +5,15 @@
 
 """Integration test for Newton rigid-object mesh variants."""
 
-from isaaclab.app import AppLauncher
-
-simulation_app = AppLauncher(headless=True, device="cuda:0").app
-
 import pytest
 import torch
 import warp as wp
 from isaaclab_newton.physics import MJWarpSolverCfg, NewtonCfg
 from isaaclab_newton.renderers import NewtonWarpRendererCfg
+from isaaclab_newton.sim.schemas import NewtonSDFCollisionCfg
+from newton import Mesh
+
+from pxr import Usd, UsdGeom, UsdPhysics
 
 import isaaclab.sim as sim_utils
 from isaaclab.assets import RigidObjectCfg
@@ -58,7 +58,8 @@ class _MeshVariantCameraSceneCfg(_MeshVariantSceneCfg):
 
 
 @pytest.mark.isaacsim_ci
-def test_write_mesh_variant_updates_selected_environment() -> None:
+@pytest.mark.parametrize("root_body", [False, True])
+def test_write_mesh_variant_updates_selected_environment(tmp_path, root_body: bool) -> None:
     """Switch collision geometry and inertia through the rigid-object API."""
     sim_cfg = SimulationCfg(
         device="cuda:0",
@@ -67,8 +68,32 @@ def test_write_mesh_variant_updates_selected_environment() -> None:
     )
     with build_simulation_context(sim_cfg=sim_cfg, add_ground_plane=True) as sim:
         sim._app_control_on_stop_handle = None
-        scene = InteractiveScene(_MeshVariantSceneCfg(num_envs=2, env_spacing=2.0))
+        cfg = _MeshVariantSceneCfg(num_envs=2, env_spacing=2.0)
+        for index, spawn in enumerate(cfg.object.spawn.assets_cfg):
+            path = tmp_path / f"mesh_body_{index}.usda"
+            stage = Usd.Stage.CreateNew(str(path))
+            root = UsdGeom.Xform.Define(stage, "/Object").GetPrim()
+            stage.SetDefaultPrim(root)
+            body_path = "/Object" if root_body else f"/Object/Body_{index}"
+            body = UsdGeom.Xform.Define(stage, body_path).GetPrim()
+            UsdPhysics.RigidBodyAPI.Apply(body)
+            UsdPhysics.MassAPI.Apply(body)
+            mesh = Mesh.create_box(*([0.01 * (index + 1)] * 3))
+            shape = UsdGeom.Mesh.Define(stage, body_path + "/Collision")
+            shape.GetPointsAttr().Set(mesh.vertices.tolist())
+            shape.GetFaceVertexIndicesAttr().Set(mesh.indices.tolist())
+            shape.GetFaceVertexCountsAttr().Set([3] * (len(mesh.indices) // 3))
+            UsdPhysics.CollisionAPI.Apply(shape.GetPrim())
+            stage.GetRootLayer().Save()
+            spawn.usd_path = str(path)
+            if index == 0:
+                spawn.mesh_collision_props = {
+                    body_path.removeprefix("/Object") + "/Collision": [NewtonSDFCollisionCfg(sdf_max_resolution=64)]
+                }
+        scene = InteractiveScene(cfg)
         sim.register_interactive_scene(scene)
+        source = "/World/envs/env_0/Object" + ("" if root_body else "/Body_0") + "/Collision"
+        assert sim.stage.GetPrimAtPath(source).GetAttribute("newton:sdfMaxResolution").Get() == 64
         sim.reset()
 
         asset = scene["object"]
