@@ -387,6 +387,7 @@ class FactoryVisionEnvCfg(FrankaFactoryStateTeacherEnvCfg):
 
     def __post_init__(self) -> None:
         super().__post_init__()
+        self.events.reset_strategies.params["success_metric_name"] = "Metrics/Visual_ResetSuccessRate"
         scene = self.scene
         legacy_scene = scene.copy()
         legacy_resets = self.events.reset_strategies.copy()

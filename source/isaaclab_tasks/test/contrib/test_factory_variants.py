@@ -1322,8 +1322,8 @@ def test_accumulator_reports_adaptive_cell_probabilities(empty_margin: bool) -> 
     torch.testing.assert_close(actual.sum(dim=0), expected_columns)
 
 
-@pytest.mark.parametrize("guided", [False, True])
-def test_accumulator_success_grid_pools_outcomes_by_label_and_asset(guided) -> None:
+@pytest.mark.parametrize("mode", ["foveated", "depth", "guided"])
+def test_accumulator_success_grid_pools_outcomes_by_label_and_asset(mode) -> None:
     """Keep controller histories separate, blank unmeasured cells, and weight measured bank states equally."""
     cfg = SimpleNamespace(
         params={
@@ -1332,8 +1332,16 @@ def test_accumulator_success_grid_pools_outcomes_by_label_and_asset(guided) -> N
             "state_table_size": 6,
             "sampling": SamplerCfg(),
             "success_monitor_cfg": SuccessMonitorCfg(),
+            "report": True,
         }
     )
+    if mode == "foveated":
+        pytest.importorskip("isaaceye", reason="Foveated AlphaNIST requires the alphanist extra")
+        from isaaclab_tasks.utils import resolve_task_config
+
+        task, _ = resolve_task_config("IsaacEye-AlphaNIST-Foveated-Franka", None, overrides=[])
+        cfg.params = {**task.events.reset_strategies.params, **cfg.params}
+    guided = mode == "guided"
     env = SimpleNamespace(
         num_envs=1,
         device="cpu",
@@ -1353,14 +1361,17 @@ def test_accumulator_success_grid_pools_outcomes_by_label_and_asset(guided) -> N
         if guided
         else ("Metrics/Visual_ResetSuccessRate",)
     )
-    bank.enable_prediction_sampling(names, 0.5)
+    if mode == "foveated":
+        bank(env, torch.empty(0, dtype=torch.long), **cfg.params)
+    else:
+        bank.enable_prediction_sampling(names, 0.5)
     bank.success_monitor.success_update(
         torch.tensor([0, 0, 0, 1, 2, 4, 4, 5, 5]),
         torch.tensor([1, 1, 0, 0, 1, 1, 0, 0, 0]),
     )
     if guided:
         bank.success_monitor.success_update(torch.tensor([6, 8, 8, 9, 9]), torch.tensor([0, 1, 0, 1, 1]))
-    bank(env, torch.empty(0, dtype=torch.long), **cfg.params, report=True)
+    bank(env, torch.empty(0, dtype=torch.long), **cfg.params)
 
     heatmaps = env.extras["heatmap"]
     assert set(heatmaps) == {"Metrics/ResetProbs", *names}

@@ -34,6 +34,7 @@ class variant_reset_accumulator(ManagerTermBase):
 
     All envs share a single table of validated states stored in
     env-origin-relative coordinates, so any env can be reset to any stored state.
+    ``success_metric_name`` selects the single-controller heatmap and its ``_Mean`` scalar.
     """
 
     def __init__(self, cfg, env):
@@ -67,7 +68,7 @@ class variant_reset_accumulator(ManagerTermBase):
         self._num_variants = 1
         self._variant_ids = torch.zeros(env.num_envs, dtype=torch.int32, device=env.device)
         self.cell_probabilities = torch.full((1, 1), torch.nan, device=env.device)
-        self.success_metric_names = ("Metrics/ResetSuccessRate",)
+        self.success_metric_names = (cfg.params.get("success_metric_name", "Metrics/ResetSuccessRate"),)
 
         self._success_monitor_cfg: SuccessMonitorCfg = cfg.params["success_monitor_cfg"]
         self.monitor_success_rate: torch.Tensor | None = None
@@ -92,6 +93,7 @@ class variant_reset_accumulator(ManagerTermBase):
         variant_context: str = "assembly_variants",
         report: bool = False,
         monitor_exclude_terms: list[str] | tuple[str, ...] = (),
+        success_metric_name: str = "Metrics/ResetSuccessRate",
     ):
         if env_ids is None or isinstance(env_ids, slice):
             env_ids = torch.arange(env.num_envs, device=env.device)[env_ids if env_ids is not None else slice(None)]
