@@ -95,6 +95,7 @@ class SharedDecoderPPO(PPO):
         """Sample from the selected path and retain its actual behavior likelihood."""
         if self._state_episode_mask is None:
             self._state_episode_mask = torch.rand(obs.batch_size[0], device=self.device) < self.state_rollout_prob
+        self.reset_accumulator.policy_branch = self._state_episode_mask
         routed_obs = self._with_branch(obs)
         actions = super().act(routed_obs)
         # Rollout parameters and normalization are fixed, giving a stable target for all PPO epochs.
@@ -221,8 +222,6 @@ class SharedDecoderPPO(PPO):
         result = dict(zip(names, metrics.tolist()))
         for branch, name in enumerate(("visual", "state")):
             result[f"{name}_episodes"] = counts[branch, 0].item()
-            if counts[branch, 0] > 0:
-                result[f"{name}_success_rate"] = (counts[branch, 1] / counts[branch, 0]).item()
         result["state_rollout_fraction"] = (counts[1, 2] / counts[:, 2].sum().clamp_min(1)).item()
         result["state_rollout_probability"] = self.state_rollout_prob
         result["alignment_weight"] = alignment_weight
@@ -257,7 +256,9 @@ class SharedDecoderPPO(PPO):
         obs = obs.copy()
         obs[POLICY_BRANCH] = torch.zeros(env.num_envs, 1, device=device)
         obs[STATE_LATENT_TARGET] = torch.zeros(env.num_envs, cfg["actor"]["latent_dim"], device=device)
-        return PPO.construct_algorithm(obs, env, cfg, device)
+        algorithm = PPO.construct_algorithm(obs, env, cfg, device)
+        algorithm.reset_accumulator = env.unwrapped.event_manager.get_term_cfg("reset_strategies").func
+        return algorithm
 
     def _with_branch(self, obs: TensorDict) -> TensorDict:
         routed = obs.copy()

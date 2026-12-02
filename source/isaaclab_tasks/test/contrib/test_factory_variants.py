@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import copy
 import inspect
-import re
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -308,7 +307,18 @@ def _shared_decoder_algorithm(
     config = cfg.to_dict()
     config["multi_gpu"] = None
     algorithm = SharedDecoderPPO.construct_algorithm(
-        obs, SimpleNamespace(num_envs=4, num_actions=8 if decision_aware else 2), config, "cpu"
+        obs,
+        SimpleNamespace(
+            num_envs=4,
+            num_actions=8 if decision_aware else 2,
+            unwrapped=SimpleNamespace(
+                event_manager=SimpleNamespace(
+                    get_term_cfg=lambda _: SimpleNamespace(func=SimpleNamespace(policy_branch=None))
+                )
+            ),
+        ),
+        config,
+        "cpu",
     )
     algorithm._state_episode_mask = torch.tensor([False, False, True, True])
     return algorithm, obs
@@ -1483,6 +1493,7 @@ def test_accumulator_soft_balances_and_removes_precollection_terms(monkeypatch) 
         event_manager=SimpleNamespace(get_term_cfg=lambda name: SimpleNamespace(func=variants)),
     )
     accumulator = variant_reset_accumulator.__new__(variant_reset_accumulator)
+    accumulator.policy_branch = None
     accumulator._variant_context_name = "assembly_variants"
     accumulator._tag_term_name = "reset_strategies"
     accumulator._state_target_size = 3
@@ -1521,6 +1532,7 @@ def test_accumulator_soft_balances_and_removes_precollection_terms(monkeypatch) 
 def test_accumulator_reports_adaptive_cell_probabilities() -> None:
     """Report the effective curriculum distribution instead of flattening every grid cell."""
     accumulator = variant_reset_accumulator.__new__(variant_reset_accumulator)
+    accumulator.policy_branch = None
     accumulator.state_cell_indices = torch.arange(6).repeat_interleave(4)
     weights = torch.tensor([20.0, 1.0, 1.0, 1.0] * 6)
     weights[4:8] = 1.0
@@ -1588,6 +1600,7 @@ def test_accumulator_reports_adaptive_cell_probabilities() -> None:
 def test_accumulator_samples_with_empty_reset_cells(cell_indices: list[int]) -> None:
     """Empty reset cells, rows, or variant columns must not make probabilities nonfinite."""
     accumulator = variant_reset_accumulator.__new__(variant_reset_accumulator)
+    accumulator.policy_branch = None
     accumulator._num_cells = 4
     accumulator.state_cell_indices = torch.tensor(cell_indices)
     accumulator.cell_probabilities = torch.empty((2, 2))
@@ -1609,6 +1622,7 @@ def test_accumulator_samples_with_empty_reset_cells(cell_indices: list[int]) -> 
 def test_accumulator_success_grid_pools_outcomes_by_label_and_asset() -> None:
     """Compute each grid cell from the episodes actually measured in that cell."""
     accumulator = variant_reset_accumulator.__new__(variant_reset_accumulator)
+    accumulator.policy_branch = None
     accumulator.state_cell_indices = torch.tensor([0, 0, 1, 2, 3, 3])
     accumulator._num_cells = 4
     accumulator.cell_success_rate = torch.empty((2, 2))
@@ -1642,6 +1656,7 @@ def test_accumulator_success_monitor_tracks_every_state_slot() -> None:
             self.success_rate = torch.zeros(num_partitions * partition_size, device=device)
 
     accumulator = variant_reset_accumulator.__new__(variant_reset_accumulator)
+    accumulator.policy_branch = None
     accumulator.precollecting_phase = False
     accumulator._requested_reset_assets = []
     accumulator.reset_assets = []
@@ -1661,11 +1676,53 @@ def test_accumulator_success_monitor_tracks_every_state_slot() -> None:
     assert "synchronize" not in variant_reset_accumulator.__dict__
 
 
-def test_accumulator_exposes_only_the_requested_metric_schema() -> None:
-    """Keep reset reporting to two grids and one scalar curve."""
-    source = inspect.getsource(variant_reset_accumulator.__call__)
-    metrics = set(re.findall(r"Metrics/[A-Za-z_/]+", source))
-    assert metrics == {"Metrics/ResetSuccessRate", "Metrics/ResetProbs", "Metrics/success_rate"}
+def test_accumulator_tracks_state_and_visual_outcomes_without_changing_sampling(monkeypatch) -> None:
+    """The same bank slot has independent reporting histories, with unchanged SGS outcomes."""
+    from isaaclab_tasks.utils.success_monitor import SuccessMonitor
+
+    cfg = SuccessMonitorCfg(class_type=SuccessMonitor, monitored_history_len=3)
+    accumulator = variant_reset_accumulator.__new__(variant_reset_accumulator)
+    accumulator.precollecting_phase = False
+    accumulator._requested_reset_assets = accumulator.reset_assets = []
+    accumulator.state_data = torch.empty((4, 0))
+    accumulator.state_cell_indices = torch.arange(4)
+    accumulator.sampled_slots = torch.tensor([0, 0, 1, 1, 3, 3])
+    accumulator.sampled_cells = accumulator.sampled_slots.clone()
+    accumulator.policy_branch = torch.tensor([False, True, False, True, False, True])
+    accumulator.policy_success_monitor = None
+    accumulator._success_monitor_cfg = cfg
+    accumulator.success_monitor = SuccessMonitor(cfg, 1, 4, "cpu")
+    accumulator._num_cells = 4
+    accumulator._num_variants = 2
+    accumulator.state_tag_names = ["reset_a", "reset_b"]
+    accumulator.variant_names = ("asset_a", "asset_b")
+    accumulator.cell_success_rate = torch.empty((2, 2))
+    accumulator.cell_probabilities = torch.full((2, 2), 0.25)
+    accumulator._sampler = SimpleNamespace()
+    accumulator._sample_marginally_balanced = lambda n: (None, torch.zeros(n, dtype=torch.long))
+    successes = torch.tensor([True, False, True, True, False, True])
+    env = SimpleNamespace(
+        num_envs=6,
+        device="cpu",
+        extras={},
+        termination_manager=SimpleNamespace(
+            get_term_cfg=lambda _: SimpleNamespace(func=SimpleNamespace(is_success=successes))
+        ),
+    )
+    monkeypatch.setattr(reset_state, "set_reset_state", lambda *args, **kwargs: None)
+    accumulator(env, torch.arange(6), [], {}, 4, cfg, SamplerCfg(), report=True)
+    torch.testing.assert_close(accumulator.success_monitor.success_size, torch.tensor([2, 2, 0, 2]))
+    torch.testing.assert_close(accumulator.success_monitor.success_rate, torch.tensor([0.5, 1.0, 0.0, 0.5]))
+    heatmaps = env.extras["heatmap"]
+    assert "Metrics/ResetSuccessRate" not in heatmaps
+    for name, expected in (
+        ("Metrics/Visual_ResetSuccessRate", [[1, 1], [0, 0]]),
+        ("Metrics/State_ResetBankSuccessRate", [[0, 1], [0, 1]]),
+    ):
+        data = heatmaps[name]
+        torch.testing.assert_close(data["numerator"], torch.tensor(expected, dtype=torch.float))
+        torch.testing.assert_close(data["denominator"], torch.tensor([[1, 1], [0, 1]], dtype=torch.float))
+        assert data["mean_metric"] == name + "_Mean"
 
 
 @pytest.mark.parametrize(

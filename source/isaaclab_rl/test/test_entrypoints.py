@@ -303,6 +303,7 @@ def test_rsl_wandb_logger_uploads_environment_heatmap(monkeypatch) -> None:
             extras={
                 "heatmap": {
                     "Metrics/ResetSuccessRate": {
+                        "mean_metric": "Metrics/ResetSuccessRate_Mean",
                         "values": torch.tensor([[0.25, 0.75], [float("nan"), 1.0]]),
                         "x_labels": ("asset_a", "asset_b"),
                         "y_labels": ("reset_a", "reset_b"),
@@ -330,13 +331,15 @@ def test_rsl_wandb_logger_uploads_environment_heatmap(monkeypatch) -> None:
     assert logged["payload"] == {
         "Metrics/ResetProbs": "wandb-image",
         "Metrics/ResetSuccessRate": "wandb-image",
+        "Metrics/ResetSuccessRate_Mean": pytest.approx(2.0 / 3.0),
     }
     assert logged["x_labels"] == ["asset_a", "asset_b"]
     assert logged["y_labels"] == ["reset_a", "reset_b"]
 
     logger.log(it=251)
     assert logged["base_iteration"] == 251
-    assert logged["step"] == 250
+    assert logged["step"] == 251
+    assert logged["payload"] == {"Metrics/ResetSuccessRate_Mean": pytest.approx(2.0 / 3.0)}
 
 
 def test_rsl_wandb_logger_renders_count_heatmap(monkeypatch) -> None:

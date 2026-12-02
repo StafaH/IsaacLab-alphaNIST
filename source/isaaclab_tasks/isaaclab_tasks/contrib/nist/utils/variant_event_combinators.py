@@ -73,6 +73,8 @@ class variant_reset_accumulator(ManagerTermBase):
         self._success_monitor_cfg: SuccessMonitorCfg = cfg.params["success_monitor_cfg"]
         self.monitor_success_rate: torch.Tensor | None = None
         self.success_monitor = None
+        self.policy_branch: torch.Tensor | None = None
+        self.policy_success_monitor = None
         self._sampler: Sampler | None = None
         mixture = float(cfg.params.get("uniform_cell_mix", 0.0))
         if not 0.0 <= mixture <= 1.0:
@@ -120,6 +122,11 @@ class variant_reset_accumulator(ManagerTermBase):
             self.success_monitor = monitor_cfg.class_type(monitor_cfg, 1, n_slots, env.device)
             self.monitor_success_rate = self.success_monitor.success_rate
 
+        # Reporting histories are separate from the unchanged pooled SGS curriculum.
+        if self.policy_branch is not None and self.policy_success_monitor is None:
+            monitor_cfg = self._success_monitor_cfg
+            self.policy_success_monitor = monitor_cfg.class_type(monitor_cfg, 2, len(self.state_data), env.device)
+
         progress = env.termination_manager.get_term_cfg("progress_context").func
         monitor_ids = env_ids
         if env_ids.numel() > 0 and monitor_exclude_terms:
@@ -133,6 +140,9 @@ class variant_reset_accumulator(ManagerTermBase):
             monitor_ids = monitor_ids[self.sampled_slots[monitor_ids] >= 0]
         if monitor_ids.numel() > 0:
             self.success_monitor.success_update(self.sampled_slots[monitor_ids], progress.is_success[monitor_ids])
+            if self.policy_branch is not None:
+                slots = self.sampled_slots[monitor_ids] + self.policy_branch[monitor_ids].long() * len(self.state_data)
+                self.policy_success_monitor.success_update(slots, progress.is_success[monitor_ids])
 
         if hasattr(self, "cell_completed_steps") and env_ids.numel():
             completed = env_ids[self.sampled_slots[env_ids] >= 0]
@@ -192,6 +202,27 @@ class variant_reset_accumulator(ManagerTermBase):
                     "vmax": 1.0 / max(self.cell_probabilities.shape),
                 },
             }
+
+            if self.policy_branch is not None:
+                env.extras["heatmap"].pop("Metrics/ResetSuccessRate")
+                monitor = self.policy_success_monitor
+                successes = monitor.success_buf.sum(dim=1).view(2, -1)
+                episodes = monitor.success_size.to(successes.dtype).view_as(successes)
+                cells = self.state_cell_indices.expand(2, -1)
+                counts = successes.new_zeros((2, self._num_cells)).scatter_add_(1, cells, successes)
+                totals = episodes.new_zeros((2, self._num_cells)).scatter_add_(1, cells, episodes)
+                for branch, name in enumerate(
+                    ("Metrics/Visual_ResetSuccessRate", "Metrics/State_ResetBankSuccessRate")
+                ):
+                    env.extras["heatmap"][name] = {
+                        "numerator": counts[branch].view_as(self.cell_success_rate),
+                        "denominator": totals[branch].view_as(self.cell_success_rate),
+                        "mean_metric": name + "_Mean",
+                        "x_labels": self.variant_names,
+                        "y_labels": tuple(self.state_tag_names),
+                        "color_label": "Success rate",
+                        "vmax": 1.0,
+                    }
 
             if hasattr(self, "cell_episode_starts"):
                 for name, values in (

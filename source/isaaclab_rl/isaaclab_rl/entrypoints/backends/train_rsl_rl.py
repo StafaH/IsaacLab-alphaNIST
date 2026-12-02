@@ -117,10 +117,10 @@ class _HeatmapLogger:
     def log(self, *args, **kwargs) -> None:
         self._logger.log(*args, **kwargs)
         iteration = kwargs["it"] if "it" in kwargs else args[0]
-        if iteration % self._INTERVAL:
-            return
-
+        render_images = iteration % self._INTERVAL == 0
         heatmaps = self._env.unwrapped.extras.get("heatmap", {})
+        if not render_images:
+            heatmaps = {tag: data for tag, data in heatmaps.items() if "mean_metric" in data}
         if not heatmaps:
             return
         heatmap_values = _resolve_heatmap_values(heatmaps)
@@ -133,6 +133,10 @@ class _HeatmapLogger:
         images = {}
         for tag, data in heatmaps.items():
             values = heatmap_values[tag].detach().float().cpu()
+            if "mean_metric" in data:
+                images[data["mean_metric"]] = float(values.nanmean())
+            if not render_images:
+                continue
             if values.ndim != 2:
                 raise ValueError(f"Heatmap '{tag}' must be two-dimensional, got shape {tuple(values.shape)}.")
             x_labels, y_labels = data.get("x_labels"), data.get("y_labels")
