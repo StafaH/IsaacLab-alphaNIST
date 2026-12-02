@@ -18,6 +18,7 @@ from isaaclab.controllers import DifferentialIKController, DifferentialIKControl
 from isaaclab.managers import EventTermCfg, ManagerTermBase, SceneEntityCfg
 from isaaclab.utils import math as math_utils
 
+from ..assembly_keypoints import ParallelGripperKinematicsCfg
 from ..assembly_profile import UniformPoseNoise
 from ..assembly_profile_cfg import UniformPoseNoiseCfg
 from ..assembly_variants import ASSEMBLY_VARIANT_NAMES
@@ -288,6 +289,7 @@ def grasp_variant_held_asset(
     collision_cfg: CollisionAnalyzerCfg,
     gripper_grasp_offset: Offset,
     flexible_angle: bool = True,
+    gripper_kinematics: ParallelGripperKinematicsCfg | None = None,
 ) -> None:
     """Fit the jaws around the sampled part, including its actual orientation and lateral offset."""
     robot: Articulation = env.scene[robot_cfg.name]
@@ -302,12 +304,25 @@ def grasp_variant_held_asset(
     points = math_utils.transform_points(points, held_pos, held_quat)
     aperture = points[:, :, 1].abs().amax(dim=1, keepdim=True) * 1.05
     limits = robot.data.joint_pos_limits.torch[env_ids][:, robot_cfg.joint_ids]
-    minimum = aperture.clamp(min=limits[:, :, 0], max=limits[:, :, 1])
-    joint_pos = (
-        torch.lerp(minimum, limits[:, :, 1], torch.rand((len(env_ids), 1), device=env.device))
-        if flexible_angle
-        else minimum
-    )
+    if gripper_kinematics is not None and gripper_kinematics.link_length:
+        # Convert every linked joint limit into the driven joint's coordinates before fitting the jaws.
+        multipliers = limits.new_tensor(gripper_kinematics.joint_multipliers)
+        driven_limits = limits / multipliers[None, :, None]
+        lower = driven_limits.amin(dim=2).amax(dim=1, keepdim=True)
+        upper = driven_limits.amax(dim=2).amin(dim=1, keepdim=True)
+        offset, length = gripper_kinematics.half_width_offset, gripper_kinematics.link_length
+        minimum = aperture.clamp(min=offset + length * lower.sin(), max=offset + length * upper.sin())
+        opening = (
+            torch.lerp(minimum, offset + length * upper.sin(), torch.rand_like(minimum)) if flexible_angle else minimum
+        )
+        joint_pos = torch.asin(((opening - offset) / length).clamp(-1.0, 1.0)).clamp(lower, upper) * multipliers
+    else:
+        minimum = aperture.clamp(min=limits[:, :, 0], max=limits[:, :, 1])
+        joint_pos = (
+            torch.lerp(minimum, limits[:, :, 1], torch.rand((len(env_ids), 1), device=env.device))
+            if flexible_angle
+            else minimum
+        )
 
     robot.write_joint_position_to_sim(joint_pos, robot_cfg.joint_ids, env_ids)  # type: ignore
 

@@ -61,7 +61,7 @@ from .camera_cfg import (
     FactoryColorRendererCfg,
     FactoryRendererCfg,
 )
-from .franka_factory_cfg import FrankaActionsCfg
+from .franka_factory_cfg import FrankaActionsCfg, RobotActionsCfg
 from .lab_bench_cfg import LAB_GROUND_CFG, LAB_LIGHTING_CFG, LAB_MOUNT_BOARD_CFG, LAB_TABLE_CFG, LAB_TASKBOARD_CENTER
 
 _VARIANT_SCENE = FactoryVariantSceneCfg()
@@ -327,6 +327,14 @@ class FactoryFixedGazeObservationsCfg(FactoryCameraObservationsCfg):
 
 @configclass
 class FactoryGazeActionsCfg(FrankaActionsCfg):
+    arm_action = preset(
+        default=RobotActionsCfg().default.arm_action,
+        rate_limited_gripper=RobotActionsCfg().rate_limited_gripper.arm_action,
+    )
+    gripper_action = preset(
+        default=RobotActionsCfg().default.gripper_action,
+        rate_limited_gripper=RobotActionsCfg().rate_limited_gripper.gripper_action,
+    )
     gaze = NistGazeActionCfg()
 
 
