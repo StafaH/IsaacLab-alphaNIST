@@ -14,7 +14,7 @@ import logging
 import os
 import platform
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import torch
 from packaging import version
@@ -337,6 +337,17 @@ def _run(args_cli: argparse.Namespace) -> None:
             report_activity("Wrapping environment")
             env = RslRlVecEnvWrapper(env, clip_actions=agent_cfg.clip_actions)
             report_activity(None)
+
+            if args_cli.distributed:
+                # Reset-bank generation can differ by more than NCCL's timeout across ranks.
+                # Wait on the CPU store before the runner starts its first GPU collective.
+                store, rank, world_size = next(torch.distributed.rendezvous("env://", timeout=timedelta(hours=2)))
+                ready = torch.distributed.PrefixStore(
+                    f"isaaclab/rsl_rl/env_ready/{os.getenv('TORCHELASTIC_RESTART_COUNT', '0')}", store
+                )
+                print(f"[INFO] Reset bank ready on rank {rank}; waiting for all {world_size} ranks.", flush=True)
+                ready.set(str(rank), "ready")
+                ready.wait([str(i) for i in range(world_size)], timedelta(hours=2))
 
             report_activity("Building policy")
             if agent_cfg.class_name == "OnPolicyRunner":
