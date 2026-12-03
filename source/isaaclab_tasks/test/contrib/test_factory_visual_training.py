@@ -1274,7 +1274,7 @@ def test_registered_depth_actor_uses_both_views_without_privileged_inputs(device
     )
     assert type(env).__name__ == "FrankaFactoryDepthEnvCfg"
     assert not env.compute_final_obs
-    assert runner.actor.distribution_cfg.class_name == "HeteroscedasticGaussianDistribution"
+    assert runner.actor.distribution_cfg.class_name.endswith(":SmoothHeteroscedasticGaussianDistribution")
     assert runner.actor.distribution_cfg.init_std == 1.0
     assert runner.actor.distribution_cfg.std_type == "log"
     assert runner.actor.distribution_cfg.std_range == (0.05, 2.0)
@@ -1624,7 +1624,7 @@ def test_registered_shared_recipe_disables_final_observations():
         "IsaacContrib-Factory-SharedDecoder-Franka", "rsl_rl_cfg_entry_point", overrides=[]
     )
     assert not env.compute_final_obs
-    assert runner.actor.distribution_cfg.class_name == "HeteroscedasticGaussianDistribution"
+    assert runner.actor.distribution_cfg.class_name.endswith(":SmoothHeteroscedasticGaussianDistribution")
     assert runner.actor.distribution_cfg.init_std == 1.0
     assert runner.actor.distribution_cfg.std_type == "log"
     assert runner.actor.distribution_cfg.std_range == (0.05, 2.0)
@@ -1835,6 +1835,13 @@ def test_finite_success_head_targets_and_fixed_bank_predictions(mode):
             algorithm.act(obs)
             if step == 0:
                 cached = algorithm.reset_observations.clone()
+                measured_noise = bank.policy_std.clone()
+                torch.testing.assert_close(
+                    measured_noise[bank.sampled_modes, bank.sampled_slots], algorithm.actor.output_std
+                )
+            elif step == 1:
+                # No new resets yet: trajectory noise must not overwrite reset-bank measurements.
+                torch.testing.assert_close(bank.policy_std, measured_noise, equal_nan=True)
             env.episode_length_buf.add_(1)
             # env 0 succeeds, env 1 fails early, env 2 times out. Other episodes continue.
             done = torch.tensor([True, True, True, False, False, False]) if step == 1 else torch.zeros(6).bool()

@@ -78,6 +78,7 @@ class variant_reset_accumulator(ManagerTermBase):
         self.sampled_modes = torch.zeros_like(self.sampled_slots)
         self.prediction_std_weight = 0.0
         self.state_probability: float | None = None
+        self.policy_std: torch.Tensor | None = None
 
     def __call__(
         self,
@@ -179,6 +180,33 @@ class variant_reset_accumulator(ManagerTermBase):
                     "vmax": 1.0,
                 }
                 log[f"{name}_Mean"] = mean
+            if self.policy_std is not None:
+                # Latest reset measurements, with each measured bank slot weighted equally.
+                observed = self.policy_std.isfinite().all(-1)
+                counts = self.state_data.new_zeros((self.num_modes, self._num_cells))
+                counts.scatter_add_(1, cells, observed.float())
+                for suffix, std in (
+                    ("ArmStd", self.policy_std[..., :7].mean(-1)),
+                    ("GripperStd", self.policy_std[..., 7]),
+                ):
+                    sums = torch.zeros_like(counts).scatter_add_(1, cells, std.nan_to_num())
+                    values = (sums / counts).view(self.num_modes, *self.cell_probabilities.shape)
+                    means = std.nan_to_num().sum(-1) / observed.sum(-1).clamp_min(1)
+                    for mode, success_name in enumerate(self.success_metric_names):
+                        branch = "Visual" if "Visual_" in success_name else "State"
+                        name = f"Policy/{branch}_ResetBank{suffix}"
+                        env.extras["heatmap"][name] = {
+                            "values": values[mode],
+                            "x_labels": self.variant_names,
+                            "y_labels": tuple(self.state_tag_names),
+                            "color_label": "Std at episode start (policy-action units)",
+                            "value_format": ".3f",
+                            "vmax": std[mode].nan_to_num().max().clamp_min(1e-3),
+                        }
+                        log[f"{name}_Mean"] = torch.where(observed[mode].any(), means[mode], torch.nan)
+                for mode, success_name in enumerate(self.success_metric_names):
+                    branch = "Visual" if "Visual_" in success_name else "State"
+                    log[f"Policy/{branch}_ResetBankStd_Coverage"] = observed[mode].float().mean()
             env.extras.setdefault("log", {}).update(log)
 
     def _precollect(self, env: ManagerBasedRLEnv, reset_term: EventTermCfg) -> None:
@@ -302,6 +330,21 @@ class variant_reset_accumulator(ManagerTermBase):
         mean = history.sum(-1) / count
         variance = history.square().sum(-1) / count - mean.square()
         self.prediction_std[rows] = variance.clamp_min(0).sqrt()
+
+    def record_policy_std(self, slots: torch.Tensor, modes: torch.Tensor, std: torch.Tensor) -> None:
+        """Record latest reset-action std per bank slot and controller, averaging duplicate starts.
+
+        Values are in normalized policy-action units, before the controller's action scaling.
+        Only episode-start observations belong here. Unvisited slots remain NaN, and the
+        existing heatmaps report this rank's bank, just like the success measurements.
+        """
+        if slots.numel() == 0:
+            return
+        if self.policy_std is None:
+            self.policy_std = std.new_full((self.num_modes, len(self.state_data), std.shape[-1]), torch.nan)
+        rows, inverse, counts = (modes * len(self.state_data) + slots).unique(return_inverse=True, return_counts=True)
+        sums = std.new_zeros((len(rows), std.shape[-1])).index_add_(0, inverse, std)
+        self.policy_std.view(-1, std.shape[-1])[rows] = sums / counts[:, None]
 
     def _sample_marginally_balanced(self, num_samples: int) -> tuple[torch.Tensor, torch.Tensor]:
         """Balance label and asset marginals without flattening their joint curriculum."""

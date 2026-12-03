@@ -711,6 +711,35 @@ def test_simba_model_combines_flattened_scene_mlp_with_residual_head() -> None:
     torch.testing.assert_close(torch.jit.script(model.as_jit())(state, observations["perception"]), model(observations))
 
 
+@pytest.mark.parametrize("std_type,init_std,bounds", [("log", 1.0, (0.001, 2.0)), ("scalar", 0.1, (0.002, 0.5))])
+def test_smooth_policy_std_initialization_and_recovery(std_type, init_std, bounds) -> None:
+    """Both tails keep an effective gradient; initialization and Gaussian likelihood use the mapped std."""
+    from isaaclab_tasks.contrib.nist.config.agents.models import SmoothHeteroscedasticGaussianDistribution
+
+    distribution = SmoothHeteroscedasticGaussianDistribution(2, init_std, bounds, std_type)
+    head = SimBaNetwork(3, distribution.input_dim, 8, num_blocks=0).double()
+    distribution.init_mlp_weights(head)
+    distribution.update(head(torch.randn(4, 3, dtype=torch.float64)))
+    torch.testing.assert_close(distribution.std, torch.full((4, 2), init_std, dtype=torch.float64))
+    raw = torch.tensor([-1000.0, -20.0, 0.0, 20.0, 1000.0], dtype=torch.float64).repeat(2, 1).T
+    raw.requires_grad_()
+    output = torch.stack((torch.zeros_like(raw), raw), dim=-2)
+    distribution.update(output)
+    before = distribution.std.detach().clone()
+    assert torch.all((before > bounds[0]) & (before < bounds[1]))
+    # Centered actions with positive advantage should narrow the distribution even past the old cutoff.
+    loss = -distribution.log_prob(torch.zeros_like(raw)).sum()
+    loss.backward()
+    assert torch.isfinite(raw.grad).all() and (raw.grad > 0).all()
+    optimizer = torch.optim.Adam([raw], lr=0.1)
+    optimizer.step()
+    distribution.update(torch.stack((torch.zeros_like(raw), raw), dim=-2))
+    assert (distribution.std < before).all()
+    torch.testing.assert_close(distribution.deterministic_output(output), torch.zeros_like(raw))
+    with pytest.raises(ValueError, match="min < initial < max"):
+        SmoothHeteroscedasticGaussianDistribution(2, bounds[1], bounds, std_type)
+
+
 def test_simba_model_accepts_custom_encoder() -> None:
     """Keep the SimBa head independent of the observation encoder implementation."""
 
@@ -1385,6 +1414,25 @@ def test_accumulator_success_grid_pools_outcomes_by_label_and_asset(mode) -> Non
         torch.testing.assert_close(state["values"], torch.tensor([[0.0, 0.5], [1.0, torch.nan]]), equal_nan=True)
         assert env.extras["log"]["Metrics/State_ResetBankSuccessRate_Mean"] == pytest.approx(0.5)
 
+    std = torch.tensor([0.2, 0.6, 0.8, 0.1])[:, None].expand(-1, 8).clone()
+    std[:, 7] = 1.5
+    bank.record_policy_std(torch.tensor([0, 0, 1, 2]), torch.zeros(4, dtype=torch.long), std)
+    if guided:
+        bank.record_policy_std(torch.tensor([0]), torch.tensor([1]), torch.full((1, 8), 1.7))
+    bank(env, torch.empty(0, dtype=torch.long), **cfg.params)
+    arm = env.extras["heatmap"]["Policy/Visual_ResetBankArmStd"]
+    torch.testing.assert_close(arm["values"], torch.tensor([[0.6, 0.1], [torch.nan, torch.nan]]), equal_nan=True)
+    assert arm["x_labels"] == ("peg", "nut") and arm["y_labels"] == ("pick", "grasp")
+    assert env.extras["log"]["Policy/Visual_ResetBankArmStd_Mean"] == pytest.approx(1.3 / 3)
+    assert env.extras["log"]["Policy/Visual_ResetBankGripperStd_Mean"] == pytest.approx(1.5)
+    assert env.extras["log"]["Policy/Visual_ResetBankStd_Coverage"] == 0.5
+    if guided:
+        assert env.extras["log"]["Policy/State_ResetBankArmStd_Mean"] == pytest.approx(1.7)
+    # Refresh replaces previous measurements; repeat sampling must not increase a slot's weight.
+    bank.record_policy_std(torch.tensor([0]), torch.tensor([0]), torch.full((1, 8), 0.2))
+    bank(env, torch.empty(0, dtype=torch.long), **cfg.params)
+    assert env.extras["heatmap"]["Policy/Visual_ResetBankArmStd"]["values"][0, 0] == pytest.approx(0.5)
+
 
 def test_accumulator_success_monitor_tracks_every_state_slot() -> None:
     """Give every stored pose an independent curriculum history."""
@@ -1548,7 +1596,7 @@ def test_training_composition_keeps_state_and_backend_independent_of_vision():
             env, agent = resolve_task_config(
                 "IsaacContrib-Factory-ControllerAware-Franka", "rsl_rl_cfg_entry_point", overrides=[]
             )
-            assert agent.actor.distribution_cfg.class_name == "HeteroscedasticGaussianDistribution"
+            assert agent.actor.distribution_cfg.class_name.endswith(":SmoothHeteroscedasticGaussianDistribution")
             assert agent.actor.distribution_cfg.std_type == "log"
             assert not hasattr(env.observations, "vision")
             scalar_env, scalar_agent = resolve_task_config(

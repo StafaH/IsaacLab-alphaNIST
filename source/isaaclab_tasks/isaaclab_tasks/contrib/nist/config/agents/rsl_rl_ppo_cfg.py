@@ -85,10 +85,16 @@ class FactoryVariantPPORunnerCfg(FactoryPPORunnerCfg):
     actor = SimBaModelCfg(
         distribution_cfg=preset(
             default=RslRlMLPModelCfg.HeteroscedasticGaussianDistributionCfg(
-                init_std=1.0, std_type="log", std_range=(0.05, 2.0)
+                class_name="isaaclab_tasks.contrib.nist.config.agents.models:SmoothHeteroscedasticGaussianDistribution",
+                init_std=1.0,
+                std_type="log",
+                std_range=(0.05, 2.0),
             ),
             state_dependent_std=RslRlMLPModelCfg.HeteroscedasticGaussianDistributionCfg(
-                init_std=1.0, std_type="log", std_range=(0.05, 2.0)
+                class_name="isaaclab_tasks.contrib.nist.config.agents.models:SmoothHeteroscedasticGaussianDistribution",
+                init_std=1.0,
+                std_type="log",
+                std_range=(0.05, 2.0),
             ),
             scalar_std=RslRlMLPModelCfg.GaussianDistributionCfg(init_std=1.0, std_type="scalar"),
         ),

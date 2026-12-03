@@ -100,10 +100,10 @@ class SuccessPPO(PPO):
         if self.prediction_std_weight:
             # Cache the first genuine reset observation for each slot. Reuse it forever: no camera render,
             # physics replay, evolving trajectory observation, or changing observation history in the STD score.
-            ids = (self.env.episode_length_buf == 0).nonzero().flatten()
-            slots = self.reset_sampler.sampled_slots[ids]
+            reset_ids = (self.env.episode_length_buf == 0).nonzero().flatten()
+            slots = self.reset_sampler.sampled_slots[reset_ids]
             order = slots.argsort(stable=True)
-            ids, slots = ids[order], slots[order]
+            ids, slots = reset_ids[order], slots[order]
             first = torch.ones_like(slots, dtype=torch.bool)
             first[1:] = slots[1:] != slots[:-1]
             first &= ~self.reset_observed[slots]
@@ -111,7 +111,15 @@ class SuccessPPO(PPO):
             for group in self.reset_observations.keys():
                 self.reset_observations[group][slots] = obs[group][ids]
             self.reset_observed[slots] = True
-        return super().act(obs)
+        actions = super().act(obs)
+        if self.prediction_std_weight:
+            # Observe the behavior distribution at actual resets; no additional actor/camera pass.
+            self.reset_sampler.record_policy_std(
+                self.reset_sampler.sampled_slots[reset_ids],
+                self.reset_sampler.sampled_modes[reset_ids],
+                self.actor.output_std[reset_ids].detach(),
+            )
+        return actions
 
     def process_env_step(self, obs, rewards, dones, extras):
         if self.prediction_std_weight:
