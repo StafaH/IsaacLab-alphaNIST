@@ -2,13 +2,10 @@ AlphaNIST evaluation
 ====================
 
 This snapshot contains the Factory variant task, its checkpoint, and its local Franka robot. It runs on Isaac Lab
-``main`` with Newton ``14e6321`` and MuJoCo and MuJoCo Warp 4.1 (Isaac Lab PR #9270), pinned in ``pyproject.toml`` and
-``uv.lock``. The private Newton and MuJoCo Warp forks are no longer needed: MuJoCo Warp 4.1 includes the equality reset
-fix, and Newton includes the body variants. RSL-RL is ``rsl-rl-lib-extras`` 6; the camera tasks' visual PPO and oracle
-distillation still need the deferred normalization of the earlier RSL-RL fork.
-
-The task also has an MDP2 counterpart, ``Isaac-Factory-Variant-Franka-MDP2``, in
-``source/isaaclab_tasks_experimental/isaaclab_tasks_experimental/mdp2/nist``.
+``main`` with Newton ``838ddf5`` and MuJoCo and MuJoCo Warp 4.1, pinned in ``pyproject.toml`` and ``uv.lock``. The
+private Newton and MuJoCo Warp forks are no longer needed: MuJoCo Warp 4.1 includes the equality reset fix, and Newton
+includes the body variants. RSL-RL is ``rsl-rl-lib-extras`` 6; the camera tasks' visual PPO and oracle distillation
+still need the deferred normalization of the earlier RSL-RL fork.
 
 Install
 -------
