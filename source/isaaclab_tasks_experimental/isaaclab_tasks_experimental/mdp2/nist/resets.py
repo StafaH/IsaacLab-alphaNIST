@@ -62,6 +62,10 @@ STRATEGIES = (
 GRASP_OFFSET = PANDA_HAND.gripper_center_grasp_point
 """Grasp frame of the gripper in the hand frame."""
 
+MIN_SETTLED_POSES = 32
+"""Resting poses of the held part per variant that ``start_pick`` draws from. MDP1 keeps one per world of a variant,
+too few for a reliable draw at a few worlds per variant."""
+
 
 def variant_groups(ctx: TermContext) -> torch.Tensor:
     """Group the worlds by assembly variant: the scene clones the board, fixed, and held variant ``i`` together."""
@@ -328,33 +332,31 @@ class _Proposer:
 
     def _settle(self) -> torch.Tensor:
         """Drop the held part of every world onto the table with the other bodies lifted away, and keep where each
-        comes to rest, pooled per variant."""
+        comes to rest, pooled per variant: at least :data:`MIN_SETTLED_POSES` per variant, in as many drops."""
         sim = SimulationContext.instance()
         all_ids = torch.arange(len(self.variants), device=self.device)
-        parked = {}
-        for asset in (self.fixed, self.board):
-            parked[asset] = asset.data.root_link_pose_w.torch.clone()
-            lifted = parked[asset].clone()
-            lifted[:, 2] = self.origins[:, 2] + 5.0
-            self._write_root(asset, all_ids, lifted)
-        robot_root = self.robot.data.root_link_pose_w.torch.clone()
-        lifted = robot_root.clone()
-        lifted[:, 2] = self.origins[:, 2] + 5.0
-        self.robot.write_root_link_pose_to_sim(lifted, env_ids=all_ids)
-        self.drop(all_ids, (0.03, 0.05))
-        for _ in range(self.settle_steps):
-            sim.step(render=False)
-        rest = self.held.data.root_link_pose_w.torch.clone()
-        rest[:, :3] -= self.origins
-        for asset, pose in parked.items():
-            self._write_root(asset, all_ids, pose)
-        self.robot.write_root_link_pose_to_sim(robot_root, env_ids=all_ids)
-        # Each variant keeps the poses of its worlds, repeated to the size of the largest pool.
         counts = torch.bincount(self.variants)
-        width = int(counts.max())
+        rounds = math.ceil(MIN_SETTLED_POSES / int(counts.min()))
+        parked = {asset: asset.data.root_link_pose_w.torch.clone() for asset in (self.fixed, self.board, self.robot)}
+        for asset, pose in parked.items():
+            lifted = pose.clone()
+            lifted[:, 2] = self.origins[:, 2] + 5.0
+            asset.write_root_link_pose_to_sim(lifted, env_ids=all_ids)
+        rests = []
+        for _ in range(rounds):
+            self.drop(all_ids, (0.03, 0.05))
+            for _ in range(self.settle_steps):
+                sim.step(render=False)
+            rest = self.held.data.root_link_pose_w.torch.clone()
+            rest[:, :3] -= self.origins
+            rests.append(rest)
+        for asset, pose in parked.items():
+            asset.write_root_link_pose_to_sim(pose, env_ids=all_ids)
+        rest = torch.stack(rests, 1)  # (worlds, rounds, 7)
+        width = int(counts.max()) * rounds
         pools = torch.empty(len(counts), width, 7, device=self.device)
         for v in range(len(counts)):
-            poses = rest[self.variants == v]
+            poses = rest[self.variants == v].flatten(0, 1)
             pools[v] = poses[torch.arange(width, device=self.device) % len(poses)]
         return pools
 
