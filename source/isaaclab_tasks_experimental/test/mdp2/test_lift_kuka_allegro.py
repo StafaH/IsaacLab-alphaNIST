@@ -336,3 +336,25 @@ def test_recorded_states_restore_through_the_simulation(scenario: SimpleNamespac
         torch.testing.assert_close(
             restored[recorded], visited[name][recorded], atol=1e-5, rtol=0.0, msg=lambda message, name=name: name
         )
+
+
+def test_material_randomization_changes_only_the_selected_bodies(scenario: SimpleNamespace):
+    """A body subset of an articulation gets new contact materials on its own shapes only."""
+    from isaaclab_experimental.mdp2.mdp.events import randomize_rigid_body_material
+
+    env = scenario.env
+    robot = env.scene["robot"]
+    model = env.sim.backend_manager.backend.model
+    friction = wp.to_torch(robot._root_view.get_attribute("shape_material_mu", model)[:, 0])
+    thumb = robot.find_bodies("thumb_link_3")[0]
+    thumb_shapes = list(robot._root_view.body_shapes[robot.map_body_ids_to_backend(thumb)[0]])
+    before = friction.clone()
+    mask = torch.ones(env.num_envs, dtype=torch.bool, device=env.device)
+    rng = torch.arange(env.num_envs, dtype=torch.int32, device=env.device)
+    body_ids = torch.tensor(thumb, dtype=torch.int32, device=env.device)
+    randomize_rigid_body_material.torch.compute(
+        mask, rng, robot, body_ids, friction_range=(5.0, 5.0), restitution_range=(0.0, 0.0)
+    )
+    changed = (friction != before).any(dim=0).nonzero().flatten().tolist()
+    friction.copy_(before)
+    assert changed == sorted(thumb_shapes)
