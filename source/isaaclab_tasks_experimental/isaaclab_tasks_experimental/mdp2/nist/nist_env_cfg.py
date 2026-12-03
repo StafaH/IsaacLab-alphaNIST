@@ -12,6 +12,7 @@ into it, so resets only write state, and the reset states come from a generator 
 from isaaclab_experimental import mdp2
 from isaaclab_experimental.envs import MDP2RLEnvCfg, Stage, Step
 from isaaclab_experimental.mdp2 import mdp
+from isaaclab_newton.physics import NewtonCfg
 
 import isaaclab.sim as sim_utils
 from isaaclab.envs.reset import ResetStateSamplerCfg
@@ -22,6 +23,7 @@ from isaaclab_tasks.contrib.nist.assembly_variants import ASSEMBLY_VARIANT_NAMES
 from isaaclab_tasks.contrib.nist.config.franka_factory_cfg import FRANKA_ARM_SCALES
 from isaaclab_tasks.contrib.nist.factory_env_cfg import FactoryPhysicsCfg
 from isaaclab_tasks.contrib.nist.factory_variant_scene_cfg import FactoryVariantSceneCfg
+from isaaclab_tasks.utils import PresetCfg
 
 from . import mdp as nist
 from . import resets
@@ -213,11 +215,19 @@ TASK = mdp2.TaskCfg(
 
 
 @configclass
+class NistPhysicsCfg(PresetCfg):
+    """Newton physics of the task: MDP1's MuJoCo Warp solver and SDF collision settings."""
+
+    newton_mjwarp: NewtonCfg = FactoryPhysicsCfg().newton_mjwarp
+    default: NewtonCfg = newton_mjwarp
+
+
+@configclass
 class NistEnvCfg(MDP2RLEnvCfg):
     """Configuration of the NIST assembly environment."""
 
     sim: sim_utils.SimulationCfg = sim_utils.SimulationCfg(
-        dt=SIM_DT, render_interval=DECIMATION, physics=FactoryPhysicsCfg().newton_mjwarp
+        dt=SIM_DT, render_interval=DECIMATION, physics=NistPhysicsCfg()
     )
     scene: FactoryVariantSceneCfg = FactoryVariantSceneCfg()
     task: mdp2.TaskCfg = TASK

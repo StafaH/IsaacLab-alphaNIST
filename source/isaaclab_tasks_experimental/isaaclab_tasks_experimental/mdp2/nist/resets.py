@@ -271,13 +271,15 @@ class _Proposer:
     # Writes.
 
     def _write_root(self, asset, ids: torch.Tensor, pose: torch.Tensor) -> None:
-        asset.write_root_link_pose_to_sim(pose, env_ids=ids)
-        asset.write_root_com_velocity_to_sim(torch.zeros(len(ids), 6, device=self.device), env_ids=ids)
+        asset.write_root_link_pose_to_sim_index(root_pose=pose, env_ids=ids)
+        asset.write_root_com_velocity_to_sim_index(
+            root_velocity=torch.zeros(len(ids), 6, device=self.device), env_ids=ids
+        )
 
     def _reset_robot(self, ids: torch.Tensor) -> None:
         robot = self.robot
-        robot.write_joint_position_to_sim(robot.data.default_joint_pos.torch[ids], env_ids=ids)
-        robot.write_joint_velocity_to_sim(robot.data.default_joint_vel.torch[ids], env_ids=ids)
+        robot.write_joint_position_to_sim_index(position=robot.data.default_joint_pos.torch[ids], env_ids=ids)
+        robot.write_joint_velocity_to_sim_index(velocity=robot.data.default_joint_vel.torch[ids], env_ids=ids)
 
     # The scene around the parts.
 
@@ -340,7 +342,7 @@ class _Proposer:
         for asset, pose in parked.items():
             lifted = pose.clone()
             lifted[:, 2] = self.origins[:, 2] + 5.0
-            asset.write_root_link_pose_to_sim(lifted, env_ids=all_ids)
+            asset.write_root_link_pose_to_sim_index(root_pose=lifted, env_ids=all_ids)
         rests = []
         for _ in range(rounds):
             self.drop(all_ids, (0.03, 0.05))
@@ -350,7 +352,7 @@ class _Proposer:
             rest[:, :3] -= self.origins
             rests.append(rest)
         for asset, pose in parked.items():
-            asset.write_root_link_pose_to_sim(pose, env_ids=all_ids)
+            asset.write_root_link_pose_to_sim_index(root_pose=pose, env_ids=all_ids)
         rest = torch.stack(rests, 1)  # (worlds, rounds, 7)
         width = int(counts.max()) * rounds
         pools = torch.empty(len(counts), width, 7, device=self.device)
@@ -428,7 +430,7 @@ class _Proposer:
             # A quarter step at a time, within the joint limits, as MDP1.
             step = torch.clamp(joint_pos + 0.25 * (solution - joint_pos), limits[..., 0], limits[..., 1])
             step = torch.where((iterations > i)[:, None], step, joint_pos)
-            robot.write_joint_position_to_sim(step, joint_ids=self.arm, env_ids=ids)
+            robot.write_joint_position_to_sim_index(position=step, joint_ids=self.arm, env_ids=ids)
         hand = robot.data.body_link_pose_w.torch[ids, self.hand]
         reached_p, reached_q = math_utils.subtract_frame_transforms(root_p, root_q, hand[:, :3], hand[:, 3:])
         position_error = (reached_p - target[:, :3]).norm(dim=-1)
@@ -459,7 +461,7 @@ class _Proposer:
         position = minimum
         if flexible:
             position = torch.lerp(minimum, limits[:, :, 1], torch.rand((len(ids), 1), device=self.device))
-        robot.write_joint_position_to_sim(position, joint_ids=self.fingers, env_ids=ids)
+        robot.write_joint_position_to_sim_index(position=position, joint_ids=self.fingers, env_ids=ids)
 
     def __call__(self, ids: torch.Tensor, strategies: torch.Tensor) -> torch.Tensor:
         """Propose a state in the worlds ``ids`` with their ``strategies``; return where the gripper reached.
