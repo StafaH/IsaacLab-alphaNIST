@@ -3,14 +3,16 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Controller-aware gripper decisions for the shared state/depth decoder."""
+"""Controller-aware gripper decisions for depth and recurrent RGB policies."""
 
 import torch
 from rsl_rl.modules import HiddenState
+from rsl_rl.utils import unpad_trajectories
 from tensordict import TensorDict
 from torch import nn
 
-from .visual_models import SharedDecoderActor
+from .models import SimBaModel
+from .visual_models import SharedDecoderActor, VisualRecurrentModel
 
 
 class SharedDecoderDecisionActor(SharedDecoderActor):
@@ -69,3 +71,27 @@ class _DecisionVisualExport(nn.Module):
     @property
     def output_names(self) -> list[str]:
         return ["actions"]
+
+
+class DepthDecisionActor(SimBaModel):
+    """Direct depth policy reading controller state before proprioception normalization."""
+
+    def get_latent(
+        self, obs: TensorDict, masks: torch.Tensor | None = None, hidden_state: HiddenState = None
+    ) -> torch.Tensor:
+        controller = obs["proprio"][..., -2:]
+        self.distribution.set_controller_state(controller[..., 1:] <= 0.0, 2.0 * controller[..., :1] - 1.0)
+        return super().get_latent(obs, masks, hidden_state)
+
+
+class VisualRecurrentDecisionModel(VisualRecurrentModel):
+    """Apply the controller mask in the same unpadded order as the recurrent action head."""
+
+    def get_latent(
+        self, obs: TensorDict, masks: torch.Tensor | None = None, hidden_state: HiddenState = None
+    ) -> torch.Tensor:
+        controller = obs["proprio"][..., -2:]
+        if masks is not None:
+            controller = unpad_trajectories(controller, masks)
+        self.distribution.set_controller_state(controller[..., 1:] <= 0.0, 2.0 * controller[..., :1] - 1.0)
+        return super().get_latent(obs, masks, hidden_state)

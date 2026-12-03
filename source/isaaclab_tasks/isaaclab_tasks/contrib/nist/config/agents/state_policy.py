@@ -121,9 +121,10 @@ class FactoryDecisionHeteroscedasticDistribution(Distribution):
 
 
 class FactoryDecisionBetaDistribution(Distribution):
-    """Bounded Beta arm exploration and a Gaussian gripper with cooldown masking.
+    """Bounded Beta arms, a cooldown-aware Gaussian gripper and optional Gaussian gaze.
 
-    The network emits seven alpha logits, seven beta logits and one gripper mean.
+    The motor head emits seven alpha logits, seven beta logits and one gripper mean.
+    Learned gaze adds two means and two bounded log deviations, independent of cooldown.
     Softplus plus one keeps both arm concentrations above one. Arm actions use
     the original policy units and calibrated bounds; only gripper decisions use
     the learned global log standard deviation and its configured bounds.
@@ -136,20 +137,25 @@ class FactoryDecisionBetaDistribution(Distribution):
         init_arm_std: float = 1.0,
         init_gripper_std: float = 1.0,
         gripper_std_range: tuple[float, float] = (0.05, 2.0),
+        init_gaze_std: float = 1.0,
+        gaze_std_range: tuple[float, float] = (0.05, 2.0),
     ) -> None:
         """Initialize symmetric arm exploration and Gaussian gripper exploration.
 
         Args:
-            output_dim: Must be eight: seven arm commands and one gripper command.
+            output_dim: Eight motor commands, optionally followed by two gaze commands.
             arm_action_caps: Seven positive symmetric bounds, in policy-action units.
             init_arm_std: Initial standard deviation for each arm joint, in policy units.
             init_gripper_std: Initial Gaussian gripper standard deviation.
             gripper_std_range: Inclusive bounds for gripper deviation only. Beta arm
                 variance is learned through its concentrations and is not clamped here.
+            init_gaze_std: Initial deviation for optional state-dependent Gaussian camera actions.
+            gaze_std_range: Deviation bounds for camera actions only.
         """
         super().__init__(output_dim)
-        if output_dim != 8:
-            raise ValueError("Factory decision policies require seven arm actions and one gripper action.")
+        self.gaze_dim = output_dim - 8
+        if output_dim not in (8, 10):
+            raise ValueError("Factory Beta policies require eight motor actions and optionally two gaze actions.")
         caps = torch.tensor(arm_action_caps, dtype=torch.float32)
         if caps.shape != (7,) or not torch.isfinite(caps).all() or not (caps > 0).all():
             raise ValueError("arm_action_caps must contain seven finite positive bounds.")
@@ -159,6 +165,10 @@ class FactoryDecisionBetaDistribution(Distribution):
             gripper_std_range[1]
         ):
             raise ValueError("Gripper deviations must satisfy 0 < min <= initial <= max < infinity.")
+        if not 0 < gaze_std_range[0] <= init_gaze_std <= gaze_std_range[1] or not math.isfinite(gaze_std_range[1]):
+            raise ValueError("Gaze deviations must satisfy 0 < min <= initial <= max < infinity.")
+        self.init_gaze_std = init_gaze_std
+        self.gaze_log_std_range = (math.log(gaze_std_range[0]), math.log(gaze_std_range[1]))
         self.log_std_range = (math.log(gripper_std_range[0]), math.log(gripper_std_range[1]))
         self.log_std_param = nn.Parameter(torch.full((1,), math.log(init_gripper_std)))
         self.register_buffer("caps", caps)
@@ -170,29 +180,33 @@ class FactoryDecisionBetaDistribution(Distribution):
     @property
     def input_dim(self) -> int:
         """Number of network outputs required for the distribution."""
-        return 15
+        return 15 + 2 * self.gaze_dim
 
     @property
     def mean(self) -> torch.Tensor:
-        """Mean bounded arm actions and the mean or held gripper command, shape [N, 8]."""
+        """Mean bounded arms, held/ready gripper and optional gaze commands."""
         arm = (2.0 * self.arm.mean - 1.0) * self.caps
-        return torch.cat((arm, torch.where(self.ready, self.grip.mean, self.held)), -1)
+        motor = torch.cat((arm, torch.where(self.ready, self.grip.mean, self.held)), -1)
+        return torch.cat((motor, self.gaze.mean), -1) if self.gaze_dim else motor
 
     @property
     def std(self) -> torch.Tensor:
-        """Action standard deviations, with zero gripper deviation during cooldown, shape [N, 8]."""
-        return torch.cat((2.0 * self.caps * self.arm.stddev, self.grip.stddev * self.ready), -1)
+        """Action deviations, with only the gripper zeroed during cooldown."""
+        motor = torch.cat((2.0 * self.caps * self.arm.stddev, self.grip.stddev * self.ready), -1)
+        return torch.cat((motor, self.gaze.stddev), -1) if self.gaze_dim else motor
 
     @property
     def entropy(self) -> torch.Tensor:
         """Decision entropy including the Beta action transformation's scale."""
         arm = self.arm.entropy() + torch.log(2.0 * self.caps)
-        return arm.sum(-1) + (self.grip.entropy() * self.ready).sum(-1)
+        motor = arm.sum(-1) + (self.grip.entropy() * self.ready).sum(-1)
+        return motor + self.gaze.entropy().sum(-1) if self.gaze_dim else motor
 
     @property
     def params(self) -> tuple[torch.Tensor, ...]:
         """Beta concentrations, Gaussian parameters and rollout controller state."""
-        return self.alpha, self.beta, self.grip.mean, self.grip.stddev, self.ready.float(), self.held
+        motor = (self.alpha, self.beta, self.grip.mean, self.grip.stddev, self.ready.float(), self.held)
+        return (*motor, self.gaze.mean, self.gaze.stddev) if self.gaze_dim else motor
 
     def set_controller_state(self, ready: torch.Tensor, held: torch.Tensor) -> None:
         """Set acceptance flags and held signed commands, each shaped [N, 1]."""
@@ -204,42 +218,56 @@ class FactoryDecisionBetaDistribution(Distribution):
         self.alpha = torch.nn.functional.softplus(output[..., :7]) + 1.0
         self.beta = torch.nn.functional.softplus(output[..., 7:14]) + 1.0
         self.arm = Beta(self.alpha, self.beta, validate_args=False)
-        self.grip = Normal(output[..., 14:], self.log_std_param.clamp(*self.log_std_range).exp(), validate_args=False)
+        self.grip = Normal(output[..., 14:15], self.log_std_param.clamp(*self.log_std_range).exp(), validate_args=False)
+
+        if self.gaze_dim:
+            gaze_mean = output[..., 15:17]
+            gaze_std = output[..., 17:19].clamp(*self.gaze_log_std_range).exp()
+            self.gaze = Normal(gaze_mean, gaze_std, validate_args=False)
 
     def sample(self) -> torch.Tensor:
         """Sample bounded arm actions and either sample or hold the gripper command."""
         arm = (2.0 * self.arm.sample() - 1.0) * self.caps
         gripper = torch.where(self.ready, self.grip.sample(), self.held)
-        return torch.cat((arm, gripper), -1)
+        motor = torch.cat((arm, gripper), -1)
+        return torch.cat((motor, self.gaze.sample()), -1) if self.gaze_dim else motor
 
     def deterministic_output(self, output: torch.Tensor) -> torch.Tensor:
         """Return bounded arm means and hold the accepted gripper during cooldown."""
         alpha = torch.nn.functional.softplus(output[..., :7]) + 1.0
         beta = torch.nn.functional.softplus(output[..., 7:14]) + 1.0
         arm = (2.0 * alpha / (alpha + beta) - 1.0) * self.caps
-        return torch.cat((arm, torch.where(self.ready, output[..., 14:], self.held)), -1)
+        motor = torch.cat((arm, torch.where(self.ready, output[..., 14:15], self.held)), -1)
+        return torch.cat((motor, output[..., 15:17]), -1) if self.gaze_dim else motor
 
     def as_deterministic_output_module(self) -> nn.Module:
         """Return exportable Beta mean decoding in the original policy units."""
-        return _FactoryDecisionBetaMean(self.caps)
+        return _FactoryDecisionBetaMean(self.caps, self.gaze_dim)
 
     def log_prob(self, outputs: torch.Tensor) -> torch.Tensor:
         """Return transformed action likelihoods, excluding gripper cooldown steps."""
         normalized = ((outputs[..., :7] / self.caps + 1.0) / 2.0).clamp(1.0e-6, 1.0 - 1.0e-6)
         arm = self.arm.log_prob(normalized) - torch.log(2.0 * self.caps)
-        return arm.sum(-1) + (self.grip.log_prob(outputs[..., 7:]) * self.ready).sum(-1)
+        motor = arm.sum(-1) + (self.grip.log_prob(outputs[..., 7:8]) * self.ready).sum(-1)
+        return motor + self.gaze.log_prob(outputs[..., 8:10]).sum(-1) if self.gaze_dim else motor
 
     def kl_divergence(self, old_params: tuple, new_params: tuple) -> torch.Tensor:
         """Return KL with the gripper masked by the rollout-time acceptance flag."""
-        old_alpha, old_beta, old_mean, old_std, old_ready, _ = old_params
-        new_alpha, new_beta, new_mean, new_std, _, _ = new_params
+        old_alpha, old_beta, old_mean, old_std, old_ready, _ = old_params[:6]
+        new_alpha, new_beta, new_mean, new_std, _, _ = new_params[:6]
         arm = kl_divergence(
             Beta(old_alpha, old_beta, validate_args=False), Beta(new_alpha, new_beta, validate_args=False)
         ).sum(-1)
         gripper = kl_divergence(
             Normal(old_mean, old_std, validate_args=False), Normal(new_mean, new_std, validate_args=False)
         )
-        return arm + (gripper * old_ready).sum(-1)
+        motor = arm + (gripper * old_ready).sum(-1)
+        if self.gaze_dim:
+            motor = motor + kl_divergence(
+                Normal(old_params[6], old_params[7], validate_args=False),
+                Normal(new_params[6], new_params[7], validate_args=False),
+            ).sum(-1)
+        return motor
 
     def init_mlp_weights(self, mlp: nn.Module) -> None:
         """Set symmetric concentrations to match ``init_arm_std`` and start action means at zero."""
@@ -252,6 +280,8 @@ class FactoryDecisionBetaDistribution(Distribution):
         with torch.no_grad():
             projection.bias[:7].copy_(bias)
             projection.bias[7:14].copy_(bias)
+            if self.gaze_dim:
+                projection.bias[17:19].fill_(math.log(self.init_gaze_std))
 
 
 class FactoryStateDecisionActor(SimBaModel):
@@ -311,12 +341,14 @@ class _FactoryStateExport(nn.Module):
 
 
 class _FactoryDecisionBetaMean(nn.Module):
-    def __init__(self, caps: torch.Tensor) -> None:
+    def __init__(self, caps: torch.Tensor, gaze_dim: int = 0) -> None:
         super().__init__()
         self.register_buffer("caps", caps.detach().clone())
+        self.gaze_dim = gaze_dim
 
     def forward(self, output: torch.Tensor) -> torch.Tensor:
         alpha = torch.nn.functional.softplus(output[..., :7]) + 1.0
         beta = torch.nn.functional.softplus(output[..., 7:14]) + 1.0
         arm = (2.0 * alpha / (alpha + beta) - 1.0) * self.caps
-        return torch.cat((arm, output[..., 14:]), -1)
+        motor = torch.cat((arm, output[..., 14:15]), -1)
+        return torch.cat((motor, output[..., 15:17]), -1) if self.gaze_dim else motor

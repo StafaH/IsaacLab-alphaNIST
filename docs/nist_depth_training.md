@@ -152,9 +152,23 @@ later experiment recipe. Recurrent policies, RND, PPO symmetry augmentation and
 `torch.compile` are unsupported here. Simulator reset augmentation is distinct from
 PPO symmetry augmentation.
 
-## Bounded Beta arms with a 1 Hz gripper
+## Beta exploration for state, depth and RGB PPO
 
-Use the opt-in shared-decoder Beta recipe:
+All Beta variants are opt-in. Select the task matching the policy family:
+
+| Policy family | Beta task |
+| --- | --- |
+| Standalone state | `IsaacContrib-Factory-State-Beta-Franka` |
+| Camera-free lab state teacher | `IsaacEye-AlphaNIST-StateTeacher-Beta-Franka` |
+| Direct depth | `IsaacContrib-Factory-Variant-Depth-Beta-Franka` |
+| Shared-decoder depth | `IsaacContrib-Factory-SharedDecoder-Beta-Franka` |
+| Uniform scene DINO | `IsaacEye-AlphaNIST-UniformScene-Beta-Franka` |
+| Uniform scene + wrist DINO | `IsaacEye-AlphaNIST-UniformWristScene-Beta-Franka` |
+| Grasp-gated fixed-gaze DINO | `IsaacEye-AlphaNIST-FixedGaze-Beta-Franka` |
+| Learned-gaze DINO | `IsaacEye-AlphaNIST-Foveated-Beta-Franka` |
+
+These recipes reuse the shared distribution configuration in
+`config.agents.rsl_rl_beta_cfg`. For example, to train shared-decoder depth:
 
 ```bash
 uv run --extra alphanist isaaclab train \
@@ -175,13 +189,28 @@ command and normalized cooldown as the final two raw proprioception features and
 uses them before normalization. During cooldown, it holds the accepted command and
 excludes the gripper from log probability, entropy and KL. The first command after
 reset is accepted immediately. JIT and ONNX export use the bounded Beta arm means
-and apply the same gripper holding rule, without privileged observations.
+and apply the same gripper holding rule, without privileged observations. Standalone
+state export uses its original state/geometry interface. Direct-depth and recurrent
+DINO actors retain their existing checkpoint-playback and export limitations.
 
-This recipe adds controller observations to the state route too, selects the existing
-1 Hz controller/arm caps, and reuses controller-aware rewards (arm-only action costs
-and an accepted-switch penalty). It retains the depth task's scene, reset generation,
-physics, renderer, success predicate and shared-decoder PPO schedule. It adds no
-explicit joint-velocity observations. Existing Gaussian recipes are unchanged.
+Each variant selects the existing 1 Hz controller/arm caps and controller-aware
+rewards (arm-only action costs and an accepted-switch penalty). Controller state is
+appended after the existing observations so recurrent padding and normalization do
+not change readiness. Each variant retains its corresponding scene, camera layout,
+reset generation, physics, renderer, success predicate and PPO optimizer/schedule.
+Visual variants add no explicit joint-velocity observations; state variants use the
+existing controller-aware state observation contract. Existing Gaussian recipes are
+unchanged.
+
+The recurrent RGB variants preserve GRU memory and episode resets. The learned-gaze
+variant has ten actions: seven Beta arms, one cooldown-aware Gaussian gripper, and
+two **state-dependent Gaussian camera actions**. Camera likelihood, entropy and KL
+remain active during gripper cooldown, and the existing oracle gaze-supervision loss
+is retained. `init_gaze_std` and `gaze_std_range` configure camera exploration.
+
+The fixed-gaze Beta entry is a PPO recipe using the original grasp-gated camera
+observations. Existing deterministic DAgger entries remain unchanged; selecting an
+exploration distribution is not needed to run those entries.
 
 `init_arm_std` initializes a symmetric, zero-mean Beta with the requested standard
 deviation in policy units (default 1). It must be smaller than every arm cap divided
@@ -195,6 +224,7 @@ agent.actor.distribution_cfg.init_arm_std=0.5
 agent.actor.distribution_cfg.gripper_std_range=[0.05,2.0]
 ```
 
-The head contains 14 arm concentration logits plus one gripper mean. A Gaussian
+The motor head contains 14 arm concentration logits plus one gripper mean; learned
+gaze adds two camera means and two log deviations. A Gaussian
 checkpoint cannot be reinterpreted as this Beta head merely because its output width
 also equals 15; this recipe trains a fresh policy.
