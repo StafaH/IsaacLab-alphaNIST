@@ -281,6 +281,9 @@ class NewtonCollisionPipelineCfg:
     sdf_all_shapes: SDFAllShapesCfg | None = None
     """Optional strict SDF provisioning for every finite colliding shape."""
 
+    contact_reduction_hashtable_size_factor: float = 0.25
+    """Contact-reducer hash-table capacity relative to triangle-pair capacity."""
+
     def to_pipeline_args(self) -> dict[str, Any]:
         """Build keyword arguments for :class:`newton.CollisionPipeline`.
 
