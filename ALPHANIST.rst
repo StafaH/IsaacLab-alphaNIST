@@ -1,30 +1,17 @@
 AlphaNIST evaluation
 ====================
 
-This private snapshot contains the Factory variant task, its checkpoint, and
-its local Franka robot. Newton and MuJoCo Warp are pinned by commit in
-``pyproject.toml`` and ``uv.lock`` to the matching private repositories:
-
-* https://github.com/ooctipus/Newton-alphaNIST
-* https://github.com/ooctipus/Mujoco-warp-alphaNIST
-
-Published source revisions
---------------------------
-
-* Isaac Lab base: ``a6324ada5f49132564c2ea87f216d386690fee8e`` (plus this bundle).
-* Newton source: ``eadb3978d7d944598a8a7ebaaa439220bcb0ef1d``; private snapshot
-  ``eb75a463e50a8cedfe03f14269e2930acfdc5872`` has the identical source tree.
-* MuJoCo Warp: ``9ed5b8b9c290ad19fcd571255bd97b684e5426e7``.
-
-Isaac Lab and Newton are published as source snapshots. Their original
-working branches remain available in the existing development repositories.
+This snapshot contains the Factory variant task, its checkpoint, and its local Franka robot. It runs on Isaac Lab
+``main`` with Newton ``838ddf5`` and MuJoCo and MuJoCo Warp 4.1, pinned in ``pyproject.toml`` and ``uv.lock``. The
+private Newton and MuJoCo Warp forks are no longer needed: MuJoCo Warp 4.1 includes the equality reset fix, and Newton
+includes the body variants. RSL-RL is ``rsl-rl-lib-extras`` 6; the camera tasks' visual PPO and oracle distillation
+still need the deferred normalization of the earlier RSL-RL fork.
 
 Install
 -------
 
 Use a Linux machine with an NVIDIA GPU compatible with the locked CUDA 13
-PyTorch build. Install Git, Git LFS, GitHub CLI, and uv first. Your GitHub
-account must have access to all three private repositories. Authenticate once::
+PyTorch build. Install Git, Git LFS, GitHub CLI, and uv first. Authenticate once::
 
     gh auth login
     gh auth setup-git
@@ -47,9 +34,10 @@ Evaluate success
 
 Run five completed episodes per environment (640 episodes total)::
 
-    uv run --no-sync alphanist-eval --visualizer none
+    uv run --no-sync alphanist-eval --visualizer none presets=scalar_std
 
-The evaluator defaults to the bundled checkpoint, 128 environments, seed 42,
+The bundled checkpoint was trained with a state-independent standard deviation, so it loads only with
+``presets=scalar_std``. The evaluator defaults to the bundled checkpoint, 128 environments, seed 42,
 and the task's play-mode reset sampling. It prints the success rate and writes
 per-variant counts, termination counts, and elapsed time to
 ``logs/alphanist/evaluation.json``. Evaluation ends once every environment has

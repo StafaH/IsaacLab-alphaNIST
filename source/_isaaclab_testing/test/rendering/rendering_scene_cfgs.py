@@ -32,9 +32,9 @@ from isaaclab_newton.sim.spawners.materials import (
 )
 from isaaclab_newton.sim.spawners.mpm import MPMGridCfg, MPMParticleMaterialCfg
 from isaaclab_ov.physics import OvPhysxCfg
-from isaaclab_physx.physics import PhysxCfg
-from isaaclab_physx.sim.schemas import PhysxCollisionCfg, PhysxDeformableBodyPropertiesCfg
-from isaaclab_physx.sim.spawners.materials import PhysxSurfaceDeformableBodyMaterialCfg
+from isaaclab_isaacsim.physics import PhysxCfg
+from isaaclab_isaacsim.sim.schemas import PhysxCollisionCfg, PhysxDeformableBodyPropertiesCfg
+from isaaclab_isaacsim.sim.spawners.materials import PhysxSurfaceDeformableBodyMaterialCfg
 from rendering_runtime import RenderingScene
 
 import isaaclab.sim as sim_utils
@@ -121,8 +121,6 @@ class RenderingSceneCfg(InteractiveSceneCfg):
         spawn=sim_utils.PinholeCameraCfg(
             focal_length=24.0, focus_distance=5.0, horizontal_aperture=20.955, clipping_range=(0.05, 50.0)
         ),
-        # Pin the material used by constant-diffuse mode, independently of native reader defaults.
-        render_settings={"omni:rtx:minimal:constantColor": ("Color3f", (0.5, 0.5, 0.5))},
     )
     key_light = AssetBaseCfg(
         prim_path="/World/KeyLight",

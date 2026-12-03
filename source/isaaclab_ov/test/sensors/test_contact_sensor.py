@@ -34,11 +34,11 @@ import warp as wp
 # CI jobs that need OVPhysX coverage install it explicitly.
 pytest.importorskip("ovphysx.types", reason="ovphysx wheel not installed")
 
+from isaaclab_isaacsim.sim.schemas import PhysxRigidBodyCfg  # noqa: E402
 from isaaclab_ov.assets import RigidObject  # noqa: E402
 from isaaclab_ov.cloner import OvPhysxReplicateContext  # noqa: E402
 from isaaclab_ov.physics import OvPhysxCfg  # noqa: E402
 from isaaclab_ov.sensors import ContactSensor, ContactSensorCfg  # noqa: E402
-from isaaclab_physx.sim.schemas import PhysxRigidBodyCfg  # noqa: E402
 
 from pxr import Gf, UsdGeom, UsdPhysics  # noqa: E402
 
@@ -512,7 +512,7 @@ def test_cube_stack_contact_filtering(device, monkeypatch, missing_filter):
 @pytest.mark.parametrize("device", ["cuda:0", "cpu"])
 @pytest.mark.parametrize("filter_collisions", [False, True])
 def test_heterogeneous_clone_contact_report_order(device, filter_collisions):
-    """Clone contact reporters retain numeric environment order and per-variant forces."""
+    """Shared GPU and owned CPU reporters retain numeric environment order and variant forces."""
     with _ovphysx_sim_context(device=device, dt=0.01) as sim:
         cfg = ContactSensorSceneCfg(
             num_envs=12, env_spacing=2.0, lazy_sensor_update=False, filter_collisions=filter_collisions
@@ -544,8 +544,19 @@ def test_heterogeneous_clone_contact_report_order(device, filter_collisions):
             filter_prim_paths_expr=["/World/envs/env_*/Support", "/World/ground", "/World/envs/env_0/Object"],
         )
         scene = InteractiveScene(cfg)
-        sim.reset()
+        if device.startswith("cuda"):
+            from isaaclab_ov.stage import OvstageBackendCfg
+
+            sim.get_or_create_backend(OvstageBackendCfg(populate_physics=True, defer_render_copies=True))
+        from isaaclab.physics import PhysicsEvent
+
+        ready = []
         sensor = scene["contact_sensor"]
+        sim.backend_manager.register_callback(
+            lambda _: ready.append(sensor.is_initialized), PhysicsEvent.PHYSICS_READY, order=-1000
+        )
+        sim.reset()
+        assert ready == [device.startswith("cuda")]
         assert sensor.contact_view.sensor_paths == [f"/World/envs/env_{i}/Object" for i in range(scene.num_envs)]
         assert sensor.contact_view.filter_paths == [
             [f"/World/envs/env_{i}/Support", "/World/ground", "/World/envs/env_0/Object"] for i in range(scene.num_envs)

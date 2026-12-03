@@ -76,66 +76,62 @@ def _scatter_material_colors(
 
 
 class VisualMaterialWriter:
-    """Write scene colors to active Newton shapes and the source bank used by later selections."""
+    """Scatter one flat scene color buffer into bound Newton shape rows."""
 
     def __init__(self, model: Model, batches: tuple[VisualMaterialBatch, ...]):
         self._model = model
-        self._targets = []
-        # Newton exposes shape_color; other channels remain available to the other render consumers.
+        # Newton exposes only shape_color; other channel batches remain available to other render consumers.
         batch = next((batch for batch in batches if batch.channel == "color"), None)
         if batch is None:
             self._colors = None
-            self._all_offsets = self._all_env_ids = wp.empty(0, dtype=wp.int32, device=model.device)
+            self._all_offsets = self._all_env_ids = self._shape_offsets = self._shape_rows = wp.empty(
+                0, dtype=wp.int32, device=model.device
+            )
+            self._max_shapes = 0
             return
+
+        rows_by_path = dict(zip(batch.material_paths, range(len(batch.material_paths)), strict=True))
+        shapes_by_material = [[] for _ in batch.material_paths]
+        for shape_row, material_path in enumerate(model.isaaclab.visual_material_path):
+            material_row = rows_by_path.get(material_path)
+            if material_row is not None:
+                shapes_by_material[material_row].append(shape_row)
+        shape_offsets = [0]
+        for rows in shapes_by_material:
+            shape_offsets.append(shape_offsets[-1] + len(rows))
         self._colors = wp.from_torch(batch.values, dtype=wp.vec3f)
         self._all_offsets = wp.array(range(len(batch.values)), dtype=wp.int32, device=model.device)
         self._all_env_ids = wp.zeros(1, dtype=wp.int32, device=model.device)
-        rows_by_path = dict(zip(batch.material_paths, range(len(batch.material_paths)), strict=True))
-        targets = [(model.isaaclab.visual_material_path, model.shape_color)]
-        variant_material_paths = model.get_body_variant_shape_attribute("isaaclab:visual_material_path")
-        if variant_material_paths is not None:
-            targets.append((variant_material_paths, model.get_body_variant_shape_attribute("shape_color")))
-        for paths, colors in targets:
-            shapes_by_material = [[] for _ in batch.material_paths]
-            for shape_row, material_path in enumerate(paths):
-                material_row = rows_by_path.get(material_path)
-                if material_row is not None:
-                    shapes_by_material[material_row].append(shape_row)
-            offsets = [0]
-            for rows in shapes_by_material:
-                offsets.append(offsets[-1] + len(rows))
-            self._targets.append(
-                (
-                    colors,
-                    wp.array(offsets, dtype=wp.int32, device=model.device),
-                    wp.array(
-                        [shape for rows in shapes_by_material for shape in rows], dtype=wp.int32, device=model.device
-                    ),
-                    max(map(len, shapes_by_material), default=0),
-                )
-            )
+        self._shape_offsets = wp.array(shape_offsets, dtype=wp.int32, device=model.device)
+        self._shape_rows = wp.array(
+            [shape_row for rows in shapes_by_material for shape_row in rows], dtype=wp.int32, device=model.device
+        )
+        self._max_shapes = max(map(len, shapes_by_material), default=0)
 
     def __call__(self, material_offsets: dict[str, wp.array] | None = None, env_ids: wp.array | None = None) -> None:
-        """Apply dirty colors on device, keeping selected variants synchronized with their sources."""
+        """Apply selected material/environment rows with one launch and no host-side work."""
         offsets = self._all_offsets if material_offsets is None else material_offsets.get("color")
         env_ids = self._all_env_ids if env_ids is None else env_ids
-        if offsets is None or not len(offsets) or not len(env_ids):
-            return
-        for colors, shape_offsets, shape_rows, maximum in self._targets:
-            if maximum:
-                wp.launch(
-                    _scatter_material_colors,
-                    dim=(len(offsets), len(env_ids), maximum),
-                    inputs=[self._colors, offsets, env_ids, shape_offsets, shape_rows, colors],
-                    device=self._model.device,
-                )
-        if len(self._targets) == 2:
-            self._model.apply_body_variant_shape_attributes(("shape_color",))
+        if self._max_shapes and offsets is not None and len(offsets) and len(env_ids):
+            wp.launch(
+                _scatter_material_colors,
+                dim=(len(offsets), len(env_ids), self._max_shapes),
+                inputs=[
+                    self._colors,
+                    offsets,
+                    env_ids,
+                    self._shape_offsets,
+                    self._shape_rows,
+                    self._model.shape_color,
+                ],
+                device=self._model.device,
+            )
 
     def close(self) -> None:
         """Release model and scene-buffer references."""
         self._model = self._colors = self._all_offsets = self._all_env_ids = None
-        self._targets = []
+        self._shape_offsets = self._shape_rows = None
+        self._max_shapes = 0
 
 
 @wp.kernel(enable_backward=False)

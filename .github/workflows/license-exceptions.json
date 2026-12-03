@@ -259,10 +259,14 @@
   },
   {
     "package": "certifi",
+    "package_type": "Python",
     "license": "Mozilla Public License 2.0 (MPL 2.0)",
     "license_aliases": [
       "MPL-2.0"
-    ]
+    ],
+    "usage": "runtime_dependency",
+    "interaction": "same_process_dynamic",
+    "comment": "MPL-2.0; CA certificate bundle used by Python HTTPS clients; OSRB: https://nvbugspro.nvidia.com/bug/5303623"
   },
   {
       "package": "rl_games",
@@ -547,6 +551,15 @@
     "interaction": "same_process_dynamic",
     "linkage": "dynamic",
     "comment": "NVIDIA component imported into the Isaac Lab Python process"
+  },
+  {
+    "package": "warp-optix",
+    "package_type": "Python",
+    "license": "Apache-2.0 AND BSD-3-Clause AND LicenseRef-NVIDIA-OptiX",
+    "usage": "runtime_dependency",
+    "interaction": "same_process_dynamic",
+    "linkage": "dynamic",
+    "comment": "Optional newton[optix] renderer backend imported into the Isaac Lab Python process; includes NVIDIA OptiX license terms, so OSRB review is required"
   },
   {
     "package": "physx-usd-schemas",

@@ -215,4 +215,4 @@ def assembly_contact_force(
 
 def solver_reset_required(env: ManagerBasedRLEnv) -> torch.Tensor:
     """Terminate worlds whose MuJoCo state requires a reset."""
-    return wp.to_torch(env.sim.backend_manager.backend.solver_ops.reset_required)
+    return wp.to_torch(env.sim.backend_manager.get_non_finite_worlds())
