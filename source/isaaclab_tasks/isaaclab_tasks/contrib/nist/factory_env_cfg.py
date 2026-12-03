@@ -291,13 +291,10 @@ class FactoryPhysicsCfg(PresetCfg):
             nconmax=600,
             impratio=1.0,
             cone="pyramidal",
-            update_data_interval=2,
-            ls_parallel=False,
             use_mujoco_contacts=False,
         ),
         collision_cfg=NewtonCollisionPipelineCfg(
             broad_phase="sap",
-            mesh_mesh_block_waves=16,
             include_static_kinematic_pairs=False,
             max_triangle_pairs=90_000_000,
             # About 4.1k active reducer keys at 128 environments projects to 260k at 8192;

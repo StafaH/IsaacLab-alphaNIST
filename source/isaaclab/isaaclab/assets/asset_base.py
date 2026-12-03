@@ -67,7 +67,7 @@ class AssetBase(Asset, ABC):
     Unlike backend-specific interfaces (e.g. Isaac Sim PhysX) where one usually needs to call
     initialize explicitly, the asset class automatically initializes and invalidates physics
     handles when the simulation is ready or stopped. This is done by registering callbacks
-    for the backend's binding-initialization event (by default :attr:`PhysicsEvent.PHYSICS_READY`)
+    for physics initialization (by default :attr:`PhysicsEvent.PHYSICS_READY`)
     and :attr:`PhysicsEvent.STOP`.
 
     Additionally, the class registers a callback for debug visualization of the asset if a debug visualization
@@ -371,14 +371,15 @@ class AssetBase(Asset, ABC):
         def _invoke(callback_name, event):
             getattr(obj_ref, callback_name)(event)
 
-        # Acquire native bindings in the backend's initialization phase, before public readiness if needed.
+        # Acquire native physics resources once the runtime is ready.
         self._initialize_handle = physics_mgr.register_callback(
             lambda payload: PhysicsManager.safe_callback_invoke(
                 _invoke, "_initialize_callback", payload, backend_manager=physics_mgr
             ),
-            physics_mgr.binding_init_event,
+            PhysicsEvent.PHYSICS_READY,
             order=10,
         )
+        physics_mgr._register_physics_consumer(self)
         self._invalidate_initialize_handle = physics_mgr.register_callback(
             lambda payload: PhysicsManager.safe_callback_invoke(
                 _invoke, "_invalidate_initialize_callback", payload, backend_manager=physics_mgr
@@ -389,7 +390,7 @@ class AssetBase(Asset, ABC):
         # Optional: prim deletion (only supported by Kit PhysX backend, not ovphysx)
         self._prim_deletion_handle = None
         if physics_mgr.backend_name == "physx":
-            from isaaclab_physx.physics import IsaacEvents
+            from isaaclab_isaacsim.physics import IsaacEvents
 
             self._prim_deletion_handle = physics_mgr.register_callback(
                 lambda event: PhysicsManager.safe_callback_invoke(
@@ -402,8 +403,8 @@ class AssetBase(Asset, ABC):
         """Initializes the scene elements.
 
         .. note::
-            The backend dispatches this callback once native physics handles are valid, no later
-            than :attr:`PhysicsEvent.PHYSICS_READY`.
+            Native physics handles must be valid. Backends may prepare this consumer
+            directly before publishing :attr:`PhysicsEvent.PHYSICS_READY`.
         """
         if not self._is_initialized:
             self._backend = self._backend_manager.get_backend()

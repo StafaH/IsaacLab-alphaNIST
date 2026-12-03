@@ -9,19 +9,17 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Sequence
-from typing import Any
 
 import numpy as np
 import warp as wp
-from newton import Axis, GeoType, Heightfield, Mesh, Model, ModelBuilder, ShapeFlags
+from newton import Heightfield, Model, ModelBuilder, ShapeFlags
 from newton.solvers import SolverMuJoCo
 from newton.usd import SchemaResolver, SchemaResolverMjc, SchemaResolverNewton, SchemaResolverPhysx
 
-from pxr import Usd, UsdGeom
+from pxr import Gf, Sdf, Usd, UsdGeom, UsdLux
 
 from isaaclab.utils import checked_apply
 
-from .newton_collision_cfg import NewtonCollisionPipelineCfg
 from .newton_manager_cfg import NewtonCfg, NewtonShapeCfg, NewtonSolverCfg
 
 logger = logging.getLogger(__name__)
@@ -82,6 +80,86 @@ def inject_terrain_heightfields(
     return ignore_paths
 
 
+def import_builder_lights(
+    builder: ModelBuilder, stage: Usd.Stage, *, global_paths: Sequence[str], source_paths: Sequence[str]
+) -> None:
+    """Translate static global USD lights into Newton camera inputs before model finalization.
+
+    Newton exposes uniform ambient lighting and one directional light. Plain dome lights add to the ambient
+    radiance; a distant light supplies its world-space emission direction and linear RGB radiance. Intensity and
+    exposure multiply color directly. Textures, area lights, light linking and per-world lights are unsupported
+    and reported rather than approximated. Unsupported lights retain the native fallback; supported lights
+    authored invisible or with zero intensity intentionally suppress it. Native ONCE attributes keep illumination
+    independent of the number of cloned worlds and retain it across hard resets without modifying Newton.
+    """
+    ambient = np.zeros(3)
+    distant_color = np.zeros(3)
+    distant_direction = np.zeros(3)
+    authored = False
+    shadows = True
+    xforms = UsdGeom.XformCache()
+    seen = set()
+    global_roots = tuple(map(Sdf.Path, global_paths))
+    for root_path in (*global_paths, *source_paths):
+        root = stage.GetPrimAtPath(root_path)
+        if not root:
+            continue
+        for prim in Usd.PrimRange(root):
+            if prim.GetPath() in seen or not prim.HasAPI(UsdLux.LightAPI):
+                continue
+            seen.add(prim.GetPath())
+            light = UsdLux.LightAPI(prim)
+            if not any(prim.GetPath().HasPrefix(path) for path in global_roots):
+                logger.warning("Newton cameras do not support per-world light %s; it is ignored.", prim.GetPath())
+                continue
+            if not prim.IsA(UsdLux.DomeLight) and not prim.IsA(UsdLux.DistantLight):
+                logger.warning(
+                    "Newton cameras do not support %s at %s; it is ignored.", prim.GetTypeName(), prim.GetPath()
+                )
+                continue
+            texture = UsdLux.DomeLight(prim).GetTextureFileAttr().Get() if prim.IsA(UsdLux.DomeLight) else None
+            if texture and texture.path:
+                logger.warning("Newton cameras do not support textured dome %s; it is ignored.", prim.GetPath())
+                continue
+            collections = (light.GetLightLinkCollectionAPI(), light.GetShadowLinkCollectionAPI())
+            if any(links.GetIncludesRel().GetTargets() or links.GetExcludesRel().GetTargets() for links in collections):
+                logger.warning("Newton cameras do not support light linking at %s; it is ignored.", prim.GetPath())
+                continue
+            authored = True
+            if UsdGeom.Imageable(prim).ComputeVisibility() == UsdGeom.Tokens.invisible:
+                continue
+            color = np.asarray(light.GetColorAttr().Get(), dtype=float)
+            if light.GetEnableColorTemperatureAttr().Get():
+                color *= np.asarray(UsdLux.BlackbodyTemperatureAsRgb(light.GetColorTemperatureAttr().Get()))
+            color *= light.GetIntensityAttr().Get() * 2.0 ** light.GetExposureAttr().Get()
+            if prim.IsA(UsdLux.DomeLight):
+                ambient += color
+            else:
+                if np.any(distant_direction):
+                    raise ValueError("Newton cameras support only one global distant light.")
+                direction = xforms.GetLocalToWorldTransform(prim).TransformDir(Gf.Vec3d(0, 0, -1)).GetNormalized()
+                distant_direction[:] = direction
+                distant_color[:] = color
+                shadow_attr = UsdLux.ShadowAPI(prim).GetShadowEnableAttr()
+                shadows = bool(shadow_attr.Get()) if shadow_attr else True
+    for name, dtype, value in (
+        ("authored", wp.bool, authored),
+        ("ambient", wp.vec3, wp.vec3(*ambient)),
+        ("distant_color", wp.vec3, wp.vec3(*distant_color)),
+        ("distant_direction", wp.vec3, wp.vec3(*distant_direction)),
+        ("shadows", wp.bool, shadows),
+    ):
+        builder.add_custom_attribute(
+            ModelBuilder.CustomAttribute(
+                name=name,
+                namespace="isaaclab_lighting",
+                dtype=dtype,
+                frequency=Model.AttributeFrequency.ONCE,
+                values={0: value},
+            )
+        )
+
+
 def register_builder_attributes(builder: ModelBuilder, cfg: NewtonSolverCfg | None) -> None:
     """Register the custom attributes the configured solver reads on a builder that receives imported assets."""
     for solver_cls in dict.fromkeys(cfg.class_type.solver_classes(cfg) if cfg is not None else ()):
@@ -129,182 +207,3 @@ def create_builder(physics_cfg: NewtonCfg | None = None, up_axis: str | None = N
     register_builder_attributes(builder, newton_cfg.solver_cfg if newton_cfg else None)
     checked_apply(newton_cfg.default_shape_cfg if newton_cfg else NewtonShapeCfg(), builder.default_shape_cfg)
     return builder
-
-
-def _configure_sdf_all_shapes(
-    builder: ModelBuilder, cfg: NewtonCollisionPipelineCfg.SDFAllShapesCfg
-) -> tuple[int, ...]:
-    """Provision every finite shape collider for the mesh-SDF narrow phase.
-
-    This runs at the final builder boundary, after USD import has completed
-    authored approximations such as ``convexHull``. Mesh and convex-mesh
-    sources are therefore preserved, while finite planes and analytic
-    primitives are tessellated in place. Existing body mass and inertia data
-    are intentionally left unchanged.
-
-    Args:
-        builder: Fully assembled Newton model builder.
-        cfg: Strict all-shapes SDF configuration.
-
-    Returns:
-        Shape indices that must have valid texture SDFs and collision edges
-        after model finalization.
-
-    Raises:
-        ValueError: If a colliding shape cannot satisfy the strict SDF contract.
-    """
-    primitive_meshes: dict[tuple[Any, ...], Mesh] = {}
-    sdf_shapes: list[int] = []
-    target_voxel_size = cfg.sdf_target_voxel_size
-    max_resolution = None if target_voxel_size is not None else cfg.sdf_max_resolution
-
-    for shape_index, shape_type_value in enumerate(builder.shape_type):
-        if not builder.shape_flags[shape_index] & ShapeFlags.COLLIDE_SHAPES:
-            continue
-
-        shape_type = GeoType(shape_type_value)
-        shape_label = builder.shape_label[shape_index] or f"shape {shape_index}"
-        shape_scale = tuple(float(value) for value in builder.shape_scale[shape_index])
-
-        if shape_type in (GeoType.MESH, GeoType.CONVEX_MESH):
-            if not isinstance(builder.shape_source[shape_index], Mesh):
-                raise ValueError(
-                    f"Strict all-shapes SDF provisioning requires {shape_label!r} to have a valid mesh source."
-                )
-        elif shape_type == GeoType.PLANE:
-            width, length = shape_scale[:2]
-            if width <= 0.0 or length <= 0.0:
-                continue
-            half_thickness = 0.5 * cfg.plane_thickness
-            mesh_key = (shape_type, width, length, cfg.plane_thickness)
-            mesh = primitive_meshes.get(mesh_key)
-            if mesh is None:
-                mesh = Mesh.create_box(
-                    0.5 * width,
-                    0.5 * length,
-                    half_thickness,
-                    duplicate_vertices=False,
-                    compute_normals=False,
-                    compute_uvs=False,
-                    compute_inertia=False,
-                )
-                primitive_meshes[mesh_key] = mesh
-            downward_shift = wp.transform(wp.vec3(0.0, 0.0, -half_thickness), wp.quat_identity())
-            builder.shape_transform[shape_index] = wp.transform_multiply(
-                builder.shape_transform[shape_index], downward_shift
-            )
-            builder.shape_source[shape_index] = mesh
-            builder.shape_type[shape_index] = GeoType.MESH
-            builder.shape_scale[shape_index] = wp.vec3(1.0)
-        else:
-            if not all(np.isfinite(value) for value in shape_scale):
-                raise ValueError(f"Strict all-shapes SDF provisioning found non-finite scale on {shape_label!r}.")
-            mesh_key = (shape_type, *shape_scale, cfg.primitive_mesh_segments)
-            mesh = primitive_meshes.get(mesh_key)
-            if mesh is None:
-                if shape_type == GeoType.BOX and all(value > 0.0 for value in shape_scale):
-                    mesh = Mesh.create_box(
-                        *shape_scale,
-                        duplicate_vertices=False,
-                        compute_normals=False,
-                        compute_uvs=False,
-                        compute_inertia=False,
-                    )
-                elif shape_type == GeoType.SPHERE and shape_scale[0] > 0.0:
-                    mesh = Mesh.create_sphere(
-                        shape_scale[0],
-                        num_latitudes=cfg.primitive_mesh_segments,
-                        num_longitudes=cfg.primitive_mesh_segments,
-                        compute_uvs=False,
-                        compute_inertia=False,
-                    )
-                elif shape_type == GeoType.CAPSULE and shape_scale[0] > 0.0 and shape_scale[1] >= 0.0:
-                    mesh = Mesh.create_capsule(
-                        shape_scale[0],
-                        shape_scale[1],
-                        up_axis=Axis.Z,
-                        segments=cfg.primitive_mesh_segments,
-                        compute_uvs=False,
-                        compute_inertia=False,
-                    )
-                elif shape_type == GeoType.ELLIPSOID and all(value > 0.0 for value in shape_scale):
-                    mesh = Mesh.create_ellipsoid(
-                        *shape_scale,
-                        num_latitudes=cfg.primitive_mesh_segments,
-                        num_longitudes=cfg.primitive_mesh_segments,
-                        compute_uvs=False,
-                        compute_inertia=False,
-                    )
-                elif shape_type == GeoType.CYLINDER and shape_scale[0] > 0.0 and shape_scale[1] > 0.0:
-                    mesh = Mesh.create_cylinder(
-                        shape_scale[0],
-                        shape_scale[1],
-                        up_axis=Axis.Z,
-                        segments=cfg.primitive_mesh_segments,
-                        compute_uvs=False,
-                        compute_inertia=False,
-                    )
-                elif shape_type == GeoType.CONE and shape_scale[0] > 0.0 and shape_scale[1] > 0.0:
-                    mesh = Mesh.create_cone(
-                        shape_scale[0],
-                        shape_scale[1],
-                        up_axis=Axis.Z,
-                        segments=cfg.primitive_mesh_segments,
-                        compute_uvs=False,
-                        compute_inertia=False,
-                    )
-                else:
-                    raise ValueError(
-                        f"Strict all-shapes SDF provisioning cannot convert {shape_label!r} "
-                        f"with geometry type {shape_type.name} and scale {shape_scale}."
-                    )
-                primitive_meshes[mesh_key] = mesh
-            builder.shape_source[shape_index] = mesh
-            builder.shape_type[shape_index] = GeoType.MESH
-            builder.shape_scale[shape_index] = wp.vec3(1.0)
-
-        builder.shape_sdf_narrow_band_range[shape_index] = (
-            cfg.sdf_narrow_band_inner,
-            cfg.sdf_narrow_band_outer,
-        )
-        builder.shape_sdf_target_voxel_size[shape_index] = target_voxel_size
-        builder.shape_sdf_max_resolution[shape_index] = max_resolution
-        builder.shape_force_sdf[shape_index] = False
-        builder.shape_sdf_texture_format[shape_index] = cfg.sdf_texture_format
-        builder.shape_sdf_padding[shape_index] = cfg.sdf_padding
-        sdf_shapes.append(shape_index)
-
-    return tuple(sdf_shapes)
-
-
-def _validate_sdf_all_shapes(model: Model, shape_indices: Sequence[int]) -> None:
-    """Verify strict SDF shapes have the resources Newton's SDF pair route requires.
-
-    Args:
-        model: Finalized Newton model.
-        shape_indices: Shape indices returned by :meth:`_configure_sdf_all_shapes`.
-
-    Raises:
-        RuntimeError: If texture construction failed or a shape has no collision edges.
-    """
-    if not shape_indices:
-        return
-
-    sdf_indices = model._shape_sdf_index.numpy()
-    edge_ranges = model._shape_edge_range.numpy()
-    textures = model._texture_sdf_coarse_textures
-    failures: list[str] = []
-    for shape_index in shape_indices:
-        sdf_index = int(sdf_indices[shape_index])
-        reasons: list[str] = []
-        if sdf_index < 0 or sdf_index >= len(textures) or textures[sdf_index] is None:
-            reasons.append("texture SDF was not built")
-        if int(edge_ranges[shape_index][1]) <= 0:
-            reasons.append("no collision edges were generated")
-        if reasons:
-            label = model.shape_label[shape_index] or f"shape {shape_index}"
-            failures.append(f"{shape_index}:{label} ({'; '.join(reasons)})")
-    if failures:
-        raise RuntimeError(
-            "Strict all-shapes SDF provisioning failed; refusing a non-SDF collision fallback: " + ", ".join(failures)
-        )

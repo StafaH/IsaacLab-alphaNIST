@@ -3,6 +3,7 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
+from isaaclab_isaacsim.physics import PhysxCfg
 from isaaclab_newton.physics import (
     MJWarpSolverCfg,
     NewtonCfg,
@@ -10,7 +11,6 @@ from isaaclab_newton.physics import (
     NewtonShapeCfg,
     SteelSolverCfg,
 )
-from isaaclab_physx.physics import PhysxCfg
 
 import isaaclab.sim as sim_utils
 from isaaclab.assets import ArticulationCfg, AssetBaseCfg
@@ -304,7 +304,6 @@ class PhysicsCfg(PresetCfg):
             nconmax=600,
             impratio=1.0,
             cone="pyramidal",
-            update_data_interval=2,
             iterations=100,
             ls_iterations=15,
             use_mujoco_contacts=False,

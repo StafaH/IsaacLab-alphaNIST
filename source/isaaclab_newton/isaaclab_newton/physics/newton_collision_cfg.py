@@ -99,12 +99,14 @@ class NewtonCollisionPipelineCfg:
     class SDFAllShapesCfg:
         """Strict SDF provisioning for every finite shape collider in the assembled model.
 
-        The manager applies this policy after USD-authored mesh approximations and
-        scene replication have completed. It tessellates analytic colliders, keeps
-        the resulting collision geometry, and requests a texture SDF for every
-        finite colliding shape before model finalization. Infinite planes remain
-        analytic half-spaces; unsupported finite geometry raises instead of
-        silently retaining a non-SDF collision path.
+        The backend applies this policy after USD-authored mesh approximations and
+        scene replication have completed. It preserves boxes because Newton can
+        create their texture SDFs and collision edges directly, tessellates other
+        analytic colliders, keeps the resulting collision geometry, and requests
+        a texture SDF for every finite colliding shape before model finalization.
+        Infinite planes remain analytic half-spaces; unsupported finite geometry
+        raises instead of silently retaining a non-SDF collision path. Provisioning modifies
+        the builder in place. Retry with a fresh builder if backend construction fails.
         """
 
         sdf_max_resolution: int | None = 64
@@ -136,12 +138,15 @@ class NewtonCollisionPipelineCfg:
         """Circumferential tessellation segments for curved analytic colliders."""
 
         plane_thickness: float = 0.1
-        """Full thickness [m] of the downward slab replacing each finite collision plane."""
+        """Full thickness [m] of the slab extending along a finite plane's local negative Z axis."""
 
         def __post_init__(self) -> None:
+            self.validate_config()
+
+        def validate_config(self) -> None:
             if self.sdf_max_resolution is None and self.sdf_target_voxel_size is None:
                 raise ValueError("Set sdf_max_resolution or sdf_target_voxel_size for strict SDF provisioning.")
-            if self.sdf_max_resolution is not None:
+            if self.sdf_target_voxel_size is None and self.sdf_max_resolution is not None:
                 if self.sdf_max_resolution <= 0 or self.sdf_max_resolution >= (1 << 16):
                     raise ValueError(
                         f"sdf_max_resolution must be positive and less than {1 << 16} (got {self.sdf_max_resolution})."
@@ -169,15 +174,6 @@ class NewtonCollisionPipelineCfg:
             if not math.isfinite(self.plane_thickness) or self.plane_thickness <= 0.0:
                 raise ValueError(f"plane_thickness must be finite and positive (got {self.plane_thickness}).")
 
-    sdf_all_shapes: SDFAllShapesCfg | None = None
-    """Provision finite collision shapes as SDF meshes before model finalization."""
-
-    speculative_contact_gap_max: float | None = None
-    """Maximum predictive contact extension [m]."""
-
-    contact_reduction_hashtable_size_factor: float = 0.25
-    """Contact-reducer hash-table capacity relative to triangle-pair capacity."""
-
     broad_phase: Literal["explicit", "nxn", "sap"] = "explicit"
     """Broad phase algorithm for collision detection.
 
@@ -199,11 +195,15 @@ class NewtonCollisionPipelineCfg:
     Defaults to ``True`` (same as Newton's default).
     """
 
-    mesh_mesh_block_waves: int = 4
-    """CUDA block waves for reduced mesh-mesh contacts, relative to four blocks per SM."""
-
     include_static_kinematic_pairs: bool = True
-    """Generate static-kinematic and kinematic-kinematic pairs, matching Newton by default."""
+    """Whether to generate contacts for static-kinematic and kinematic-kinematic shape pairs.
+
+    Set to ``False`` to skip collision detection between immovable (static and kinematic) bodies,
+    which avoids generating contacts that dynamic solvers discard. Static-static pairs are always
+    filtered by Newton.
+
+    Defaults to ``True`` (same as Newton's default).
+    """
 
     rigid_contact_max: int | None = None
     """Maximum number of rigid contacts to allocate.
@@ -233,13 +233,13 @@ class NewtonCollisionPipelineCfg:
     soft_contact_max: int | None = None
     """Maximum number of soft contacts to allocate.
 
-    If None, computed as ``shape_count * particle_count``.
+    If None, estimated from eligible particle-shape pairs and full-surface contact buffers.
 
     Defaults to ``None`` (auto-compute, same as Newton's default).
     """
 
-    soft_contact_margin: float = 0.01
-    """Margin [m] for soft contact generation.
+    soft_contact_gap: float = 0.01
+    """Detection-only distance [m] added to the particle radius for particle-shape contact queries.
 
     Defaults to ``0.01`` (same as Newton's default).
     """
@@ -249,8 +249,8 @@ class NewtonCollisionPipelineCfg:
 
     When ``True``, Newton adds edge and triangle-interior soft contacts (in addition to the
     per-vertex particle contacts) so rigid features that pass between soft vertices are caught.
-    Analytic shapes (boxes, capsules, spheres) are full-surface-capable without an SDF; any
-    participating mesh/convex collider must carry a volume SDF.
+    Analytic shapes (boxes, capsules, spheres) and mesh/convex colliders support these contacts
+    without a volume SDF. Mesh colliders must have particle collisions enabled.
 
     Defaults to ``False`` (same as Newton's default).
     """
@@ -271,6 +271,15 @@ class NewtonCollisionPipelineCfg:
 
     Defaults to ``None`` (hydroelastic disabled, same as Newton's default).
     """
+
+    speculative_contact_gap_max: float | None = None
+    """Maximum velocity-derived rigid-contact detection gap [m].
+
+    ``None`` disables speculative contacts, matching Newton's default.
+    """
+
+    sdf_all_shapes: SDFAllShapesCfg | None = None
+    """Optional strict SDF provisioning for every finite colliding shape."""
 
     def to_pipeline_args(self) -> dict[str, Any]:
         """Build keyword arguments for :class:`newton.CollisionPipeline`.
