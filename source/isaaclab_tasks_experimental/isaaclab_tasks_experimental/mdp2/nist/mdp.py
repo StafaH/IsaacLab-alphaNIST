@@ -247,73 +247,6 @@ success = Term(warp=_success)
 its seat."""
 
 
-# Startup randomization of the parts.
-
-
-def _randomize_variant_properties(
-    mask: torch.Tensor,
-    rng: torch.Tensor,
-    fixed,
-    held,
-    *,
-    held_friction: tuple[float, float],
-    fixed_friction: tuple[float, float],
-    damping_ratio: tuple[float, float],
-    restitution: tuple[float, float],
-    mass_scale: tuple[float, float],
-    com_offset: tuple[float, float],
-    acrylic_variants: tuple[int, ...],
-    acrylic_friction: tuple[float, float],
-) -> None:
-    from newton import ModelFlags  # noqa: PLC0415
-
-    manager = SimulationContext.instance().backend_manager
-    model = manager.backend.model
-    env_ids = mask.nonzero().squeeze(-1)
-    offset = 0
-    for asset, friction_range in ((fixed, fixed_friction), (held, held_friction)):
-        view = asset._root_view
-        stiffness = wp.to_torch(view.get_attribute("shape_material_ke", model)[:, 0])
-        friction = wp.to_torch(view.get_attribute("shape_material_mu", model)[:, 0])
-        damping = wp.to_torch(view.get_attribute("shape_material_kd", model)[:, 0])
-        bounce = wp.to_torch(view.get_attribute("shape_material_restitution", model)[:, 0])
-        shape = (friction.shape[1],)
-        samples = []
-        for low, high in (friction_range, damping_ratio, restitution):
-            samples.append(uniform(rng, low, high, shape, offset=offset)[env_ids])
-            offset += shape[0]
-        if asset is fixed:
-            acrylic = uniform(rng, *acrylic_friction, shape, offset=offset)[env_ids]
-            offset += shape[0]
-            variant = fixed.mesh_variant_ids.torch[env_ids].long()
-            is_acrylic = torch.isin(variant, torch.tensor(acrylic_variants, device=mask.device))
-            samples[0] = torch.where(is_acrylic[:, None], acrylic, samples[0])
-        friction[env_ids] = samples[0]
-        damping[env_ids] = 2.0 * samples[1] * stiffness[env_ids].sqrt()
-        bounce[env_ids] = samples[2]
-    manager.add_model_change(ModelFlags.SHAPE_PROPERTIES)
-
-    # The held part's mass, with its inertia, scales log-uniformly, and its center of mass moves.
-    low, high = math.log(mass_scale[0]), math.log(mass_scale[1])
-    scale = uniform(rng, low, high, offset=offset)[env_ids].exp()[:, None]
-    shift = uniform(rng, *com_offset, (3,), offset=offset + 1)[env_ids][:, None]
-    body = torch.zeros(1, dtype=torch.long, device=mask.device)
-    held.set_masses_index(masses=held.data.body_mass.torch[env_ids][:, body] * scale, body_ids=body, env_ids=env_ids)
-    inertia = held.data.body_inertia.torch[env_ids][:, body] * scale[..., None]
-    held.set_inertias_index(inertias=inertia, body_ids=body, env_ids=env_ids)
-    com = held.data.body_com_pos_b.torch[env_ids][:, body] + shift
-    held.set_coms_index(coms=com, body_ids=body, env_ids=env_ids)
-
-
-randomize_variant_properties = Term(torch=_randomize_variant_properties, random=True, capturable=False)
-"""Draw the contact properties of the fixed and held parts and the held part's mass and center of mass, per world.
-
-Friction per shape uniformly in ``fixed_friction`` and ``held_friction``, or ``acrylic_friction`` for the fixed parts
-of ``acrylic_variants``; damping as a ``damping_ratio`` of critical damping; the held part's mass and inertia scaled
-log-uniformly in ``mass_scale``; and its center of mass offset uniformly in ``com_offset`` [m] per axis.
-"""
-
-
 # Robot state.
 
 
@@ -341,6 +274,25 @@ def _body_velocity_b(
 body_velocity_b = Term(warp=_body_velocity_b, shape=("worlds", 6))
 """Linear [m/s] and angular [rad/s] velocity of a point at ``offset`` from the body of ``body_ids``, in the robot's
 root frame. As in MDP1, the point moves with the body's center-of-mass velocity plus its angular velocity."""
+
+
+@wp.func
+def _joint_vel_out_of_limit(
+    world: int,
+    joint_vel: wp.array2d(dtype=float),
+    soft_joint_vel_limits: wp.array2d(dtype=float),
+    joint_ids: wp.array(dtype=wp.int32),
+) -> float:
+    outside = float(0.0)
+    for k in range(joint_ids.shape[0]):
+        j = joint_ids[k]
+        if wp.abs(joint_vel[world, j]) > soft_joint_vel_limits[world, j]:
+            outside = 1.0
+    return outside
+
+
+joint_vel_out_of_limit = Term(warp=_joint_vel_out_of_limit)
+"""1 where a joint of ``joint_ids`` moves faster than its soft velocity limit, else 0."""
 
 
 # Scene point cloud.
@@ -415,25 +367,6 @@ scene_point_cloud_b = Term(
 them, from the collision shapes of each variant's parts and of the robot's bodies. The worlds share the tables of
 points, ``(variants, num_points, 3)`` in their bodies' frames, small enough to stay in cache.
 """
-
-
-@wp.func
-def _joint_vel_out_of_limit(
-    world: int,
-    joint_vel: wp.array2d(dtype=float),
-    soft_joint_vel_limits: wp.array2d(dtype=float),
-    joint_ids: wp.array(dtype=wp.int32),
-) -> float:
-    outside = float(0.0)
-    for k in range(joint_ids.shape[0]):
-        j = joint_ids[k]
-        if wp.abs(joint_vel[world, j]) > soft_joint_vel_limits[world, j]:
-            outside = 1.0
-    return outside
-
-
-joint_vel_out_of_limit = Term(warp=_joint_vel_out_of_limit)
-"""1 where a joint of ``joint_ids`` moves faster than its soft velocity limit, else 0."""
 
 
 # Rewards.
@@ -539,3 +472,70 @@ def zero_faulted_rewards(env) -> None:
     ``zero_reward_on_solver_reset``: their reward terms read state that is not finite."""
     faults = env.state.arrays[mdp2.quantities.solver_fault].torch
     env.transition.rewards.torch.masked_fill_(faults > 0.5, 0.0)
+
+
+# Startup randomization of the parts.
+
+
+def _randomize_variant_properties(
+    mask: torch.Tensor,
+    rng: torch.Tensor,
+    fixed,
+    held,
+    *,
+    held_friction: tuple[float, float],
+    fixed_friction: tuple[float, float],
+    damping_ratio: tuple[float, float],
+    restitution: tuple[float, float],
+    mass_scale: tuple[float, float],
+    com_offset: tuple[float, float],
+    acrylic_variants: tuple[int, ...],
+    acrylic_friction: tuple[float, float],
+) -> None:
+    from newton import ModelFlags  # noqa: PLC0415
+
+    manager = SimulationContext.instance().backend_manager
+    model = manager.backend.model
+    env_ids = mask.nonzero().squeeze(-1)
+    offset = 0
+    for asset, friction_range in ((fixed, fixed_friction), (held, held_friction)):
+        view = asset._root_view
+        stiffness = wp.to_torch(view.get_attribute("shape_material_ke", model)[:, 0])
+        friction = wp.to_torch(view.get_attribute("shape_material_mu", model)[:, 0])
+        damping = wp.to_torch(view.get_attribute("shape_material_kd", model)[:, 0])
+        bounce = wp.to_torch(view.get_attribute("shape_material_restitution", model)[:, 0])
+        shape = (friction.shape[1],)
+        samples = []
+        for low, high in (friction_range, damping_ratio, restitution):
+            samples.append(uniform(rng, low, high, shape, offset=offset)[env_ids])
+            offset += shape[0]
+        if asset is fixed:
+            acrylic = uniform(rng, *acrylic_friction, shape, offset=offset)[env_ids]
+            offset += shape[0]
+            variant = fixed.mesh_variant_ids.torch[env_ids].long()
+            is_acrylic = torch.isin(variant, torch.tensor(acrylic_variants, device=mask.device))
+            samples[0] = torch.where(is_acrylic[:, None], acrylic, samples[0])
+        friction[env_ids] = samples[0]
+        damping[env_ids] = 2.0 * samples[1] * stiffness[env_ids].sqrt()
+        bounce[env_ids] = samples[2]
+    manager.add_model_change(ModelFlags.SHAPE_PROPERTIES)
+
+    # The held part's mass, with its inertia, scales log-uniformly, and its center of mass moves.
+    low, high = math.log(mass_scale[0]), math.log(mass_scale[1])
+    scale = uniform(rng, low, high, offset=offset)[env_ids].exp()[:, None]
+    shift = uniform(rng, *com_offset, (3,), offset=offset + 1)[env_ids][:, None]
+    body = torch.zeros(1, dtype=torch.long, device=mask.device)
+    held.set_masses_index(masses=held.data.body_mass.torch[env_ids][:, body] * scale, body_ids=body, env_ids=env_ids)
+    inertia = held.data.body_inertia.torch[env_ids][:, body] * scale[..., None]
+    held.set_inertias_index(inertias=inertia, body_ids=body, env_ids=env_ids)
+    com = held.data.body_com_pos_b.torch[env_ids][:, body] + shift
+    held.set_coms_index(coms=com, body_ids=body, env_ids=env_ids)
+
+
+randomize_variant_properties = Term(torch=_randomize_variant_properties, random=True, capturable=False)
+"""Draw the contact properties of the fixed and held parts and the held part's mass and center of mass, per world.
+
+Friction per shape uniformly in ``fixed_friction`` and ``held_friction``, or ``acrylic_friction`` for the fixed parts
+of ``acrylic_variants``; damping as a ``damping_ratio`` of critical damping; the held part's mass and inertia scaled
+log-uniformly in ``mass_scale``; and its center of mass offset uniformly in ``com_offset`` [m] per axis.
+"""
