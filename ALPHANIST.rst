@@ -7,6 +7,9 @@ private Newton and MuJoCo Warp forks are no longer needed: MuJoCo Warp 4.1 inclu
 includes the body variants. RSL-RL is ``rsl-rl-lib-extras`` 6; the camera tasks' visual PPO and oracle distillation
 still need the deferred normalization of the earlier RSL-RL fork.
 
+The task also has an MDP2 counterpart, ``Isaac-Factory-Variant-Franka-MDP2``, in
+``source/isaaclab_tasks_experimental/isaaclab_tasks_experimental/mdp2/nist``.
+
 Install
 -------
 

@@ -565,7 +565,7 @@ def _randomize_rigid_body_material(
 ) -> None:
     from newton import ModelFlags  # noqa: PLC0415
 
-    from isaaclab.assets import Articulation  # noqa: PLC0415
+    from isaaclab.assets import BaseArticulation  # noqa: PLC0415
     from isaaclab.sim import SimulationContext  # noqa: PLC0415
 
     manager = SimulationContext.instance().backend_manager
@@ -579,7 +579,7 @@ def _randomize_rigid_body_material(
 
     # The view orders shapes as the model does, not by body, so gather the shapes of each selected body. A rigid
     # object has one body, so all its shapes.
-    if isinstance(asset, Articulation):
+    if isinstance(asset, BaseArticulation):
         body_shapes = asset._root_view.body_shapes
         backend_ids = asset.map_body_ids_to_backend(body_ids.tolist())
         shapes = [shape for body in backend_ids for shape in body_shapes[body]]
