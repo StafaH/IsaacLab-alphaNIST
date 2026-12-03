@@ -372,11 +372,9 @@ class _Proposer:
 
     # The gripper.
 
-    def place_gripper(self, ids: torch.Tensor, ik: _Ik) -> torch.Tensor:
-        """MDP1's ``reset_variant_end_effector_around_asset``: solve the arm onto a pose about a part's keypoint.
-
-        Returns whether each solve reached its target within the tolerance.
-        """
+    def gripper_target(self, ids: torch.Tensor, ik: _Ik) -> torch.Tensor:
+        """The hand pose ``(N, 7)`` in the robot's root frame that MDP1's ``reset_variant_end_effector_around_asset``
+        samples about a part's keypoint."""
         robot, geometry, variants = self.robot, self.geometry, self.variants[ids]
         part = self.held if ik.target == "held" else self.fixed
         keypoint = _apply(ik.keypoint, geometry, variants, part.data.root_link_pose_w.torch[ids])
@@ -387,8 +385,8 @@ class _Proposer:
         delta_p, delta_q = _uniform_pose(ranges, len(ids))
         root = robot.data.root_link_pose_w.torch[ids]
         root_p, root_q = root[:, :3], root[:, 3:]
-        hand_q = robot.data.body_link_pose_w.torch[ids, self.hand, 3:]
         if ik.keypoint == "held_grasp_middle" and not ik.upright:
+            hand_q = robot.data.body_link_pose_w.torch[ids, self.hand, 3:]
             gripper_q = math_utils.quat_mul(hand_q, GRASP_OFFSET.quat_t(self.device).expand(len(ids), -1))
             keypoint = self._closest_grasp_middle(ids, gripper_q)
         reference_q = keypoint[:, 3:]
@@ -403,32 +401,39 @@ class _Proposer:
             reference_q = math_utils.quat_mul(root_q, math_utils.quat_from_euler_xyz(zero, zero, yaw))
         grasp_p, grasp_q = math_utils.combine_frame_transforms(keypoint[:, :3], reference_q, delta_p, delta_q)
         body_p, body_q = GRASP_OFFSET.subtract(grasp_p, grasp_q)
-        target_p, target_q = math_utils.subtract_frame_transforms(root_p, root_q, body_p, body_q)
+        return torch.cat(math_utils.subtract_frame_transforms(root_p, root_q, body_p, body_q), -1)
 
+    def solve(
+        self, ids: torch.Tensor, target: torch.Tensor, iterations: torch.Tensor, tolerance: torch.Tensor
+    ) -> torch.Tensor:
+        """Solve the arm of each world onto its hand ``target`` with ``iterations`` damped least-squares steps, as
+        MDP1, and return whether it came within the position [m] and rotation [rad] ``tolerance``."""
+        robot = self.robot
+        root = robot.data.root_link_pose_w.torch[ids]
+        root_p, root_q = root[:, :3], root[:, 3:]
         controller = DifferentialIKController(self.ik, len(ids), self.device)
-        controller.set_command(torch.cat((target_p, target_q), 1))
+        controller.set_command(target)
         rotation_inv = math_utils.matrix_from_quat(math_utils.quat_inv(root_q))
         limits = robot.data.joint_pos_limits.torch[ids][:, self.arm]
         jacobian_body = self.hand - 1 if robot.is_fixed_base else self.hand
         jacobian_joints = [j + robot.num_base_dofs for j in self.arm]
-        for _ in range(int(torch.randint(ik.iterations[0], ik.iterations[1] + 1, (1,)))):
+        for i in range(int(iterations.max())):
             hand = robot.data.body_link_pose_w.torch[ids, self.hand]
             current_p, current_q = math_utils.subtract_frame_transforms(root_p, root_q, hand[:, :3], hand[:, 3:])
             jacobian = robot.data.body_link_jacobian_w.torch[ids, jacobian_body][:, :, jacobian_joints]
             jacobian[:, :3] = rotation_inv @ jacobian[:, :3]
             jacobian[:, 3:] = rotation_inv @ jacobian[:, 3:]
             joint_pos = robot.data.joint_pos.torch[ids][:, self.arm]
-            target = controller.compute(current_p, current_q, jacobian, joint_pos)
+            solution = controller.compute(current_p, current_q, jacobian, joint_pos)
             # A quarter step at a time, within the joint limits, as MDP1.
-            step = torch.clamp(joint_pos + 0.25 * (target - joint_pos), limits[..., 0], limits[..., 1])
+            step = torch.clamp(joint_pos + 0.25 * (solution - joint_pos), limits[..., 0], limits[..., 1])
+            step = torch.where((iterations > i)[:, None], step, joint_pos)
             robot.write_joint_position_to_sim(step, joint_ids=self.arm, env_ids=ids)
-        if ik.tolerance is None:
-            return torch.ones(len(ids), dtype=torch.bool, device=self.device)
         hand = robot.data.body_link_pose_w.torch[ids, self.hand]
         reached_p, reached_q = math_utils.subtract_frame_transforms(root_p, root_q, hand[:, :3], hand[:, 3:])
-        position_error = (reached_p - target_p).norm(dim=-1)
-        rotation_error = math_utils.quat_error_magnitude(reached_q, target_q)
-        return (position_error < ik.tolerance[0]) & (rotation_error < ik.tolerance[1])
+        position_error = (reached_p - target[:, :3]).norm(dim=-1)
+        rotation_error = math_utils.quat_error_magnitude(reached_q, target[:, 3:])
+        return (position_error < tolerance[:, 0]) & (rotation_error < tolerance[:, 1])
 
     def _closest_grasp_middle(self, ids: torch.Tensor, reference_q: torch.Tensor) -> torch.Tensor:
         """The equivalent grasp frame that needs the least rotation of the gripper."""
@@ -457,29 +462,41 @@ class _Proposer:
         robot.write_joint_position_to_sim(position, joint_ids=self.fingers, env_ids=ids)
 
     def __call__(self, ids: torch.Tensor, strategies: torch.Tensor) -> torch.Tensor:
-        """Propose a state in the worlds ``ids`` with their ``strategies``; return where the gripper reached."""
-        reached = torch.ones(len(ids), dtype=torch.bool, device=self.device)
+        """Propose a state in the worlds ``ids`` with their ``strategies``; return where the gripper reached.
+
+        The arms of all strategies solve together, each with the iteration count its strategy draws, as MDP1 draws one
+        per strategy: the held part goes in place first where the gripper is placed about it, and into the gripper
+        after the solve otherwise.
+        """
         self._reset_robot(ids)
         self.place_board(ids)
+        target = torch.empty(len(ids), 7, device=self.device)
+        iterations = torch.zeros(len(ids), dtype=torch.long, device=self.device)
+        tolerance = torch.full((len(ids), 2), float("inf"), device=self.device)
+        partitions = []
         for s, name in enumerate(STRATEGIES):
             rows = (strategies == s).nonzero().flatten()
             if not len(rows):
                 continue
             sub = ids[rows]
             placement, ik, flexible = _PLACEMENTS[name]
+            partitions.append((rows, sub, placement, flexible))
+            if placement == "drop":
+                self.drop(sub)
+            elif placement == "assembled":
+                self.assembled(sub)
+            elif placement == "near_assembled":
+                self.assembled(sub, (1.0, 1.1), _NEAR_ASSEMBLED_NOISE)
+            elif placement == "settled":
+                self.settled_pose(sub)
+            target[rows] = self.gripper_target(sub, ik)
+            iterations[rows] = int(torch.randint(ik.iterations[0], ik.iterations[1] + 1, (1,)))
+            if ik.tolerance is not None:
+                tolerance[rows] = torch.tensor(ik.tolerance, device=self.device)
+        reached = self.solve(ids, target, iterations, tolerance)
+        for rows, sub, placement, flexible in partitions:
             if placement == "in_hand":
-                reached[rows] = self.place_gripper(sub, ik)
                 self.in_hand(sub)
-            else:
-                if placement == "drop":
-                    self.drop(sub)
-                elif placement == "assembled":
-                    self.assembled(sub)
-                elif placement == "near_assembled":
-                    self.assembled(sub, (1.0, 1.1), _NEAR_ASSEMBLED_NOISE)
-                else:
-                    self.settled_pose(sub)
-                reached[rows] = self.place_gripper(sub, ik)
             self.grasp(sub, flexible)
         return reached
 
