@@ -12,10 +12,9 @@ into it, so resets only write state, and the reset states come from a generator 
 from isaaclab_experimental import mdp2
 from isaaclab_experimental.envs import MDP2RLEnvCfg, Stage, Step
 from isaaclab_experimental.mdp2 import mdp
-from isaaclab_newton.physics import NewtonCfg
 
 import isaaclab.sim as sim_utils
-from isaaclab.envs.reset import BetaSamplingScoreCfg, ResetStateSamplerCfg
+from isaaclab.envs.reset import ResetStateSamplerCfg
 from isaaclab.utils import configclass, replace
 
 from isaaclab_tasks.contrib.nist.assembly_keypoints import PANDA_HAND
@@ -228,3 +227,18 @@ class NistEnvCfg(MDP2RLEnvCfg):
         # The rewards of worlds whose solver faulted read state that is not finite: zero them after the rewards.
         self.step = list(self.step)
         self.step.insert(self.step.index(Step.EVALUATE) + 1, Stage(nist.zero_faulted_rewards))
+
+    def play_mode(self):
+        """Evaluate from uniformly drawn ``start_random`` states, as MDP1's play mode does, in 128 worlds."""
+        super().play_mode()
+        self.scene.num_envs = 128
+        reset = self.task.events["reset"]
+        params = {
+            **reset.params,
+            # MDP1 plays from a table of 500 states over the 19 assemblies.
+            "source": resets.FromStrategies(
+                resets.RESET_STATE_GENERATOR, num_states_per_strategy=26, strategies=("start_random",)
+            ),
+            "sampler": ResetStateSamplerCfg(history_length=50, scores=[], uniform_weight=1.0),
+        }
+        self.task = replace(self.task, events={**self.task.events, "reset": replace(reset, params=params)})

@@ -24,7 +24,7 @@ from isaaclab.sim import SimulationContext
 
 from isaaclab_tasks.contrib.nist.mdp.observations import _sample_articulation_points, _sample_variant_points
 
-from .geometry import MAX_CANDIDATES, NUM_VARIANTS, ROW, variant_geometry
+from .geometry import NUM_VARIANTS, ROW, variant_geometry
 
 # The assembly of each world.
 

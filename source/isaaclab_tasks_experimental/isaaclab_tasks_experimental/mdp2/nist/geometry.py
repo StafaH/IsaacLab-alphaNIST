@@ -130,7 +130,9 @@ class VariantGeometry:
         table = torch.zeros(NUM_VARIANTS, ROW.WIDTH)
         assembled = self.offsets["assembled"].cpu()
         tip = self.offsets["fixed_tip"].cpu()
-        tip_pos, tip_quat = math_utils.subtract_frame_transforms(tip[:, :3], tip[:, 3:], assembled[:, :3], assembled[:, 3:])
+        tip_pos, tip_quat = math_utils.subtract_frame_transforms(
+            tip[:, :3], tip[:, 3:], assembled[:, :3], assembled[:, 3:]
+        )
         for v, variant in enumerate(ASSEMBLY_VARIANTS):
             candidates = variant.insertion_keypoint.offsets_group()
             axis, mode = insertion_axis_and_mode(variant.insertion_keypoint, len(candidates))
@@ -141,7 +143,9 @@ class VariantGeometry:
             row[ROW.AXIS : ROW.AXIS + 3] = torch.tensor(axis)
             row[ROW.MODE] = mode
             row[ROW.FRAME_RADIUS] = variant.insertion_keypoint.frame_radius
-            row[ROW.SUCCESS_AXES : ROW.SUCCESS_AXES + 6] = torch.tensor([float(a in variant.success_axes) for a in AXES])
+            row[ROW.SUCCESS_AXES : ROW.SUCCESS_AXES + 6] = torch.tensor(
+                [float(a in variant.success_axes) for a in AXES]
+            )
             row[ROW.SEATING_PLANE] = variant.seating_face_height - variant.held_align.pos[2] if seated else 0.0
             row[ROW.LATERAL_LIMIT] = 0.0005 if seated else 0.0025
             row[ROW.MINIMUM_DEPTH] = -0.0005 if seated else -float("inf")

@@ -25,8 +25,7 @@ from types import SimpleNamespace
 import torch
 import warp as wp
 from isaaclab_experimental import mdp2
-from isaaclab_experimental.mdp2 import State, Term, TermContext
-from isaaclab_experimental.mdp2 import mdp
+from isaaclab_experimental.mdp2 import State, Term, TermContext, mdp
 from isaaclab_experimental.mdp2.mdp import reset_states
 from isaaclab_experimental.mdp2.mdp.reset_states import StateGenerator
 from isaaclab_experimental.mdp2.rng import uniform
@@ -41,8 +40,8 @@ from isaaclab.utils import configclass
 from isaaclab_tasks.contrib.nist.assembly_keypoints import PANDA_HAND
 from isaaclab_tasks.contrib.nist.assembly_profile import UniformPoseNoise
 from isaaclab_tasks.contrib.nist.assembly_profile_cfg import UniformPoseNoiseCfg
-from isaaclab_tasks.contrib.nist.utils.collision_analyzer import CollisionAnalyzer
 from isaaclab_tasks.contrib.nist.mdp.observations import _sample_variant_points
+from isaaclab_tasks.contrib.nist.utils.collision_analyzer import CollisionAnalyzer
 from isaaclab_tasks.contrib.nist.utils.collision_analyzer_cfg import CollisionAnalyzerCfg
 
 from . import mdp as nist
@@ -396,7 +395,9 @@ class _Proposer:
         if ik.upright:
             # The jaws close along the frame's y, so its x follows the part's long axis, its local z, flattened.
             reference_b = math_utils.quat_mul(math_utils.quat_inv(root_q), reference_q)
-            axis_b = math_utils.quat_apply(reference_b, torch.tensor([0.0, 0.0, 1.0], device=self.device).expand(len(ids), 3))
+            axis_b = math_utils.quat_apply(
+                reference_b, torch.tensor([0.0, 0.0, 1.0], device=self.device).expand(len(ids), 3)
+            )
             yaw = torch.atan2(axis_b[:, 1], axis_b[:, 0])
             zero = torch.zeros_like(yaw)
             reference_q = math_utils.quat_mul(root_q, math_utils.quat_from_euler_xyz(zero, zero, yaw))
@@ -525,7 +526,12 @@ def _collides(robot, fixed, held, board, table, cache: dict) -> torch.Tensor:
         # robot clear of the board and the fixed part.
         checks = (
             (16384, -0.0005, SceneEntityCfg("held_asset"), ("fixed_asset", "robot", "nistboard", "table")),
-            (8192, 0.001, SceneEntityCfg("robot", body_names="panda_link[1-7]|panda_hand|panda_(left|right)finger"), ("table",)),
+            (
+                8192,
+                0.001,
+                SceneEntityCfg("robot", body_names="panda_link[1-7]|panda_hand|panda_(left|right)finger"),
+                ("table",),
+            ),
             (8192, 0.001, SceneEntityCfg("robot"), ("nistboard", "fixed_asset")),
         )
         cache["checks"] = [
@@ -624,7 +630,7 @@ reject the ones that MDP1's reset accumulator rejects."""
 
 @dataclass
 class FromStrategies:
-    """Generate ``num_states_per_strategy`` reset states of every strategy for every group with ``task``.
+    """Generate ``num_states_per_strategy`` reset states of each of ``strategies`` for every group with ``task``.
 
     Before each roll of the generator, each world plans the strategy its group needs most, as MDP1's accumulator
     fills its cells. The states of a group are ordered by strategy, ``num_states_per_strategy`` each.
@@ -632,13 +638,15 @@ class FromStrategies:
 
     task: mdp2.TaskCfg
     num_states_per_strategy: int
+    strategies: tuple[str, ...] = STRATEGIES
     max_rolls: int = 2000
 
     def __call__(self, ctx: TermContext, groups: torch.Tensor | None) -> dict[str, torch.Tensor]:
         device = ctx.rng.device
         num_worlds = ctx.num_worlds
         group = groups if groups is not None else torch.zeros(num_worlds, dtype=torch.long, device=device)
-        num_groups, num_strategies, size = int(group.max()) + 1, len(STRATEGIES), self.num_states_per_strategy
+        num_groups, num_strategies, size = int(group.max()) + 1, len(self.strategies), self.num_states_per_strategy
+        indices = torch.tensor([STRATEGIES.index(name) for name in self.strategies], device=device)
         generator = StateGenerator(self.task, ctx.scene_data, str(device), seed=int(ctx.rng[0]))
         plan = generator.state.arrays[mdp2.term_state("events.propose", "strategy")].torch
         origins = ctx.inputs.get("env_origins")
@@ -654,10 +662,11 @@ class FromStrategies:
             # Each world plans a strategy that its group still needs, the most needed most often.
             need = (size - filled).clamp(min=0)[group].float()
             need[need.sum(-1) == 0] = 1.0
-            plan.copy_(torch.multinomial(need, 1).squeeze(-1).float())
+            planned = torch.multinomial(need, 1).squeeze(-1)
+            plan.copy_(indices[planned].float())
             accepted = generator.roll()
             take = worlds[accepted]
-            cells = group[take] * num_strategies + plan[take].long()
+            cells = group[take] * num_strategies + planned[take]
             order = torch.argsort(cells, stable=True)
             take, cells = take[order], cells[order]
             first = torch.searchsorted(cells, cells)  # The first accepted world of each one's cell
@@ -672,7 +681,7 @@ class FromStrategies:
             if (filled >= size).all():
                 break
         else:
-            missing = [(int(g), STRATEGIES[s]) for g, s in (filled < size).nonzero().tolist()]
+            missing = [(int(g), self.strategies[s]) for g, s in (filled < size).nonzero().tolist()]
             raise RuntimeError(f"Reset-state generation stalled after {self.max_rolls} rolls; unfilled: {missing}")
         harvest = {name: value.flatten(1, 2) for name, value in harvest.items()}
         return harvest if groups is not None else {name: value[0] for name, value in harvest.items()}
@@ -699,7 +708,9 @@ def _cell_scores(
 
 
 @wp.kernel
-def _balance_cells(cell_mass: wp.array(dtype=float), num_groups: int, num_strategies: int, scale: wp.array(dtype=float)):
+def _balance_cells(
+    cell_mass: wp.array(dtype=float), num_groups: int, num_strategies: int, scale: wp.array(dtype=float)
+):
     # Iterative proportional fitting of the (strategy, group) masses to uniform marginals, as MDP1 balances its
     # (reset label, assembly) cells, keeping their interaction.
     tiny = 1.17549435e-38
@@ -757,8 +768,8 @@ class BalancedBetaScore:
             outputs=[out, mass],
             device=out.device,
         )
-        num_groups = num_cells // len(STRATEGIES)
-        wp.launch(_balance_cells, 1, [mass, num_groups, len(STRATEGIES)], outputs=[scale], device=out.device)
+        num_groups = num_cells // cfg.num_strategies
+        wp.launch(_balance_cells, 1, [mass, num_groups, cfg.num_strategies], outputs=[scale], device=out.device)
         wp.launch(_scale_by_cell, out.shape[0], [scale, cfg.states_per_strategy], outputs=[out], device=out.device)
 
 
@@ -775,3 +786,5 @@ class BalancedBetaScoreCfg(SamplingScoreCfg):
     """Score added to every state, so that states far from the target are still drawn."""
     states_per_strategy: int = 64
     """States of each strategy in each group, as :class:`FromStrategies` generates them."""
+    num_strategies: int = len(STRATEGIES)
+    """Strategies of each group."""
