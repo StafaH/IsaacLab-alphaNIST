@@ -122,6 +122,8 @@ class SimBaNetwork(nn.Sequential):
                 nn.init.uniform_(module.weight, -1.0 / math.sqrt(fan_in), 1.0 / math.sqrt(fan_in))
                 nn.init.zeros_(module.bias)
 
+    # TorchScript cannot compile the property, which only RSL-RL's initialization reads.
+    __jit_unused_properties__ = ["output_layer"]
 
     @property
     def output_layer(self) -> nn.Linear:

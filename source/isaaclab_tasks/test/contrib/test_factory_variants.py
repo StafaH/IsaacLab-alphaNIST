@@ -18,7 +18,6 @@ import numpy as np
 import pytest
 import torch
 import warp as wp
-from rsl_rl.modules import commit_normalization
 from scipy.spatial.transform import Rotation
 from tensordict import TensorDict
 
@@ -705,6 +704,10 @@ def test_simba_model_accepts_custom_encoder() -> None:
 
 def test_simba_model_accumulates_all_normalized_groups() -> None:
     """Keep passthrough and encoded observations on one committed rollout frame."""
+    rsl_rl_modules = pytest.importorskip("rsl_rl.modules")
+    if not hasattr(rsl_rl_modules, "commit_normalization"):
+        pytest.skip("Deferred normalization needs the AlphaNIST RSL-RL fork, which RSL-RL 6 replaces.")
+    commit_normalization = rsl_rl_modules.commit_normalization
     observations = TensorDict(
         {"policy": torch.arange(12, dtype=torch.float32).view(4, 3), "perception": torch.ones(4, 6)},
         batch_size=[4],

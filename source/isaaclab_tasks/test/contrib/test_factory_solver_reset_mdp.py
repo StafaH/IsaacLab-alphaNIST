@@ -21,8 +21,8 @@ from isaaclab_tasks.utils.hydra import resolve_presets
 
 def test_zero_reward_on_solver_reset_overrides_non_finite_total():
     """The final reward term should overwrite prior non-finite reward values."""
-    solver = SimpleNamespace(reset_required=wp.array([False, True, True], dtype=wp.bool, device="cpu"))
-    sim = SimpleNamespace(backend_manager=SimpleNamespace(backend=SimpleNamespace(solver_ops=solver)))
+    faults = wp.array([False, True, True], dtype=wp.bool, device="cpu")
+    sim = SimpleNamespace(backend_manager=SimpleNamespace(get_non_finite_worlds=lambda: faults))
     reward_buf = torch.tensor([2.0, torch.nan, torch.inf])
     env = SimpleNamespace(num_envs=3, reward_manager=SimpleNamespace(_reward_buf=reward_buf), sim=sim)
 
