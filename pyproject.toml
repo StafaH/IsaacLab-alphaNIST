@@ -111,7 +111,7 @@ dependencies = [
 [project.optional-dependencies]
 
 # Shared IsaacEye perception code remains in fovi-dex; AlphaNIST tasks live here.
-alphanist = ["isaaceye[learning]", "fovi[models]==2.5.0"]
+alphanist = ["isaaceye[learning]", "fovi[models]>=2.7"]
 alphanist-research = [
     "isaaclab-dev[alphanist]", "alpha-nist-research",
 ]
