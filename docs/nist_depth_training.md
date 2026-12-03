@@ -58,9 +58,8 @@ Without the branch field, the actor runs only the visual path and needs no privi
 observations. `actor.as_jit()` returns a scriptable deployment module whose inputs are
 `(proprio, wrist_depth_1, wrist_depth_2)`. `actor.as_onnx()` provides the same computation
 and exporter metadata. Both omit the privileged encoder and return requested actions;
-the task's controller applies its configured physical limits. Export currently supports
-exactly two image groups and the default Gaussian distribution. Controller-aware
-distribution setup and deployment gripper handling belong to the later task recipe.
+the task's controller applies its configured physical limits. The default export supports exactly two image groups. The bounded Beta recipe below
+adds controller-aware gripper handling to the same visual-only export interface.
 
 This architecture follows the [November 8 reference run](https://wandb.ai/nvr-srl/factory-shared-decoder-ppo/runs/1e56390d).
 The requested single-channel image contract differs from the personal source's
@@ -152,3 +151,50 @@ aware exploration, reset augmentation and historical-bank reproduction belong to
 later experiment recipe. Recurrent policies, RND, PPO symmetry augmentation and
 `torch.compile` are unsupported here. Simulator reset augmentation is distinct from
 PPO symmetry augmentation.
+
+## Bounded Beta arms with a 1 Hz gripper
+
+Use the opt-in shared-decoder Beta recipe:
+
+```bash
+uv run --extra alphanist isaaclab train \
+    --task IsaacContrib-Factory-SharedDecoder-Beta-Franka \
+    --rl_library rsl_rl --num_envs 16 --max_iterations 1000 --logger tensorboard
+```
+
+The seven arm commands use state-dependent Beta concentrations, transformed to
+symmetric per-joint bounds in the original policy units. Both samples and deployment
+means stay inside those bounds. Default policy bounds are
+`[7, 7, 6.5, 5.5, 10.5, 16.5, 3.15]`; after the existing joint scaling, these correspond
+to `[0.14, 0.14, 0.13, 0.11, 0.21, 0.33, 0.63]` radians. These bound target increments,
+not measured joint velocity. If you change action scaling or physical limits, update
+`agent.actor.distribution_cfg.arm_action_caps` accordingly.
+
+The gripper retains Gaussian open/close exploration. The actor receives the accepted
+command and normalized cooldown as the final two raw proprioception features and
+uses them before normalization. During cooldown, it holds the accepted command and
+excludes the gripper from log probability, entropy and KL. The first command after
+reset is accepted immediately. JIT and ONNX export use the bounded Beta arm means
+and apply the same gripper holding rule, without privileged observations.
+
+This recipe adds controller observations to the state route too, selects the existing
+1 Hz controller/arm caps, and reuses controller-aware rewards (arm-only action costs
+and an accepted-switch penalty). It retains the depth task's scene, reset generation,
+physics, renderer, success predicate and shared-decoder PPO schedule. It adds no
+explicit joint-velocity observations. Existing Gaussian recipes are unchanged.
+
+`init_arm_std` initializes a symmetric, zero-mean Beta with the requested standard
+deviation in policy units (default 1). It must be smaller than every arm cap divided
+by the square root of three, because the implementation keeps concentrations above
+one. Arm variance is subsequently learned through the Beta concentrations; it does
+**not** use Gaussian std floors or ceilings. `init_gripper_std` and
+`gripper_std_range` apply only to the Gaussian gripper. For example:
+
+```text
+agent.actor.distribution_cfg.init_arm_std=0.5
+agent.actor.distribution_cfg.gripper_std_range=[0.05,2.0]
+```
+
+The head contains 14 arm concentration logits plus one gripper mean. A Gaussian
+checkpoint cannot be reinterpreted as this Beta head merely because its output width
+also equals 15; this recipe trains a fresh policy.

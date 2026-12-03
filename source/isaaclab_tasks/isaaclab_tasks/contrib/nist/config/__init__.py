@@ -101,6 +101,18 @@ gym.register(
 
 
 gym.register(
+    id="IsaacContrib-Factory-SharedDecoder-Beta-Franka",
+    entry_point="isaaclab.envs:ManagerBasedRLEnv",
+    disable_env_checker=True,
+    kwargs={
+        "env_cfg_entry_point": "isaaclab_tasks.contrib.nist.factory_depth_beta_env_cfg:FactoryDepthBetaEnvCfg",
+        "rsl_rl_cfg_entry_point": f"{agents.__name__}.rsl_rl_depth_beta_cfg:FactoryDepthBetaPPORunnerCfg",
+        "default_agent": "rsl_rl",
+    },
+)
+
+
+gym.register(
     id="IsaacContrib-Factory-State-Heteroscedastic-Franka",
     entry_point="isaaclab.envs:ManagerBasedRLEnv",
     disable_env_checker=True,
