@@ -12,12 +12,14 @@ geometry up by the world's variant in :attr:`VariantGeometry.table`, which the `
 
 from __future__ import annotations
 
+import math
 from types import SimpleNamespace
 
 import torch
 import warp as wp
 from isaaclab_experimental import mdp2
 from isaaclab_experimental.mdp2 import Implementation, State, Term, TermContext
+from isaaclab_experimental.mdp2.rng import uniform
 
 from isaaclab.managers import SceneEntityCfg
 from isaaclab.sim import SimulationContext
@@ -95,7 +97,6 @@ class _Insertion:
 
     position: wp.vec3f
     rotation: wp.quatf
-    candidate: wp.transformf
 
 
 @wp.func
@@ -163,7 +164,6 @@ def _closest_insertion(
     result = _Insertion()
     result.position = local_p + wp.quat_rotate(local_q, wp.transform_get_translation(best))
     result.rotation = best_q
-    result.candidate = best
     return result
 
 
@@ -247,6 +247,73 @@ success = Term(warp=_success)
 its seat."""
 
 
+# Startup randomization of the parts.
+
+
+def _randomize_variant_properties(
+    mask: torch.Tensor,
+    rng: torch.Tensor,
+    fixed,
+    held,
+    *,
+    held_friction: tuple[float, float],
+    fixed_friction: tuple[float, float],
+    damping_ratio: tuple[float, float],
+    restitution: tuple[float, float],
+    mass_scale: tuple[float, float],
+    com_offset: tuple[float, float],
+    acrylic_variants: tuple[int, ...],
+    acrylic_friction: tuple[float, float],
+) -> None:
+    from newton import ModelFlags  # noqa: PLC0415
+
+    manager = SimulationContext.instance().backend_manager
+    model = manager.backend.model
+    env_ids = mask.nonzero().squeeze(-1)
+    offset = 0
+    for asset, friction_range in ((fixed, fixed_friction), (held, held_friction)):
+        view = asset._root_view
+        stiffness = wp.to_torch(view.get_attribute("shape_material_ke", model)[:, 0])
+        friction = wp.to_torch(view.get_attribute("shape_material_mu", model)[:, 0])
+        damping = wp.to_torch(view.get_attribute("shape_material_kd", model)[:, 0])
+        bounce = wp.to_torch(view.get_attribute("shape_material_restitution", model)[:, 0])
+        shape = (friction.shape[1],)
+        samples = []
+        for low, high in (friction_range, damping_ratio, restitution):
+            samples.append(uniform(rng, low, high, shape, offset=offset)[env_ids])
+            offset += shape[0]
+        if asset is fixed:
+            acrylic = uniform(rng, *acrylic_friction, shape, offset=offset)[env_ids]
+            offset += shape[0]
+            variant = fixed.mesh_variant_ids.torch[env_ids].long()
+            is_acrylic = torch.isin(variant, torch.tensor(acrylic_variants, device=mask.device))
+            samples[0] = torch.where(is_acrylic[:, None], acrylic, samples[0])
+        friction[env_ids] = samples[0]
+        damping[env_ids] = 2.0 * samples[1] * stiffness[env_ids].sqrt()
+        bounce[env_ids] = samples[2]
+    manager.add_model_change(ModelFlags.SHAPE_PROPERTIES)
+
+    # The held part's mass, with its inertia, scales log-uniformly, and its center of mass moves.
+    low, high = math.log(mass_scale[0]), math.log(mass_scale[1])
+    scale = uniform(rng, low, high, offset=offset)[env_ids].exp()[:, None]
+    shift = uniform(rng, *com_offset, (3,), offset=offset + 1)[env_ids][:, None]
+    body = torch.zeros(1, dtype=torch.long, device=mask.device)
+    held.set_masses_index(masses=held.data.body_mass.torch[env_ids][:, body] * scale, body_ids=body, env_ids=env_ids)
+    inertia = held.data.body_inertia.torch[env_ids][:, body] * scale[..., None]
+    held.set_inertias_index(inertias=inertia, body_ids=body, env_ids=env_ids)
+    com = held.data.body_com_pos_b.torch[env_ids][:, body] + shift
+    held.set_coms_index(coms=com, body_ids=body, env_ids=env_ids)
+
+
+randomize_variant_properties = Term(torch=_randomize_variant_properties, random=True, capturable=False)
+"""Draw the contact properties of the fixed and held parts and the held part's mass and center of mass, per world.
+
+Friction per shape uniformly in ``fixed_friction`` and ``held_friction``, or ``acrylic_friction`` for the fixed parts
+of ``acrylic_variants``; damping as a ``damping_ratio`` of critical damping; the held part's mass and inertia scaled
+log-uniformly in ``mass_scale``; and its center of mass offset uniformly in ``com_offset`` [m] per axis.
+"""
+
+
 # Robot state.
 
 
@@ -279,27 +346,33 @@ root frame. As in MDP1, the point moves with the body's center-of-mass velocity 
 # Scene point cloud.
 
 
+FIXED = wp.constant(-2)
+HELD = wp.constant(-1)
+"""The bodies of the parts' points in the ``bodies`` state of :data:`scene_point_cloud_b`; robot points hold their
+body index."""
+
+
 def _init_scene_points(
     ctx: TermContext, *, num_points: int, fixed_points: int, held_points: int, robot_points: int
 ) -> None:
-    fixed_asset, held_asset = ctx.entity("fixed_pose_w"), ctx.entity("held_pose_w")
-    robot = ctx.entity("body_link_pose_w")
-    shim = SimpleNamespace(num_envs=robot.num_instances, device=robot.device)
-    variant = fixed_asset.mesh_variant_ids.torch.long()
-    robot_local, robot_bodies = _sample_articulation_points(shim, robot, SceneEntityCfg("robot"), robot_points)
-    points = torch.cat(
-        (
-            _sample_variant_points(shim, fixed_asset, fixed_points)[variant],
-            _sample_variant_points(shim, held_asset, held_points)[variant],
-            robot_local.expand(len(variant), -1, -1),
-        ),
-        dim=1,
-    )
-    # The source of each point: -2 the fixed asset, -1 the held asset, else the robot body.
     if num_points != fixed_points + held_points + robot_points:
         raise ValueError("num_points must be the sum of fixed_points, held_points, and robot_points.")
-    sources = torch.cat((torch.full((fixed_points,), -2), torch.full((held_points,), -1), robot_bodies.cpu()))
-    ctx.state["points"].copy_(torch.cat((points, sources.to(points)[None, :, None].expand(len(variant), -1, 1)), -1))
+    fixed_asset, held_asset, robot = (ctx.entity(name) for name in ("fixed_pose_w", "held_pose_w", "body_link_pose_w"))
+    shim = SimpleNamespace(num_envs=robot.num_instances, device=robot.device)
+    robot_local, robot_bodies = _sample_articulation_points(shim, robot, SceneEntityCfg("robot"), robot_points)
+    ctx.state["points"].copy_(
+        torch.cat(
+            (
+                _sample_variant_points(shim, fixed_asset, fixed_points),
+                _sample_variant_points(shim, held_asset, held_points),
+                robot_local.expand(NUM_VARIANTS, -1, -1),
+            ),
+            dim=1,
+        )
+    )
+    ctx.state["bodies"].copy_(
+        torch.cat((torch.full((fixed_points,), FIXED), torch.full((held_points,), HELD), robot_bodies.cpu()))
+    )
 
 
 @wp.func
@@ -311,32 +384,36 @@ def _scene_point_cloud_b(
     held_pose_w: wp.array(dtype=wp.transformf),
     body_link_pose_w: wp.array2d(dtype=wp.transformf),
     root_link_pose_w: wp.array(dtype=wp.transformf),
+    variant: wp.array(dtype=float),
     points: wp.array3d(dtype=float),
+    bodies: wp.array(dtype=float),
 ) -> float:
-    local = wp.vec3f(points[world, point, 0], points[world, point, 1], points[world, point, 2])
-    source = int(points[world, point, 3])
+    v = int(variant[world])
+    body = int(bodies[point])
     pose = fixed_pose_w[world]
-    if source == -1:
+    if body == HELD:
         pose = held_pose_w[world]
-    elif source >= 0:
-        pose = body_link_pose_w[world, source]
+    elif body >= 0:
+        pose = body_link_pose_w[world, body]
+    point_w = wp.transform_point(pose, wp.vec3f(points[v, point, 0], points[v, point, 1], points[v, point, 2]))
     root = root_link_pose_w[world]
-    point_b = wp.quat_rotate_inv(
-        wp.transform_get_rotation(root), wp.transform_point(pose, local) - wp.transform_get_translation(root)
-    )
-    return point_b[axis]
+    return wp.quat_rotate_inv(wp.transform_get_rotation(root), point_w - wp.transform_get_translation(root))[axis]
 
 
 scene_point_cloud_b = Term(
     warp=_scene_point_cloud_b,
     shape=("worlds", "num_points", 3),
-    state={"points": State(shape=("worlds", "num_points", 4), persistent=True)},
+    state={
+        "points": State(shape=(NUM_VARIANTS, "num_points", 3), persistent=True),
+        "bodies": State(shape=("num_points",), persistent=True),
+    },
     init=_init_scene_points,
 )
-"""Surface points [m] of the fixed asset, the held asset, and the robot, in that order, in the robot's root frame.
+"""Surface points [m] of the fixed part, the held part, and the robot, in that order, in the robot's root frame.
 
-``num_points`` is the sum of ``fixed_points``, ``held_points``, and ``robot_points``. The points are sampled once,
-as MDP1 samples them, from the collision shapes of each world's variant and of the robot's bodies.
+``num_points`` is the sum of ``fixed_points``, ``held_points``, and ``robot_points``, sampled once, as MDP1 samples
+them, from the collision shapes of each variant's parts and of the robot's bodies. The worlds share the tables of
+points, ``(variants, num_points, 3)`` in their bodies' frames, small enough to stay in cache.
 """
 
 
@@ -424,28 +501,20 @@ is not finite."""
 
 
 @wp.func
-def _max_pair_force(world: int, force_matrix_w: wp.array3d(dtype=wp.vec3f)) -> float:
-    force = float(0.0)
+def _pair_force_above(world: int, force_matrix_w: wp.array3d(dtype=wp.vec3f), threshold: float) -> bool:
+    above = bool(False)
     for body in range(force_matrix_w.shape[1]):
         for other in range(force_matrix_w.shape[2]):
-            force = wp.max(force, wp.length(force_matrix_w[world, body, other]))
-    return force
-
-
-max_pair_force = Term(warp=_max_pair_force)
-"""Largest contact force [N] between a sensor body and a filter body, bound to a sensor's ``force_matrix_w``.
-
-The held asset's force against the fixed asset says how hard it drives the thread, which the gripper holding it does
-not mask, as the net force would."""
-
-
-@wp.func
-def _pair_force_above(world: int, force_matrix_w: wp.array3d(dtype=wp.vec3f), threshold: float) -> bool:
-    return _max_pair_force(world, force_matrix_w) > threshold
+            above = above or wp.length_sq(force_matrix_w[world, body, other]) > threshold * threshold
+    return above
 
 
 pair_force_above = Term(warp=_pair_force_above)
-"""Whether a contact force between a sensor body and a filter body exceeds ``threshold`` [N]."""
+"""Whether a contact force between a sensor body and a filter body exceeds ``threshold`` [N], bound to a sensor's
+``force_matrix_w``.
+
+The held part's force against the fixed part says how hard it drives the thread, which the gripper holding it does not
+mask, as the net force would."""
 
 
 def _solver_fault(cache: dict) -> torch.Tensor:

@@ -18,6 +18,7 @@ kinematics, assembly profiles, and signed-distance collision checks.
 
 from __future__ import annotations
 
+import functools
 import math
 from dataclasses import dataclass
 from types import SimpleNamespace
@@ -28,7 +29,6 @@ from isaaclab_experimental import mdp2
 from isaaclab_experimental.mdp2 import State, Term, TermContext, mdp
 from isaaclab_experimental.mdp2.mdp import reset_states
 from isaaclab_experimental.mdp2.mdp.reset_states import StateGenerator
-from isaaclab_experimental.mdp2.rng import uniform
 
 import isaaclab.utils.math as math_utils
 from isaaclab.controllers import DifferentialIKController, DifferentialIKControllerCfg
@@ -47,17 +47,6 @@ from isaaclab_tasks.contrib.nist.utils.collision_analyzer_cfg import CollisionAn
 from . import mdp as nist
 from .geometry import variant_geometry
 
-STRATEGIES = (
-    "start_random",
-    "start_assembled",
-    "start_near_assembled",
-    "start_pick",
-    "grasped_near_goal",
-    "start_grasped",
-    "start_near_grasped",
-)
-"""The ways a reset places the held part and the gripper, in MDP1's order."""
-
 GRASP_OFFSET = PANDA_HAND.gripper_center_grasp_point
 """Grasp frame of the gripper in the hand frame."""
 
@@ -69,73 +58,6 @@ too few for a reliable draw at a few worlds per variant."""
 def variant_groups(ctx: TermContext) -> torch.Tensor:
     """Group the worlds by assembly variant: the scene clones the board, fixed, and held variant ``i`` together."""
     return torch.unique(reset_states.prototype_groups(ctx), return_inverse=True)[1]
-
-
-# Startup randomization of the parts.
-
-
-def _randomize_variant_properties(
-    mask: torch.Tensor,
-    rng: torch.Tensor,
-    fixed,
-    held,
-    *,
-    held_friction: tuple[float, float],
-    fixed_friction: tuple[float, float],
-    damping_ratio: tuple[float, float],
-    restitution: tuple[float, float],
-    mass_scale: tuple[float, float],
-    com_offset: tuple[float, float],
-    acrylic_variants: tuple[int, ...],
-    acrylic_friction: tuple[float, float],
-) -> None:
-    from newton import ModelFlags  # noqa: PLC0415
-
-    manager = SimulationContext.instance().backend_manager
-    model = manager.backend.model
-    env_ids = mask.nonzero().squeeze(-1)
-    offset = 0
-    for asset, friction_range in ((fixed, fixed_friction), (held, held_friction)):
-        view = asset._root_view
-        stiffness = wp.to_torch(view.get_attribute("shape_material_ke", model)[:, 0])
-        friction = wp.to_torch(view.get_attribute("shape_material_mu", model)[:, 0])
-        damping = wp.to_torch(view.get_attribute("shape_material_kd", model)[:, 0])
-        bounce = wp.to_torch(view.get_attribute("shape_material_restitution", model)[:, 0])
-        shape = (friction.shape[1],)
-        samples = []
-        for low, high in (friction_range, damping_ratio, restitution):
-            samples.append(uniform(rng, low, high, shape, offset=offset)[env_ids])
-            offset += shape[0]
-        if asset is fixed:
-            acrylic = uniform(rng, *acrylic_friction, shape, offset=offset)[env_ids]
-            offset += shape[0]
-            variant = fixed.mesh_variant_ids.torch[env_ids].long()
-            is_acrylic = torch.isin(variant, torch.tensor(acrylic_variants, device=mask.device))
-            samples[0] = torch.where(is_acrylic[:, None], acrylic, samples[0])
-        friction[env_ids] = samples[0]
-        damping[env_ids] = 2.0 * samples[1] * stiffness[env_ids].sqrt()
-        bounce[env_ids] = samples[2]
-    manager.add_model_change(ModelFlags.SHAPE_PROPERTIES)
-
-    # The held part's mass, with its inertia, scales log-uniformly, and its center of mass moves.
-    low, high = math.log(mass_scale[0]), math.log(mass_scale[1])
-    scale = uniform(rng, low, high, offset=offset)[env_ids].exp()[:, None]
-    shift = uniform(rng, *com_offset, (3,), offset=offset + 1)[env_ids][:, None]
-    body = torch.zeros(1, dtype=torch.long, device=mask.device)
-    held.set_masses_index(masses=held.data.body_mass.torch[env_ids][:, body] * scale, body_ids=body, env_ids=env_ids)
-    inertia = held.data.body_inertia.torch[env_ids][:, body] * scale[..., None]
-    held.set_inertias_index(inertias=inertia, body_ids=body, env_ids=env_ids)
-    com = held.data.body_com_pos_b.torch[env_ids][:, body] + shift
-    held.set_coms_index(coms=com, body_ids=body, env_ids=env_ids)
-
-
-randomize_variant_properties = Term(torch=_randomize_variant_properties, random=True, capturable=False)
-"""Draw the contact properties of the fixed and held parts and the held part's mass and center of mass, per world.
-
-Friction per shape uniformly in ``fixed_friction`` and ``held_friction``, or ``acrylic_friction`` for the fixed parts
-of ``acrylic_variants``; damping as a ``damping_ratio`` of critical damping; the held part's mass and inertia scaled
-log-uniformly in ``mass_scale``; and its center of mass offset uniformly in ``com_offset`` [m] per axis.
-"""
 
 
 # The proposal event.
@@ -180,19 +102,28 @@ def _ranges(pose_range: dict[str, tuple[float, float]], device: str) -> torch.Te
     return torch.tensor([pose_range.get(axis, (0.0, 0.0)) for axis in axes], device=device)
 
 
-@dataclass
-class _Ik:
-    """One end-effector placement of MDP1's ``reset_variant_end_effector_around_asset``."""
+@dataclass(frozen=True)
+class _Gripper:
+    """Where MDP1's ``reset_variant_end_effector_around_asset`` solves the gripper: about a keypoint of a part."""
 
-    target: str  # "held" or "fixed": the part whose keypoint the gripper is placed about
+    part: str  # "held" or "fixed"
     keypoint: str  # "held_grasp_middle" or "fixed_tip"
-    pose_range: dict[str, tuple[float, float]] | str  # Ranges about the keypoint, or a variant range's name
-    iterations: tuple[int, int]
-    upright: bool = False
-    tolerance: tuple[float, float] | None = None
+    pose_range: dict[str, tuple[float, float]] | str  # About the keypoint, or the name of a variant's range
+    iterations: tuple[int, int]  # Range of the solve's iteration count, drawn once per strategy
+    upright: bool = False  # About the keypoint's yaw alone, in the robot's root frame
+    tolerance: tuple[float, float] | None = None  # Largest position [m] and rotation [rad] error of a kept state
 
 
-_GRASP_RANGE = {"x": (-0.005, 0.005), "y": (-0.005, 0.005), "z": (-0.015, 0.025), "roll": (-0.1, 0.1)}
+@dataclass(frozen=True)
+class Strategy:
+    """One of MDP1's reset strategies: it places the held part, solves the gripper, then closes the jaws on the part."""
+
+    held: str  # "drop", "assembled", "near_assembled", "settled", or "in_hand" (placed after the gripper)
+    gripper: _Gripper
+    loose_grip: bool  # Whether the jaws may open anywhere up to wide open, rather than just around the part
+
+
+_GRASP = {"x": (-0.005, 0.005), "y": (-0.005, 0.005), "z": (-0.015, 0.025), "roll": (-0.1, 0.1)}
 _HELD_DROP_RANGE = {"x": (0.0, 0.5), "y": (-0.5, 0.5), "roll": (-1.57, 1.57), "pitch": (-1.57, 1.57)}
 _NEAR_ASSEMBLED_NOISE = UniformPoseNoise(
     UniformPoseNoiseCfg(
@@ -200,53 +131,46 @@ _NEAR_ASSEMBLED_NOISE = UniformPoseNoise(
     )
 )
 _IN_HAND_RANGE = {"x": (-0.005, 0.005), "y": (-0.005, 0.005), "z": (-0.005, 0.005), "pitch": (-2.0, 2.0)}
+_ABOUT_HELD = {**_GRASP, "yaw": (-2.09, 2.09)}
+_SOLVED = (0.001, 0.05)
 
-# MDP1's reset_env_cfg strategies, each placing the held part, then the gripper, then closing it.
-_PLACEMENTS = {
-    "start_random": (
-        "drop",
-        _Ik("held", "held_grasp_middle", {**_GRASP_RANGE, "pitch": (-0.5, 0.5), "yaw": (-2.09, 2.09)}, (1, 30), True),
-        True,
+STRATEGIES = {
+    "start_random": Strategy(
+        held="drop",
+        gripper=_Gripper("held", "held_grasp_middle", {**_ABOUT_HELD, "pitch": (-0.5, 0.5)}, (1, 30), upright=True),
+        loose_grip=True,
     ),
-    "start_assembled": (
-        "assembled",
-        _Ik(
+    "start_assembled": Strategy(
+        held="assembled",
+        gripper=_Gripper(
+            "held", "held_grasp_middle", {**_ABOUT_HELD, "pitch": (-1.0, 1.0)}, (25, 35), tolerance=_SOLVED
+        ),
+        loose_grip=True,
+    ),
+    "start_near_assembled": Strategy(
+        held="near_assembled",
+        gripper=_Gripper(
+            "held", "held_grasp_middle", {**_ABOUT_HELD, "pitch": (-1.0, 1.0)}, (25, 35), tolerance=_SOLVED
+        ),
+        loose_grip=False,
+    ),
+    "start_pick": Strategy(
+        held="settled",
+        gripper=_Gripper(
             "held",
             "held_grasp_middle",
-            {**_GRASP_RANGE, "pitch": (-1.0, 1.0), "yaw": (-2.09, 2.09)},
+            {**_GRASP, "z": (0.0, 0.01), "pitch": (-0.5, 0.5), "yaw": (-0.3, 0.3)},
             (25, 35),
-            tolerance=(0.001, 0.05),
+            upright=True,
+            tolerance=_SOLVED,
         ),
-        True,
+        loose_grip=False,
     ),
-    "start_near_assembled": (
-        "near_assembled",
-        _Ik(
-            "held",
-            "held_grasp_middle",
-            {**_GRASP_RANGE, "pitch": (-1.0, 1.0), "yaw": (-2.09, 2.09)},
-            (25, 35),
-            tolerance=(0.001, 0.05),
-        ),
-        False,
-    ),
-    "start_pick": (
-        "settled",
-        _Ik(
-            "held",
-            "held_grasp_middle",
-            {**_GRASP_RANGE, "z": (0.0, 0.01), "pitch": (-0.5, 0.5), "yaw": (-0.3, 0.3)},
-            (25, 35),
-            True,
-            (0.001, 0.05),
-        ),
-        False,
-    ),
-    "grasped_near_goal": ("in_hand", _Ik("fixed", "fixed_tip", "grasped_centered", (10, 20)), False),
-    "start_grasped": ("in_hand", _Ik("fixed", "fixed_tip", "grasped", (10, 20)), False),
-    "start_near_grasped": ("in_hand", _Ik("fixed", "fixed_tip", "grasped", (10, 20)), True),
+    "grasped_near_goal": Strategy("in_hand", _Gripper("fixed", "fixed_tip", "grasped_centered", (10, 20)), False),
+    "start_grasped": Strategy("in_hand", _Gripper("fixed", "fixed_tip", "grasped", (10, 20)), False),
+    "start_near_grasped": Strategy("in_hand", _Gripper("fixed", "fixed_tip", "grasped", (10, 20)), True),
 }
-"""Per strategy: how the held part is placed, the gripper's placement, and whether the grip angle may open wider."""
+"""MDP1's reset strategies (``reset_env_cfg``), by name, in its order."""
 
 
 class _Proposer:
@@ -374,25 +298,25 @@ class _Proposer:
 
     # The gripper.
 
-    def gripper_target(self, ids: torch.Tensor, ik: _Ik) -> torch.Tensor:
+    def gripper_target(self, ids: torch.Tensor, gripper: _Gripper) -> torch.Tensor:
         """The hand pose ``(N, 7)`` in the robot's root frame that MDP1's ``reset_variant_end_effector_around_asset``
         samples about a part's keypoint."""
         robot, geometry, variants = self.robot, self.geometry, self.variants[ids]
-        part = self.held if ik.target == "held" else self.fixed
-        keypoint = _apply(ik.keypoint, geometry, variants, part.data.root_link_pose_w.torch[ids])
-        if isinstance(ik.pose_range, str):
-            ranges = geometry.ranges[ik.pose_range][variants]
+        part = self.held if gripper.part == "held" else self.fixed
+        keypoint = _apply(gripper.keypoint, geometry, variants, part.data.root_link_pose_w.torch[ids])
+        if isinstance(gripper.pose_range, str):
+            ranges = geometry.ranges[gripper.pose_range][variants]
         else:
-            ranges = _ranges(ik.pose_range, self.device)
+            ranges = _ranges(gripper.pose_range, self.device)
         delta_p, delta_q = _uniform_pose(ranges, len(ids))
         root = robot.data.root_link_pose_w.torch[ids]
         root_p, root_q = root[:, :3], root[:, 3:]
-        if ik.keypoint == "held_grasp_middle" and not ik.upright:
+        if gripper.keypoint == "held_grasp_middle" and not gripper.upright:
             hand_q = robot.data.body_link_pose_w.torch[ids, self.hand, 3:]
             gripper_q = math_utils.quat_mul(hand_q, GRASP_OFFSET.quat_t(self.device).expand(len(ids), -1))
             keypoint = self._closest_grasp_middle(ids, gripper_q)
         reference_q = keypoint[:, 3:]
-        if ik.upright:
+        if gripper.upright:
             # The jaws close along the frame's y, so its x follows the part's long axis, its local z, flattened.
             reference_b = math_utils.quat_mul(math_utils.quat_inv(root_q), reference_q)
             axis_b = math_utils.quat_apply(
@@ -446,7 +370,7 @@ class _Proposer:
         rows = torch.arange(len(ids), device=self.device)
         return torch.cat((pos[rows, best], quat[rows, best]), -1)
 
-    def grasp(self, ids: torch.Tensor, flexible: bool) -> None:
+    def grasp(self, ids: torch.Tensor, loose: bool) -> None:
         """MDP1's ``grasp_variant_held_asset``: open the jaws just wider than the part between them."""
         robot, held = self.robot, self.held
         hand = robot.data.body_link_pose_w.torch[ids, self.hand]
@@ -459,7 +383,7 @@ class _Proposer:
         limits = robot.data.joint_pos_limits.torch[ids][:, self.fingers]
         minimum = aperture.clamp(min=limits[:, :, 0], max=limits[:, :, 1])
         position = minimum
-        if flexible:
+        if loose:
             position = torch.lerp(minimum, limits[:, :, 1], torch.rand((len(ids), 1), device=self.device))
         robot.write_joint_position_to_sim_index(position=position, joint_ids=self.fingers, env_ids=ids)
 
@@ -475,31 +399,30 @@ class _Proposer:
         target = torch.empty(len(ids), 7, device=self.device)
         iterations = torch.zeros(len(ids), dtype=torch.long, device=self.device)
         tolerance = torch.full((len(ids), 2), float("inf"), device=self.device)
-        partitions = []
-        for s, name in enumerate(STRATEGIES):
-            rows = (strategies == s).nonzero().flatten()
+        drawn = []
+        for index, strategy in enumerate(STRATEGIES.values()):
+            rows = (strategies == index).nonzero().flatten()
             if not len(rows):
                 continue
-            sub = ids[rows]
-            placement, ik, flexible = _PLACEMENTS[name]
-            partitions.append((rows, sub, placement, flexible))
-            if placement == "drop":
+            sub, gripper = ids[rows], strategy.gripper
+            drawn.append((sub, strategy))
+            if strategy.held == "drop":
                 self.drop(sub)
-            elif placement == "assembled":
+            elif strategy.held == "assembled":
                 self.assembled(sub)
-            elif placement == "near_assembled":
+            elif strategy.held == "near_assembled":
                 self.assembled(sub, (1.0, 1.1), _NEAR_ASSEMBLED_NOISE)
-            elif placement == "settled":
+            elif strategy.held == "settled":
                 self.settled_pose(sub)
-            target[rows] = self.gripper_target(sub, ik)
-            iterations[rows] = int(torch.randint(ik.iterations[0], ik.iterations[1] + 1, (1,)))
-            if ik.tolerance is not None:
-                tolerance[rows] = torch.tensor(ik.tolerance, device=self.device)
+            target[rows] = self.gripper_target(sub, gripper)
+            iterations[rows] = int(torch.randint(gripper.iterations[0], gripper.iterations[1] + 1, (1,)))
+            if gripper.tolerance is not None:
+                tolerance[rows] = torch.tensor(gripper.tolerance, device=self.device)
         reached = self.solve(ids, target, iterations, tolerance)
-        for rows, sub, placement, flexible in partitions:
-            if placement == "in_hand":
+        for sub, strategy in drawn:
+            if strategy.held == "in_hand":
                 self.in_hand(sub)
-            self.grasp(sub, flexible)
+            self.grasp(sub, strategy.loose_grip)
         return reached
 
 
@@ -657,7 +580,7 @@ class FromStrategies:
 
     task: mdp2.TaskCfg
     num_states_per_strategy: int
-    strategies: tuple[str, ...] = STRATEGIES
+    strategies: tuple[str, ...] = tuple(STRATEGIES)
     max_rolls: int = 2000
 
     def __call__(self, ctx: TermContext, groups: torch.Tensor | None) -> dict[str, torch.Tensor]:
@@ -665,7 +588,7 @@ class FromStrategies:
         num_worlds = ctx.num_worlds
         group = groups if groups is not None else torch.zeros(num_worlds, dtype=torch.long, device=device)
         num_groups, num_strategies, size = int(group.max()) + 1, len(self.strategies), self.num_states_per_strategy
-        indices = torch.tensor([STRATEGIES.index(name) for name in self.strategies], device=device)
+        indices = torch.tensor([list(STRATEGIES).index(name) for name in self.strategies], device=device)
         generator = StateGenerator(self.task, ctx.scene_data, str(device), seed=int(ctx.rng[0]))
         plan = generator.state.arrays[mdp2.term_state("events.propose", "strategy")].torch
         origins = ctx.inputs.get("env_origins")
@@ -726,30 +649,25 @@ def _cell_scores(
     wp.atomic_add(cell_mass, i // states_per_cell, score)
 
 
-@wp.kernel
-def _balance_cells(
-    cell_mass: wp.array(dtype=float), num_groups: int, num_strategies: int, scale: wp.array(dtype=float)
-):
-    # Iterative proportional fitting of the (strategy, group) masses to uniform marginals, as MDP1 balances its
-    # (reset label, assembly) cells, keeping their interaction.
-    tiny = 1.17549435e-38
-    for c in range(num_groups * num_strategies):
-        scale[c] = cell_mass[c]
-    for _ in range(4):
-        for s in range(num_strategies):
-            total = float(0.0)
-            for g in range(num_groups):
-                total += scale[g * num_strategies + s]
-            for g in range(num_groups):
-                scale[g * num_strategies + s] /= wp.max(total, tiny) * float(num_strategies)
-        for g in range(num_groups):
-            total = float(0.0)
-            for s in range(num_strategies):
-                total += scale[g * num_strategies + s]
-            for s in range(num_strategies):
-                scale[g * num_strategies + s] /= wp.max(total, tiny) * float(num_groups)
-    for c in range(num_groups * num_strategies):
-        scale[c] = scale[c] / wp.max(cell_mass[c], tiny)
+@functools.cache
+def _balance_kernel(num_groups: int, num_strategies: int) -> wp.Kernel:
+    """A one-block kernel that fits the (group, strategy) cell masses to uniform marginals, as MDP1 balances its
+    (assembly, reset label) cells, keeping their interaction, and writes each cell's scale."""
+
+    def balance(cell_mass: wp.array2d(dtype=float), scale: wp.array2d(dtype=float)):
+        mass = wp.tile_load(cell_mass, shape=(num_groups, num_strategies))
+        fitted = mass
+        for _ in range(4):
+            # Each strategy's cells sum to 1 / num_strategies, then each group's to 1 / num_groups.
+            strategy_sums = wp.tile_reshape(wp.tile_sum(fitted, axis=0), shape=(1, num_strategies))
+            strategy_sums = wp.tile_broadcast(strategy_sums, shape=(num_groups, num_strategies))
+            fitted = wp.tile_map(wp.div, fitted, strategy_sums * float(num_strategies))
+            group_sums = wp.tile_reshape(wp.tile_sum(fitted, axis=1), shape=(num_groups, 1))
+            group_sums = wp.tile_broadcast(group_sums, shape=(num_groups, num_strategies))
+            fitted = wp.tile_map(wp.div, fitted, group_sums * float(num_groups))
+        wp.tile_store(scale, wp.tile_map(wp.div, fitted, mass))
+
+    return wp.kernel(balance, module="unique")
 
 
 @wp.kernel
@@ -788,7 +706,15 @@ class BalancedBetaScore:
             device=out.device,
         )
         num_groups = num_cells // cfg.num_strategies
-        wp.launch(_balance_cells, 1, [mass, num_groups, cfg.num_strategies], outputs=[scale], device=out.device)
+        cells = (num_groups, cfg.num_strategies)
+        wp.launch_tiled(
+            _balance_kernel(*cells),
+            dim=[1],
+            inputs=[mass.reshape(cells)],
+            outputs=[scale.reshape(cells)],
+            block_dim=64,
+            device=out.device,
+        )
         wp.launch(_scale_by_cell, out.shape[0], [scale, cfg.states_per_strategy], outputs=[out], device=out.device)
 
 

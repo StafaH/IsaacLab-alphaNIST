@@ -131,6 +131,7 @@ TASK = mdp2.TaskCfg(
                     "held_pose_w": held.root_link_pose_w,
                     "body_link_pose_w": robot.body_link_pose_w,
                     "root_link_pose_w": robot.root_link_pose_w,
+                    "variant": q.assembly,
                 },
                 params={"num_points": 768, "fixed_points": 256, "held_points": 256, "robot_points": 256},
                 clip=(-2.0, 2.0),
@@ -171,7 +172,7 @@ TASK = mdp2.TaskCfg(
         # MDP1 draws these once per world and applies them again after each reset swaps the meshes; the meshes here
         # stay, so they apply once.
         "variant_properties": mdp2.Event(
-            resets.randomize_variant_properties,
+            nist.randomize_variant_properties,
             mode=mdp2.EventMode.STARTUP,
             inputs={"fixed": fixed, "held": held},
             params={
